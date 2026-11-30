@@ -568,7 +568,12 @@ export function ReadRoute() {
 						</header>
 
 						{content.image?.trim() ? (
-							<img className="earthly-reader__cover" src={content.image} alt="" loading="eager" />
+							<img
+								className="earthly-reader__cover"
+								src={content.image}
+								alt={content.title?.trim() || 'Story cover'}
+								loading="eager"
+							/>
 						) : null}
 
 						{drivingIndexes.length > 0 ? (

@@ -18,12 +18,59 @@ import { EarthlyRouteStateProvider } from './routeState'
 const LazyAppRoute = lazyRouteComponent(() => import('../App'), 'App')
 const LazyReadRoute = lazyRouteComponent(() => import('../pages/read/ReadRoute'), 'ReadRoute')
 
+function syncClientRouteHead(pathname: string, routeState: ReturnType<typeof parseEarthlyRoute>) {
+	if (typeof document === 'undefined' || typeof window === 'undefined') return
+	const origin = window.location.origin
+	const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')
+
+	let title: string | null = null
+	let canonicalHref: string | null = null
+
+	if (pathname === '/' || pathname === '') {
+		title = 'Earthly — Collaborative Maps on Nostr'
+		canonicalHref = `${origin}/`
+	} else if (routeState.kind === 'browse' && routeState.browseKind) {
+		const labelByKind: Record<string, string> = {
+			stories: 'Map Stories on Earthly',
+			maps: 'GeoJSON Maps & Datasets on Earthly',
+			atlases: 'Atlases on Earthly',
+			sightings: 'Temporal Sightings on Earthly',
+			maplets: 'Maplets on Earthly',
+			people: 'Contributors on Earthly',
+		}
+		title = labelByKind[routeState.browseKind] ?? 'Browse | Earthly'
+		canonicalHref = `${origin}/browse/${routeState.browseKind}`
+	} else if (
+		(routeState.kind === 'reader' || routeState.kind === 'story') &&
+		routeState.id &&
+		!routeState.edit
+	) {
+		canonicalHref = `${origin}/read/${routeState.id}`
+	} else if (
+		(routeState.kind === 'map' ||
+			routeState.kind === 'atlas' ||
+			routeState.kind === 'sighting' ||
+			routeState.kind === 'live' ||
+			routeState.kind === 'person') &&
+		routeState.id &&
+		!routeState.edit
+	) {
+		canonicalHref = `${origin}/${routeState.kind}/${routeState.id}`
+	}
+
+	if (title) document.title = title
+	if (canonical && canonicalHref) canonical.href = canonicalHref
+}
+
 function RootLayout() {
 	const location = useRouterState({ select: (state) => state.location })
 	const routeState = useMemo(
 		() => parseEarthlyRoute(location.pathname, location.search),
 		[location.pathname, location.search],
 	)
+	useEffect(() => {
+		syncClientRouteHead(location.pathname, routeState)
+	}, [location.pathname, routeState])
 	return (
 		<EarthlyRouteStateProvider state={routeState}>
 			{/* A WebMCP session belongs to the tab, including editor/Reader navigation. */}

@@ -120,8 +120,8 @@ func main() {
 	relay.MaxMessageSize = maxRelayMessageBytes
 	relay.Info.Name = "Earthly City Relay"
 	relay.Info.Description = "Nostr relay for collaborative geographic mapping. Geo-aware NIP-50 search — capability document at /earthly-search."
-	relay.Info.Icon = "https://earthly.city/icons/logo.png"
-	relay.Info.Contact = "https://github.com/schlaus/earthly-rewrite"
+	relay.Info.Icon = "https://earthly.city/static/android-chrome-512x512.png"
+	relay.Info.Contact = "https://github.com/zeSchlausKwab/earthly"
 	relay.Info.Limitation = &nip11.RelayLimitationDocument{
 		MaxMessageLength: int(relay.MaxMessageSize),
 		// NIP-11 has no per-kind limit. Advertise the true transport ceiling;

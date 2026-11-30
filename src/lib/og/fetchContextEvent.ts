@@ -5,9 +5,11 @@ import { fetchEventFromRelay } from './relayFetch'
 export interface ContextEventOGData {
 	eventId: string
 	createdAt: number
+	authorPubkey?: string
 	title: string
 	description: string
 	image?: string
+	tags?: string[]
 	bbox?: [number, number, number, number] // west, south, east, north
 	referencedAddresses: string[]
 }
@@ -69,12 +71,22 @@ export async function fetchContextEventOGData(
 		const bboxTag = event.tags.find((t) => t[0] === 'bbox')
 		const bbox = parseBbox(bboxTag?.[1])
 
+		const tags = Array.from(
+			new Set(
+				event.tags
+					.filter((t) => t[0] === 't' && typeof t[1] === 'string' && t[1].trim().length > 0)
+					.map((t) => t[1]!.trim()),
+			),
+		).slice(0, 20)
+
 		return {
 			eventId: event.id,
 			createdAt: event.created_at,
+			authorPubkey: event.pubkey,
 			title: title || 'Map Context',
 			description: description || 'A geographic context on Earthly',
 			image,
+			...(tags.length > 0 ? { tags } : {}),
 			bbox,
 			referencedAddresses: [
 				...event.tags

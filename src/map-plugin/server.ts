@@ -25,9 +25,14 @@ export function viewerHtml(
 	baseUrl: string,
 	mode: 'mcp' | 'page' | 'embed',
 	reference = '',
+	canonicalBaseUrl = 'https://earthly.city',
 ): string {
 	const origin = escapeHtml(baseUrl)
-	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Earthly map</title><link rel="stylesheet" href="${origin}/assets/viewer.css"></head><body data-mode="${mode}"><div id="root" data-server="${origin}" data-mode="${mode}" data-reference="${escapeHtml(reference)}"></div><script type="module" src="${origin}/assets/viewer.js"></script></body></html>`
+	const headExtra =
+		mode === 'page' && reference
+			? `<meta name="description" content="Interactive GeoJSON map published on Earthly."><link rel="canonical" href="${escapeHtml(`${canonicalBaseUrl.replace(/\/+$/u, '')}/map/${encodeURIComponent(reference)}`)}">`
+			: '<meta name="robots" content="noindex, nofollow">'
+	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Earthly map</title>${headExtra}<link rel="stylesheet" href="${origin}/assets/viewer.css"></head><body data-mode="${mode}"><div id="root" data-server="${origin}" data-mode="${mode}" data-reference="${escapeHtml(reference)}"></div><script type="module" src="${origin}/assets/viewer.js"></script></body></html>`
 }
 
 export function createMapHttpHandler({
@@ -70,6 +75,19 @@ export function createMapHttpHandler({
 						'Cache-Control': 'public, max-age=300',
 					},
 				})
+			if (url.pathname === '/robots.txt')
+				return new Response(
+					request.method === 'HEAD'
+						? null
+						: 'User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /embed/\nDisallow: /component\n',
+					{
+						headers: {
+							...publicHeaders,
+							'Content-Type': 'text/plain; charset=utf-8',
+							'Cache-Control': 'public, max-age=300',
+						},
+					},
+				)
 			if (url.pathname === '/health')
 				return Response.json(
 					{ status: 'ok', service: 'earthly-public-maps', release, relays: gateway.relays },
@@ -77,7 +95,12 @@ export function createMapHttpHandler({
 				)
 			if (url.pathname === '/component')
 				return new Response(viewerHtml(baseUrl, 'mcp'), {
-					headers: { ...publicHeaders, 'Content-Type': 'text/html', 'Cache-Control': 'no-store' },
+					headers: {
+						...publicHeaders,
+						'Content-Type': 'text/html; charset=utf-8',
+						'Cache-Control': 'no-store',
+						'X-Robots-Tag': 'noindex, nofollow',
+					},
 				})
 			try {
 				const match = url.pathname.match(/^\/(maps|embed|api\/maps)\/([^/]+)$/)
@@ -91,14 +114,21 @@ export function createMapHttpHandler({
 				parseViewOptions(url.searchParams)
 				if (match[1] === 'api/maps')
 					return Response.json(await readPublicMap(gateway, baseUrl, reference), {
-						headers: { ...publicHeaders, 'Cache-Control': 'no-store' },
+						headers: {
+							...publicHeaders,
+							'Cache-Control': 'no-store',
+							'X-Robots-Tag': 'noindex, nofollow',
+						},
 					})
-				return new Response(
-					viewerHtml(baseUrl, match[1] === 'embed' ? 'embed' : 'page', reference),
-					{
-						headers: { ...publicHeaders, 'Content-Type': 'text/html', 'Cache-Control': 'no-store' },
+				const isEmbed = match[1] === 'embed'
+				return new Response(viewerHtml(baseUrl, isEmbed ? 'embed' : 'page', reference), {
+					headers: {
+						...publicHeaders,
+						'Content-Type': 'text/html; charset=utf-8',
+						'Cache-Control': 'no-store',
+						...(isEmbed ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
 					},
-				)
+				})
 			} catch (error) {
 				return Response.json(
 					{ error: error instanceof Error ? error.message : 'Map could not be read' },

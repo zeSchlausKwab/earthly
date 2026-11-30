@@ -4,13 +4,22 @@ import { ARTICLE_KIND, GEO_EVENT_KIND, TEMPORAL_SIGHTING_KIND } from '../nostr/k
 import { getBlobReferences, type GeoBlobReference } from '../nostr/geo-event/helpers'
 import { fetchEventFromRelay } from './relayFetch'
 
+export interface GeoFeatureSummary {
+	name: string
+	description?: string
+	geometryType?: string
+}
+
 export interface GeoEventOGData {
 	eventId: string
 	createdAt: number
+	authorPubkey?: string
 	title: string
 	description: string
 	image?: string
+	tags?: string[]
 	featureCount?: number
+	featureSummaries?: GeoFeatureSummary[]
 	featureCollection?: FeatureCollection
 	blobReferences?: GeoBlobReference[]
 	bbox?: [number, number, number, number]
@@ -19,9 +28,13 @@ export interface GeoEventOGData {
 export interface StoryOGData {
 	eventId: string
 	createdAt: number
+	publishedAt?: number
+	authorPubkey?: string
 	title: string
 	description: string
+	markdownBody?: string
 	image?: string
+	tags?: string[]
 	bbox?: [number, number, number, number]
 	referencedAddresses: string[]
 }
@@ -29,8 +42,10 @@ export interface StoryOGData {
 export interface SightingOGData {
 	eventId: string
 	createdAt: number
+	authorPubkey?: string
 	title: string
 	description: string
+	tags?: string[]
 	/**
 	 * WR-02: the Sighting's NIP-40 `expiration` in epoch MILLISECONDS (or null when
 	 * the Sighting never expires). The OG cache carries this so a record cached
@@ -136,11 +151,12 @@ export async function fetchGeoEventOGData(
 
 	if (!event) return null
 
-	// Parse the FeatureCollection to get feature count
+	// Parse the FeatureCollection to get feature count and named feature summaries
 	let featureCount = 0
 	let title = ''
 	let description = ''
 	let featureCollection: FeatureCollection | undefined
+	const featureSummaries: GeoFeatureSummary[] = []
 
 	try {
 		const fc = JSON.parse(event.content) as FeatureCollection & {
@@ -158,6 +174,28 @@ export async function fetchGeoEventOGData(
 			// Check for title in the first feature
 			if (!title && fc.features[0]?.properties?.name) {
 				title = fc.features[0].properties.name
+			}
+
+			const seenNames = new Set<string>()
+			for (const feature of fc.features) {
+				if (featureSummaries.length >= 50) break
+				const props = feature?.properties as Record<string, unknown> | null | undefined
+				const rawName =
+					(typeof props?.name === 'string' && props.name.trim()) ||
+					(typeof props?.title === 'string' && props.title.trim()) ||
+					(typeof props?.label === 'string' && props.label.trim()) ||
+					''
+				if (!rawName || seenNames.has(rawName.toLowerCase())) continue
+				seenNames.add(rawName.toLowerCase())
+				const rawDesc =
+					(typeof props?.description === 'string' && props.description.trim()) ||
+					(typeof props?.summary === 'string' && props.summary.trim()) ||
+					undefined
+				featureSummaries.push({
+					name: rawName.slice(0, 140),
+					...(rawDesc ? { description: rawDesc.slice(0, 240) } : {}),
+					...(feature.geometry?.type ? { geometryType: feature.geometry.type } : {}),
+				})
 			}
 		}
 	} catch {
@@ -184,12 +222,23 @@ export async function fetchGeoEventOGData(
 		description = `Geographic dataset with ${featureCount} feature${featureCount !== 1 ? 's' : ''}`
 	}
 
+	const tags = Array.from(
+		new Set(
+			event.tags
+				.filter((t) => t[0] === 't' && typeof t[1] === 'string' && t[1].trim().length > 0)
+				.map((t) => t[1]!.trim()),
+		),
+	).slice(0, 20)
+
 	return {
 		eventId: event.id,
 		createdAt: event.created_at,
+		authorPubkey: event.pubkey,
 		title: title || 'Geographic Dataset',
 		description: description || 'View this geographic dataset on Earthly',
+		...(tags.length > 0 ? { tags } : {}),
 		featureCount,
+		...(featureSummaries.length > 0 ? { featureSummaries } : {}),
 		featureCollection,
 		blobReferences: blobReferences.length > 0 ? blobReferences : undefined,
 		bbox: parseBbox(event.tags.find((tag) => tag[0] === 'bbox')?.[1]),
@@ -220,16 +269,26 @@ export async function fetchStoryOGData(
 	let title = ''
 	let description = ''
 	let image: string | undefined
+	let markdownBody: string | undefined
+	let publishedAt: number | undefined
 
 	try {
 		const content = JSON.parse(event.content) as {
 			title?: string
 			summary?: string
 			image?: string
+			content?: string
+			publishedAt?: number
 		}
 		title = content.title ?? ''
 		description = content.summary ?? ''
 		image = content.image
+		if (typeof content.content === 'string' && content.content.trim().length > 0) {
+			markdownBody = content.content.slice(0, 80_000)
+		}
+		if (typeof content.publishedAt === 'number' && Number.isFinite(content.publishedAt)) {
+			publishedAt = content.publishedAt
+		}
 	} catch {
 		// Invalid JSON content — fall back to tags below.
 	}
@@ -252,12 +311,24 @@ export async function fetchStoryOGData(
 		if (dTag?.[1]) title = dTag[1]
 	}
 
+	const tags = Array.from(
+		new Set(
+			event.tags
+				.filter((t) => t[0] === 't' && typeof t[1] === 'string' && t[1].trim().length > 0)
+				.map((t) => t[1]!.trim()),
+		),
+	).slice(0, 20)
+
 	return {
 		eventId: event.id,
 		createdAt: event.created_at,
+		...(publishedAt !== undefined ? { publishedAt } : {}),
+		authorPubkey: event.pubkey,
 		title: title || 'Story',
 		description: description || 'Read this story on Earthly',
+		...(markdownBody ? { markdownBody } : {}),
 		image,
+		...(tags.length > 0 ? { tags } : {}),
 		bbox: parseBbox(event.tags.find((tag) => tag[0] === 'bbox')?.[1]),
 		referencedAddresses: event.tags
 			.filter((tag) => tag[0] === 'a' && typeof tag[1] === 'string')
@@ -336,11 +407,21 @@ export async function fetchSightingOGData(
 	const expirationSeconds = readOGExpirationSeconds(event)
 	const contentExpiresAt = expirationSeconds === null ? null : expirationSeconds * 1000
 
+	const tags = Array.from(
+		new Set(
+			event.tags
+				.filter((t) => t[0] === 't' && typeof t[1] === 'string' && t[1].trim().length > 0)
+				.map((t) => t[1]!.trim()),
+		),
+	).slice(0, 20)
+
 	return {
 		eventId: event.id,
 		createdAt: event.created_at,
+		authorPubkey: event.pubkey,
 		title: title || 'Sighting',
 		description: description || 'See this sighting on Earthly',
+		...(tags.length > 0 ? { tags } : {}),
 		contentExpiresAt,
 	}
 }

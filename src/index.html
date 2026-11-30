@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f1f0e9" />
 
     <!-- Apply the saved theme before first paint (light is the default). -->
     <script>
@@ -30,30 +31,30 @@
     <!-- earthly:metadata:start -->
     <!-- Primary -->
     <title>Earthly — Collaborative Maps on Nostr</title>
-    <meta name="description" content="Collaborative geographic mapping on Nostr. Create, share, and explore GeoJSON datasets on a decentralized network." />
+    <meta name="description" content="Collaborative geographic mapping on Nostr. Create GeoJSON maps, read illustrated map stories, and explore shared places on an open network." />
 
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://earthly.city" />
+    <meta property="og:url" content="https://earthly.city/" />
     <meta property="og:site_name" content="Earthly" />
     <meta property="og:title" content="Earthly — Collaborative Maps on Nostr" />
-    <meta property="og:description" content="Collaborative geographic mapping on Nostr. Create, share, and explore GeoJSON datasets on a decentralized network." />
+    <meta property="og:description" content="Collaborative geographic mapping on Nostr. Create GeoJSON maps, read illustrated map stories, and explore shared places on an open network." />
     <meta property="og:image" content="https://earthly.city/static/og-default.png" />
     <meta property="og:image:secure_url" content="https://earthly.city/static/og-default.png" />
     <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:width" content="408" />
-    <meta property="og:image:height" content="300" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Earthly — collaborative maps on Nostr" />
 
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Earthly — Collaborative Maps on Nostr" />
-    <meta name="twitter:description" content="Collaborative geographic mapping on Nostr. Create, share, and explore GeoJSON datasets on a decentralized network." />
+    <meta name="twitter:description" content="Collaborative geographic mapping on Nostr. Create GeoJSON maps, read illustrated map stories, and explore shared places on an open network." />
     <meta name="twitter:image" content="https://earthly.city/static/og-default.png" />
     <meta name="twitter:image:alt" content="Earthly — collaborative maps on Nostr" />
 
     <!-- Canonical -->
-    <link rel="canonical" href="https://earthly.city" />
+    <link rel="canonical" href="https://earthly.city/" />
     <!-- earthly:metadata:end -->
 
     <!-- Favicons -->
@@ -132,6 +133,46 @@
       @media (prefers-reduced-motion: reduce) {
         .earthly-boot__progress::after { animation: none; width: 72%; }
       }
+      .earthly-ssr {
+        min-height: 100dvh;
+        padding: 2rem 1.25rem 4rem;
+        color: #20211f;
+        background: #f1f0e9;
+        font-family: "IBM Plex Sans", ui-sans-serif, sans-serif;
+        line-height: 1.6;
+      }
+      .dark .earthly-ssr { color: #f3f1e8; background: #171a18; }
+      .earthly-ssr__inner { max-width: 48rem; margin: 0 auto; }
+      .earthly-ssr__nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 1.25rem;
+        padding-bottom: 1rem;
+        margin-bottom: 1.75rem;
+        border-bottom: 1px solid rgba(32, 33, 31, 0.16);
+        font: 600 0.82rem/1 "JetBrains Mono", ui-monospace, monospace;
+      }
+      .earthly-ssr a { color: #1b5e39; text-decoration: underline; text-underline-offset: 3px; }
+      .dark .earthly-ssr a { color: #8ad6ab; }
+      .earthly-ssr h1 { margin: 0.4rem 0 0.75rem; font: 700 2.1rem/1.15 "Playfair Display", Georgia, serif; }
+      .earthly-ssr h2 { margin: 1.75rem 0 0.6rem; font: 700 1.35rem/1.25 "Playfair Display", Georgia, serif; }
+      .earthly-ssr h3 { margin: 1.25rem 0 0.4rem; font: 600 1.05rem/1.3 "IBM Plex Sans", sans-serif; }
+      .earthly-ssr__kicker {
+        margin: 0;
+        color: #247748;
+        font: 600 0.72rem/1 "JetBrains Mono", ui-monospace, monospace;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+      }
+      .earthly-ssr__lead { font-size: 1.08rem; opacity: 0.88; margin: 0 0 1.25rem; }
+      .earthly-ssr__cover { width: 100%; height: auto; border: 1px solid rgba(32, 33, 31, 0.16); margin: 1rem 0 1.5rem; }
+      .earthly-ssr__list { list-style: none; padding: 0; margin: 0.75rem 0; display: grid; gap: 0.85rem; }
+      .earthly-ssr__list li { padding: 0.85rem 1rem; border: 1px solid rgba(32, 33, 31, 0.14); background: rgba(255, 255, 255, 0.45); }
+      .dark .earthly-ssr__list li { border-color: rgba(243, 241, 232, 0.16); background: rgba(255, 255, 255, 0.04); }
+      .earthly-ssr__meta { font: 500 0.78rem/1.4 "JetBrains Mono", ui-monospace, monospace; opacity: 0.72; }
+      .earthly-ssr__prose img { max-width: 100%; height: auto; margin: 1rem 0; }
+      .earthly-ssr__prose blockquote { border-left: 3px solid #247748; margin: 1rem 0; padding-left: 1rem; opacity: 0.88; }
+      .earthly-ssr__boot-status { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid rgba(32, 33, 31, 0.14); }
     </style>
 
     <script data-earthly-boot-guard>
@@ -230,17 +271,25 @@
   </head>
   <body>
     <div id="root">
+      <!-- earthly:ssr:start -->
       <main class="earthly-boot" data-earthly-boot role="status" aria-live="polite">
         <section class="earthly-boot__card" aria-labelledby="earthly-boot-title">
-          <p class="earthly-boot__eyebrow">Earthly · loading field atlas</p>
+          <p class="earthly-boot__eyebrow">Earthly · collaborative maps on Nostr</p>
           <h1 id="earthly-boot-title" data-earthly-boot-title>Opening the map</h1>
-          <p data-earthly-boot-detail>Connecting to the map index and restoring this view…</p>
+          <p data-earthly-boot-detail>Create GeoJSON maps, read illustrated map stories, and explore shared places on Nostr.</p>
           <div class="earthly-boot__progress" aria-hidden="true"></div>
+          <nav class="earthly-ssr__nav" style="margin: 1.25rem 0 0; padding: 0.85rem 0 0; border-bottom: 0; border-top: 1px solid rgba(32,33,31,0.14);" aria-label="Explore Earthly">
+            <a href="/browse/stories">Stories</a>
+            <a href="/browse/maps">Maps</a>
+            <a href="/browse/atlases">Atlases</a>
+            <a href="/tour">Take the tour</a>
+          </nav>
           <button class="earthly-boot__retry" data-earthly-boot-retry type="button" hidden>
             Retry loading
           </button>
         </section>
       </main>
+      <!-- earthly:ssr:end -->
     </div>
     <script>
       window.__earthlyBoot.captureTemplate();

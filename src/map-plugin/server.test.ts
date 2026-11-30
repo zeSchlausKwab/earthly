@@ -115,7 +115,21 @@ test('real MCP client resumes a draft across reconnects, publishes, reopens and 
 		const page = await handler.fetch(
 			new Request(`http://127.0.0.1:3337/embed/${reference}?legend=false`),
 		)
-		expect(await page.text()).toContain('data-mode="embed"')
+		expect(page.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+		const embedHtml = await page.text()
+		expect(embedHtml).toContain('data-mode="embed"')
+		expect(embedHtml).toContain('<meta name="robots" content="noindex, nofollow">')
+
+		const mapPage = await handler.fetch(new Request(`http://127.0.0.1:3337/maps/${reference}`))
+		expect(mapPage.headers.get('x-robots-tag')).toBeNull()
+		expect(await mapPage.text()).toContain(
+			`<link rel="canonical" href="https://earthly.city/map/${encodeURIComponent(reference)}">`,
+		)
+
+		const robots = await handler.fetch(new Request('http://127.0.0.1:3337/robots.txt'))
+		expect(robots.status).toBe(200)
+		expect(await robots.text()).toContain('Disallow: /embed/')
+
 		await second.transport.terminateSession()
 		expect(
 			(await handler.fetch(new Request(`http://127.0.0.1:3337/api/maps/${reference}`))).status,

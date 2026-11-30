@@ -32,6 +32,7 @@ export {
 	generateEntityAppShell,
 	generateStoryReadAppShell,
 	injectOGMetadataIntoAppShell,
+	injectSsrContentIntoAppShell,
 	isNaddrForKind,
 	isStoryReadAddress,
 	type StoryReadAppShellOptions,
@@ -43,6 +44,7 @@ export {
 	fetchStoryOGData,
 	isOGEventExpired,
 	type GeoEventOGData,
+	type GeoFeatureSummary,
 	type SightingOGData,
 	type StoryOGData,
 } from './fetchEvent'

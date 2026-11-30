@@ -2,13 +2,23 @@ import { createOGImageVersion } from './imageVersion'
 
 export interface OGMeta {
 	title: string
+	/** Exact HTML <title> when provided (skips appending `| Earthly`). */
+	fullTitle?: string
 	description: string
 	image?: string
 	/** Clean, crawlable URL used for canonical and Open Graph identity. */
 	url: string
+	/** Optional explicit canonical URL when distinct from `url`. */
+	canonicalUrl?: string
+	/** When true, omits `<link rel="canonical">` (e.g. 404 or private noindex routes). */
+	omitCanonical?: boolean
+	/** Optional robots directive (e.g. `noindex, nofollow`). */
+	robots?: string
+	/** Optional Schema.org JSON-LD payload(s) serialized safely in `<head>`. */
+	jsonLd?: Record<string, unknown> | Array<Record<string, unknown>>
 	/** Client-side application URL used only for the browser redirect. */
 	redirectUrl?: string
-	type?: 'website' | 'article'
+	type?: 'website' | 'article' | 'profile'
 	siteName?: string
 	imageWidth?: number
 	imageHeight?: number
@@ -21,26 +31,54 @@ const SITE_NAME = 'Earthly'
 
 interface PreparedOGMeta {
 	safeTitle: string
+	safeDocumentTitle: string
 	safeDescription: string
 	safeUrlAttr: string
+	safeCanonicalAttr?: string
+	safeRobotsAttr?: string
+	safeJsonLd?: string
 	safeRedirectUrlAttr: string
 	safeRedirectUrlJs: string
 	safeImage: string
 	safeImageAttr: string
 	safeImageAlt: string
 	safeSiteName: string
-	type: 'website' | 'article'
+	type: 'website' | 'article' | 'profile'
 	imageWidth?: number
 	imageHeight?: number
 	imageType?: string
 }
 
+function serializeJsonLd(
+	jsonLd: Record<string, unknown> | Array<Record<string, unknown>> | undefined,
+): string | undefined {
+	if (!jsonLd) return undefined
+	const items = Array.isArray(jsonLd) ? jsonLd : [jsonLd]
+	if (items.length === 0) return undefined
+	return items
+		.map((item) => {
+			const serialized = JSON.stringify(item)
+				.replace(/</g, '\\u003c')
+				.replace(/>/g, '\\u003e')
+				.replace(/&/g, '\\u0026')
+				.replace(/\u2028/g, '\\u2028')
+				.replace(/\u2029/g, '\\u2029')
+			return `<script type="application/ld+json">${serialized}</script>`
+		})
+		.join('\n  ')
+}
+
 function prepareOGMeta(meta: OGMeta): PreparedOGMeta {
 	const {
 		title,
+		fullTitle,
 		description,
 		image = DEFAULT_IMAGE,
 		url,
+		canonicalUrl,
+		omitCanonical = false,
+		robots,
+		jsonLd,
 		redirectUrl = url,
 		type = 'website',
 		siteName = SITE_NAME,
@@ -51,6 +89,12 @@ function prepareOGMeta(meta: OGMeta): PreparedOGMeta {
 	} = meta
 
 	const safeTitle = escapeHtml(title)
+	const safeSiteName = escapeHtml(siteName)
+	const safeDocumentTitle = fullTitle
+		? escapeHtml(fullTitle)
+		: title.trim().toLowerCase() === siteName.trim().toLowerCase()
+			? `${safeSiteName} — Collaborative Maps on Nostr`
+			: `${safeTitle} | ${safeSiteName}`
 	const safeDescription = escapeHtml(description)
 	const truncatedDescription =
 		safeDescription.length > 200 ? `${safeDescription.slice(0, 197)}...` : safeDescription
@@ -62,19 +106,26 @@ function prepareOGMeta(meta: OGMeta): PreparedOGMeta {
 	// context: escapeHtml for attribute/text sinks, escapeJsString for the
 	// inline-script sink.
 	const safeUrl = sanitizeUrl(url, '/')
+	const safeCanonical = omitCanonical
+		? undefined
+		: sanitizeUrl(canonicalUrl ?? url, safeUrl)
 	const safeRedirectUrl = sanitizeUrl(redirectUrl, safeUrl)
 	const safeImage = sanitizeUrl(image, DEFAULT_IMAGE)
 
 	return {
 		safeTitle,
+		safeDocumentTitle,
 		safeDescription: truncatedDescription,
 		safeUrlAttr: escapeHtml(safeUrl),
+		...(safeCanonical ? { safeCanonicalAttr: escapeHtml(safeCanonical) } : {}),
+		...(robots ? { safeRobotsAttr: escapeHtml(robots) } : {}),
+		...(jsonLd ? { safeJsonLd: serializeJsonLd(jsonLd) } : {}),
 		safeRedirectUrlAttr: escapeHtml(safeRedirectUrl),
 		safeRedirectUrlJs: escapeJsString(safeRedirectUrl),
 		safeImage,
 		safeImageAttr: escapeHtml(safeImage),
 		safeImageAlt: escapeHtml(imageAlt),
-		safeSiteName: escapeHtml(siteName),
+		safeSiteName,
 		type,
 		imageWidth,
 		imageHeight,
@@ -97,12 +148,17 @@ function renderPreparedOGHead(meta: PreparedOGMeta): string {
 		meta.imageHeight && Number.isFinite(meta.imageHeight) && meta.imageHeight > 0
 			? `\n  <meta property="og:image:height" content="${Math.floor(meta.imageHeight)}">`
 			: ''
+	const canonicalLink = meta.safeCanonicalAttr
+		? `\n  <link rel="canonical" href="${meta.safeCanonicalAttr}">`
+		: ''
+	const robotsMeta = meta.safeRobotsAttr
+		? `\n  <meta name="robots" content="${meta.safeRobotsAttr}">`
+		: ''
+	const jsonLdScript = meta.safeJsonLd ? `\n  ${meta.safeJsonLd}` : ''
 
 	return `<!-- Primary Meta Tags -->
-  <title>${meta.safeTitle} | ${meta.safeSiteName}</title>
-  <meta name="title" content="${meta.safeTitle} | ${meta.safeSiteName}">
-  <meta name="description" content="${meta.safeDescription}">
-  <link rel="canonical" href="${meta.safeUrlAttr}">
+  <title>${meta.safeDocumentTitle}</title>
+  <meta name="description" content="${meta.safeDescription}">${robotsMeta}${canonicalLink}
 
   <!-- Open Graph / Facebook -->
   <meta property="og:type" content="${meta.type}">
@@ -119,7 +175,7 @@ function renderPreparedOGHead(meta: PreparedOGMeta): string {
   <meta name="twitter:title" content="${meta.safeTitle}">
   <meta name="twitter:description" content="${meta.safeDescription}">
   <meta name="twitter:image" content="${meta.safeImageAttr}">
-  <meta name="twitter:image:alt" content="${meta.safeImageAlt}">`
+  <meta name="twitter:image:alt" content="${meta.safeImageAlt}">${jsonLdScript}`
 }
 
 /** Render only the metadata nodes, for insertion into the executable SPA shell. */
@@ -179,13 +235,14 @@ function generatedImageMeta() {
  */
 export function generateHomeOGHtml(baseUrl: string): string {
 	return generateOGHtml({
-		title: 'Earthly',
+		title: 'Earthly — Collaborative Maps on Nostr',
+		fullTitle: 'Earthly — Collaborative Maps on Nostr',
 		description:
-			'Collaborative geographic mapping on Nostr. Create, share, and explore GeoJSON datasets with a decentralized community.',
-		url: baseUrl,
+			'Collaborative geographic mapping on Nostr. Create GeoJSON maps, read illustrated map stories, and explore shared places on an open network.',
+		url: `${baseUrl}/`,
 		image: `${baseUrl}/static/og-default.png`,
-		imageWidth: 408,
-		imageHeight: 300,
+		imageWidth: 1200,
+		imageHeight: 630,
 		imageType: 'image/png',
 		imageAlt: 'Earthly — collaborative maps on Nostr',
 	})

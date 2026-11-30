@@ -63,10 +63,9 @@ const inflightRefreshes = new Map<string, Promise<CachedOGRecord | null>>()
 let cacheDb: Database | null | undefined
 
 function getCacheKey(type: OGCacheType, naddr: string): string {
-	// v4 payloads can carry verified Blossom-backed geometry in addition to
-	// inline map data. The schema prefix prevents older bbox-only rows from
-	// suppressing the richer preview for their remaining TTL after deployment.
-	return `v4:${type}:${naddr}`
+	// v5 payloads include SSR content fields (Story markdown, named map feature
+	// summaries, author pubkey, tags) in addition to verified Blossom geometry.
+	return `v5:${type}:${naddr}`
 }
 
 function getCacheDb(): Database | null {

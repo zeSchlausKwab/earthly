@@ -81,8 +81,9 @@ health_check() {
         break
       fi
     done
-    served_index_sha="$(curl -fsS --max-time 5 http://127.0.0.1:3000/ | sha256sum | awk '{print $1}' || true)"
+    served_index_sha="$(curl -fsS --max-time 5 http://127.0.0.1:3000/index.html | sha256sum | awk '{print $1}' || true)"
     if [[ "$observation_ready" == "true" && "$served_index_sha" == "$expected_index_sha" ]] && \
+       curl -fsS --max-time 5 http://127.0.0.1:3000/ >/dev/null && \
        pm2_uses_release && \
        curl -fsS --max-time 5 'http://127.0.0.1:8888/search?q=earthly&format=json' >/dev/null; then
       ready_observations=$((ready_observations + 1))

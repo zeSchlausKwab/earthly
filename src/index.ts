@@ -22,11 +22,6 @@ import {
 import { buildWorkerSource } from './lib/workers/buildWorker'
 import { WORKER_ASSETS, type WorkerId } from './lib/workers/workerAssets'
 import {
-	isCrawler,
-	generateHomeOGHtml,
-	generateGeoEventOGHtml,
-	generateContextOGHtml,
-	generateBeaconOGHtml,
 	generateEntityAppShell,
 	generateStoryReadAppShell,
 	createBeaconOGMeta,
@@ -41,7 +36,6 @@ import {
 	fetchCachedStoryEventOGData,
 	createOGImageVersion,
 	getOGImageHeaders,
-	getOGRouteHeaders,
 	getOrCreateOGImage,
 	getPublicBaseUrl,
 	generateOGImagePNG,
@@ -56,6 +50,35 @@ import {
 	type OGCacheType,
 	type OGImageOptions,
 } from './lib/og'
+import {
+	buildAtlasJsonLd,
+	buildBrowseJsonLd,
+	buildHomeJsonLd,
+	buildMapJsonLd,
+	buildPersonJsonLd,
+	buildStoryJsonLd,
+	buildTourJsonLd,
+	classifyFallbackRoute,
+	createRobotsResponse,
+	createSitemapResponse,
+	decodePersonPubkey,
+	fetchSingleProfileFromRelay,
+	getApexRedirectUrl,
+	getBrowseMeta,
+	getSeoCatalog,
+	isBrowseKind,
+	renderAtlasSsrHtml,
+	renderBrowseSsrHtml,
+	renderHomeSsrHtml,
+	renderLiveSsrHtml,
+	renderMapSsrHtml,
+	renderNotFoundSsrHtml,
+	renderPersonSsrHtml,
+	renderSightingSsrHtml,
+	renderStorySsrHtml,
+	renderTourSsrHtml,
+	warmSeoCatalog,
+} from './lib/seo'
 
 const isProduction = process.env.NODE_ENV === 'production'
 const NIP05_DOCUMENT_PATH = join(process.cwd(), 'src', '.well-known', 'nostr.json')
@@ -192,49 +215,292 @@ function serveBuiltFile(builtFile: ReturnType<typeof file>, pathname: string): R
 	return new Response(builtFile, { headers: getBuiltFileHeaders(pathname) })
 }
 
+interface AppShellResponseOptions {
+	ssrHtml?: string
+	status?: number
+	noindex?: boolean
+	cacheStatus?: OGCacheStatus
+}
+
+function toBareNaddr(naddr: string): string {
+	try {
+		const decoded = nip19.decode(naddr)
+		if (decoded.type !== 'naddr') return naddr
+		return nip19.naddrEncode({
+			kind: decoded.data.kind,
+			pubkey: decoded.data.pubkey,
+			identifier: decoded.data.identifier,
+		})
+	} catch {
+		return naddr
+	}
+}
+
+function redirectWwwIfNeeded(req: Request): Response | null {
+	const target = getApexRedirectUrl(req, serverConfig.publicBaseUrl)
+	return target ? Response.redirect(target, 301) : null
+}
+
+function withCanonicalHost(
+	handler: (req: BunRouteRequest) => BunRouteResponse,
+): (req: BunRouteRequest) => BunRouteResponse {
+	return (req) => {
+		const redirect = redirectWwwIfNeeded(req)
+		if (redirect) return redirect
+		return handler(req)
+	}
+}
+
 /** Serve the same executable document as every other client route, replacing
- * only the bounded metadata region generated at build time. */
-async function serveEntityAppShell(meta: OGMeta, cacheStatus: OGCacheStatus): Promise<Response> {
+ * only the bounded metadata and pre-JS SSR regions generated at build time. */
+async function serveEntityAppShell(
+	meta: OGMeta,
+	options: AppShellResponseOptions = {},
+): Promise<Response> {
 	const appShellFile = file(PRODUCTION_INDEX_PATH)
-	const html = generateEntityAppShell(await appShellFile.text(), meta)
+	const html = generateEntityAppShell(await appShellFile.text(), meta, options.ssrHtml)
+	const headers: Record<string, string> = {
+		...getBuiltFileHeaders('/index.html'),
+		...(options.cacheStatus ? { 'X-Earthly-OG-Cache': options.cacheStatus } : {}),
+		...(options.noindex ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
+	}
 	if (!html) {
 		console.error('[Entity route] App shell metadata markers are missing or malformed')
-		return serveBuiltFile(file(PRODUCTION_INDEX_PATH), '/index.html')
+		return new Response(appShellFile, { status: options.status ?? 200, headers })
 	}
 
 	return new Response(html, {
-		headers: {
-			...getBuiltFileHeaders('/index.html'),
-			'X-Earthly-OG-Cache': cacheStatus,
-		},
+		status: options.status ?? 200,
+		headers,
 	})
 }
 
-function servePlainAppShell(): Response {
-	return serveBuiltFile(file(PRODUCTION_INDEX_PATH), '/index.html')
+async function serveNotFoundAppShell(req: Request): Promise<Response> {
+	const baseUrl = getBaseUrl(req)
+	return serveEntityAppShell(
+		{
+			title: 'Not found',
+			description: 'This path is not on the map.',
+			url: `${baseUrl}/`,
+			omitCanonical: true,
+			robots: 'noindex, nofollow',
+			image: `${baseUrl}/static/og-default.png`,
+			imageWidth: 1200,
+			imageHeight: 630,
+			imageType: 'image/png',
+		},
+		{
+			status: 404,
+			noindex: true,
+			ssrHtml: renderNotFoundSsrHtml(),
+		},
+	)
 }
 
-/** Canonical Map object route. Legacy `/geoevent` links remain metadata pages
- * that hand browsers to this clean path. */
-async function handleMapAppRoute(req: BunRouteRequest): Promise<Response> {
-	const naddr = req.params.naddr ?? ''
-	if (!isNaddrForKind(naddr, GEO_EVENT_KIND)) return servePlainAppShell()
+async function serveNoindexAppShell(req: Request, title = 'Earthly'): Promise<Response> {
+	const baseUrl = getBaseUrl(req)
+	return serveEntityAppShell(
+		{
+			title,
+			description:
+				'Collaborative geographic mapping on Nostr. Create GeoJSON maps, read illustrated map stories, and explore shared places.',
+			url: `${baseUrl}/`,
+			omitCanonical: true,
+			robots: 'noindex, nofollow',
+			image: `${baseUrl}/static/og-default.png`,
+			imageWidth: 1200,
+			imageHeight: 630,
+			imageType: 'image/png',
+		},
+		{ status: 200, noindex: true },
+	)
+}
+
+async function handleHomeRoute(req: BunRouteRequest): Promise<Response> {
+	const baseUrl = getBaseUrl(req)
+	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 1200 })
+	return serveEntityAppShell(
+		{
+			title: 'Earthly — Collaborative Maps on Nostr',
+			fullTitle: 'Earthly — Collaborative Maps on Nostr',
+			description:
+				'Collaborative geographic mapping on Nostr. Create GeoJSON maps, read illustrated map stories, and explore shared places on an open network.',
+			url: `${baseUrl}/`,
+			image: `${baseUrl}/static/og-default.png`,
+			imageWidth: 1200,
+			imageHeight: 630,
+			imageType: 'image/png',
+			imageAlt: 'Earthly — collaborative maps on Nostr',
+			jsonLd: buildHomeJsonLd(baseUrl),
+		},
+		{
+			ssrHtml: renderHomeSsrHtml(catalog),
+		},
+	)
+}
+
+async function handleTourRoute(req: BunRouteRequest): Promise<Response> {
+	const baseUrl = getBaseUrl(req)
+	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 800 })
+	return serveEntityAppShell(
+		{
+			title: 'Tour Earthly — Maps become shared places',
+			fullTitle: 'Tour Earthly — Maps become shared places',
+			description:
+				'See how Earthly turns local knowledge into collaborative GeoJSON maps on Nostr—from drawing a place to commenting and sharing on mobile.',
+			url: `${baseUrl}/tour`,
+			image: `${baseUrl}/static/og-default.png`,
+			imageWidth: 1200,
+			imageHeight: 630,
+			imageType: 'image/png',
+			imageAlt: 'Tour Earthly — collaborative maps on Nostr',
+			jsonLd: buildTourJsonLd(baseUrl),
+		},
+		{
+			ssrHtml: renderTourSsrHtml(catalog),
+		},
+	)
+}
+
+async function handleBrowseRoute(req: BunRouteRequest): Promise<Response> {
+	const rawKind = req.params.kind ?? ''
+	if (!isBrowseKind(rawKind)) return serveNotFoundAppShell(req)
 
 	const baseUrl = getBaseUrl(req)
-	const { data, cacheStatus } = await fetchCachedGeoEventOGData(naddr, serverConfig.relayUrl, {
-		waitForFreshMs: 3000,
-	})
+	const url = new URL(req.url)
+	const hasFilterQuery = url.searchParams.has('q') || url.searchParams.has('in')
+	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 1200 })
+	const copy = getBrowseMeta(rawKind)
+	const items =
+		rawKind === 'people'
+			? Object.values(catalog.profiles).map((profile) => ({
+					name: profile.name,
+					url: `${baseUrl}/person/${profile.npub}`,
+					...(profile.about ? { description: profile.about } : {}),
+				}))
+			: catalog.items
+					.filter((item) => {
+						if (rawKind === 'stories') return item.type === 'story'
+						if (rawKind === 'maps') return item.type === 'map'
+						if (rawKind === 'atlases') return item.type === 'atlas'
+						if (rawKind === 'sightings') return item.type === 'sighting'
+						return false
+					})
+					.map((item) => ({
+						name: item.title,
+						url: `${baseUrl}${item.path}`,
+						description: item.description,
+					}))
+
 	return serveEntityAppShell(
-		createGeoEventOGMeta(
-			baseUrl,
-			naddr,
-			data?.title ?? 'Map',
-			data?.description ?? 'View this map on Earthly',
-			undefined,
-			data?.eventId,
-			'map',
-		),
-		cacheStatus,
+		{
+			title: copy.title,
+			fullTitle: copy.title,
+			description: copy.lead,
+			url: `${baseUrl}/browse/${rawKind}`,
+			...(hasFilterQuery ? { robots: 'noindex, follow' } : {}),
+			image: `${baseUrl}/static/og-default.png`,
+			imageWidth: 1200,
+			imageHeight: 630,
+			imageType: 'image/png',
+			imageAlt: copy.title,
+			jsonLd: buildBrowseJsonLd(baseUrl, rawKind, copy.title, copy.lead, items),
+		},
+		{
+			noindex: hasFilterQuery,
+			ssrHtml: renderBrowseSsrHtml(rawKind, catalog),
+		},
+	)
+}
+
+async function handlePersonRoute(req: BunRouteRequest): Promise<Response> {
+	const rawId = req.params.id ?? ''
+	const pubkey = decodePersonPubkey(rawId)
+	if (!pubkey) return serveNotFoundAppShell(req)
+
+	const baseUrl = getBaseUrl(req)
+	const npub = nip19.npubEncode(pubkey)
+	const canonicalUrl = `${baseUrl}/person/${npub}`
+	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 1200 })
+	const profile =
+		catalog.profiles[pubkey] ??
+		(await fetchSingleProfileFromRelay(serverConfig.relayUrl, pubkey, 1500)) ??
+		undefined
+	const authorItems = catalog.items.filter((item) => item.pubkey === pubkey)
+	const name = profile?.name ?? `${npub.slice(0, 14)}…`
+	const description =
+		profile?.about ||
+		`Explore ${authorItems.length} public maps and stories published by ${name} on Earthly.`
+
+	return serveEntityAppShell(
+		{
+			title: name,
+			description,
+			url: canonicalUrl,
+			type: 'profile',
+			image: profile?.picture || `${baseUrl}/static/og-default.png`,
+			...(profile?.picture ? {} : { imageWidth: 1200, imageHeight: 630, imageType: 'image/png' }),
+			imageAlt: `${name} on Earthly`,
+			...(authorItems.length === 0 && !profile ? { robots: 'noindex, follow' } : {}),
+			jsonLd: buildPersonJsonLd({
+				baseUrl,
+				canonicalUrl,
+				name,
+				about: profile?.about,
+				picture: profile?.picture,
+				website: profile?.website,
+			}),
+		},
+		{
+			noindex: authorItems.length === 0 && !profile,
+			ssrHtml: renderPersonSsrHtml(pubkey, profile, authorItems),
+		},
+	)
+}
+
+/** Canonical Map object route. */
+async function handleMapAppRoute(req: BunRouteRequest): Promise<Response> {
+	const naddr = req.params.naddr ?? ''
+	if (!isNaddrForKind(naddr, GEO_EVENT_KIND)) return serveNotFoundAppShell(req)
+
+	const baseUrl = getBaseUrl(req)
+	const canonicalNaddr = toBareNaddr(naddr)
+	const [{ data, cacheStatus }, catalog] = await Promise.all([
+		fetchCachedGeoEventOGData(naddr, serverConfig.relayUrl, { waitForFreshMs: 3000 }),
+		getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 800 }),
+	])
+	if (!data) return serveNotFoundAppShell(req)
+
+	const meta = createGeoEventOGMeta(
+		baseUrl,
+		canonicalNaddr,
+		data.title,
+		data.description,
+		undefined,
+		data.eventId,
+		'map',
+	)
+	const authorName = data.authorPubkey ? catalog.profiles[data.authorPubkey]?.name : undefined
+	return serveEntityAppShell(
+		{
+			...meta,
+			jsonLd: buildMapJsonLd({
+				baseUrl,
+				canonicalUrl: meta.url,
+				title: data.title,
+				description: data.description,
+				imageUrl: meta.image ?? `${baseUrl}/static/og-default.png`,
+				createdAt: data.createdAt,
+				authorPubkey: data.authorPubkey,
+				authorName,
+				bbox: data.bbox,
+				tags: data.tags,
+			}),
+		},
+		{
+			cacheStatus,
+			ssrHtml: renderMapSsrHtml(data, catalog, meta.image ?? `${baseUrl}/static/og-default.png`),
+		},
 	)
 }
 
@@ -242,180 +508,200 @@ async function handleMapAppRoute(req: BunRouteRequest): Promise<Response> {
  * Maps without writing that presentation into route state. */
 async function handleAtlasAppRoute(req: BunRouteRequest): Promise<Response> {
 	const naddr = req.params.naddr ?? ''
-	if (!isNaddrForKind(naddr, MAP_CONTEXT_KIND)) return servePlainAppShell()
+	if (!isNaddrForKind(naddr, MAP_CONTEXT_KIND)) return serveNotFoundAppShell(req)
 
 	const baseUrl = getBaseUrl(req)
-	const { data, cacheStatus } = await fetchCachedContextEventOGData(naddr, serverConfig.relayUrl, {
-		waitForFreshMs: 3000,
-	})
-	const referencedMap = data?.image
+	const canonicalNaddr = toBareNaddr(naddr)
+	const [{ data, cacheStatus }, catalog] = await Promise.all([
+		fetchCachedContextEventOGData(naddr, serverConfig.relayUrl, { waitForFreshMs: 3000 }),
+		getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 800 }),
+	])
+	if (!data) return serveNotFoundAppShell(req)
+
+	const referencedMap = data.image
 		? { eventIds: [] }
-		: await resolveReferencedMap(data?.referencedAddresses ?? [])
-	const imageIdentity = createPreviewIdentity(data?.eventId, referencedMap.eventIds)
+		: await resolveReferencedMap(data.referencedAddresses)
+	const imageIdentity = createPreviewIdentity(data.eventId, referencedMap.eventIds)
+	const meta = createContextOGMeta(
+		baseUrl,
+		canonicalNaddr,
+		data.title,
+		data.description,
+		undefined,
+		imageIdentity,
+		'atlas',
+	)
+	const itemByAddress = new Map(catalog.items.map((item) => [item.address, item]))
+	const listItems = data.referencedAddresses
+		.map((address) => itemByAddress.get(address))
+		.filter((item): item is NonNullable<typeof item> => Boolean(item))
+		.map((item) => ({ name: item.title, url: `${baseUrl}${item.path}` }))
+
 	return serveEntityAppShell(
-		createContextOGMeta(
-			baseUrl,
-			naddr,
-			data?.title ?? 'Atlas',
-			data?.description ?? 'Explore this Atlas on Earthly',
-			undefined,
-			imageIdentity,
-			'atlas',
-		),
-		cacheStatus,
+		{
+			...meta,
+			jsonLd: buildAtlasJsonLd({
+				baseUrl,
+				canonicalUrl: meta.url,
+				title: data.title,
+				description: data.description,
+				imageUrl: meta.image ?? `${baseUrl}/static/og-default.png`,
+				items: listItems,
+			}),
+		},
+		{
+			cacheStatus,
+			ssrHtml: renderAtlasSsrHtml(data, catalog, meta.image ?? `${baseUrl}/static/og-default.png`),
+		},
 	)
 }
 
 /** Canonical Live object route. */
 async function handleLiveAppRoute(req: BunRouteRequest): Promise<Response> {
 	const naddr = req.params.naddr ?? ''
-	if (!isNaddrForKind(naddr, LIVE_BEACON_KIND)) return servePlainAppShell()
+	if (!isNaddrForKind(naddr, LIVE_BEACON_KIND)) return serveNotFoundAppShell(req)
 
 	const baseUrl = getBaseUrl(req)
+	const canonicalNaddr = toBareNaddr(naddr)
 	const { data, cacheStatus } = await fetchCachedBeaconEventOGData(naddr, serverConfig.relayUrl, {
 		waitForFreshMs: 3000,
 	})
-	return serveEntityAppShell(
-		createBeaconOGMeta(
-			baseUrl,
-			naddr,
-			data?.title ?? 'Live location',
-			data?.description ?? 'Live location — may have ended. Watch it on Earthly.',
-			data?.eventId,
-			'live',
-		),
+	if (!data) return serveNotFoundAppShell(req)
+
+	const meta = createBeaconOGMeta(
+		baseUrl,
+		canonicalNaddr,
+		data.title,
+		data.description,
+		data.eventId,
+		'live',
+	)
+	return serveEntityAppShell(meta, {
 		cacheStatus,
-	)
+		ssrHtml: renderLiveSsrHtml(data, meta.image ?? `${baseUrl}/static/og-default.png`),
+	})
 }
 
-/**
- * Serve a stable metadata document for every legacy dataset share URL. The document
- * redirects browsers into the canonical Map route, but does not rely on a brittle
- * crawler user-agent allow-list to decide whether metadata is present.
- */
-async function handleGeoEventRoute(req: BunRouteRequest): Promise<Response> {
+/** Permanent 301 redirect from legacy /geoevent/:naddr share URLs to /map/:naddr. */
+function handleGeoEventRoute(req: BunRouteRequest): Response {
 	const naddr = req.params.naddr ?? ''
 	const commentId = req.params.commentId ?? ''
 	const baseUrl = getBaseUrl(req)
-
-	if (!naddr) {
-		return Response.redirect(baseUrl, 302)
-	}
-
-	const { data, cacheStatus } = await fetchCachedGeoEventOGData(naddr, serverConfig.relayUrl, {
-		waitForFreshMs: 3000,
-	})
-	const redirectUrl = commentId
-		? `${baseUrl}/map/${naddr}/comment/${commentId}`
-		: `${baseUrl}/map/${naddr}`
-	const html = generateGeoEventOGHtml(
-		baseUrl,
-		naddr,
-		data?.title ?? 'Map',
-		data?.description ?? 'View this map on Earthly',
-		undefined,
-		data?.eventId,
-		redirectUrl,
-	)
-	return new Response(html, {
-		headers: getOGRouteHeaders(cacheStatus),
-	})
+	if (!naddr) return Response.redirect(`${baseUrl}/`, 301)
+	const target = commentId
+		? `${baseUrl}/map/${encodeURIComponent(naddr)}/comment/${encodeURIComponent(commentId)}`
+		: `${baseUrl}/map/${encodeURIComponent(naddr)}`
+	return Response.redirect(target, 301)
 }
 
-/**
- * Handle the legacy /context/:naddr share alias with stable metadata and a clean redirect.
- */
-async function handleContextRoute(req: BunRouteRequest): Promise<Response> {
+/** Permanent 301 redirect from legacy /context/:naddr and /mapcontext/:naddr to /atlas/:naddr. */
+function handleContextRoute(req: BunRouteRequest): Response {
 	const naddr = req.params.naddr ?? ''
 	const commentId = req.params.commentId ?? ''
 	const baseUrl = getBaseUrl(req)
-
-	if (!naddr) {
-		return Response.redirect(baseUrl, 302)
-	}
-
-	const { data, cacheStatus } = await fetchCachedContextEventOGData(naddr, serverConfig.relayUrl, {
-		waitForFreshMs: 3000,
-	})
-	const redirectUrl = commentId
-		? `${baseUrl}/atlas/${naddr}/comment/${commentId}`
-		: `${baseUrl}/atlas/${naddr}`
-	const referencedMap = data?.image
-		? { eventIds: [] }
-		: await resolveReferencedMap(data?.referencedAddresses ?? [])
-	const imageIdentity = createPreviewIdentity(data?.eventId, referencedMap.eventIds)
-	const html = generateContextOGHtml(
-		baseUrl,
-		naddr,
-		data?.title ?? 'Atlas',
-		data?.description ?? 'Explore this Atlas on Earthly',
-		undefined,
-		imageIdentity,
-		redirectUrl,
-	)
-	return new Response(html, {
-		headers: getOGRouteHeaders(cacheStatus),
-	})
+	if (!naddr) return Response.redirect(`${baseUrl}/`, 301)
+	const target = commentId
+		? `${baseUrl}/atlas/${encodeURIComponent(naddr)}/comment/${encodeURIComponent(commentId)}`
+		: `${baseUrl}/atlas/${encodeURIComponent(naddr)}`
+	return Response.redirect(target, 301)
 }
 
-/** Handle the Story object in the Margin while enriching its executable shell. */
+/** Handle the Story object in the Margin while consolidating SEO canonical to /read/:naddr. */
 async function handleStoryRoute(req: BunRouteRequest): Promise<Response> {
 	const naddr = req.params.naddr ?? ''
-	if (!isNaddrForKind(naddr, ARTICLE_KIND)) return servePlainAppShell()
+	if (!isNaddrForKind(naddr, ARTICLE_KIND)) return serveNotFoundAppShell(req)
 
 	const baseUrl = getBaseUrl(req)
-	const { data, cacheStatus } = await fetchCachedStoryEventOGData(naddr, serverConfig.relayUrl, {
-		waitForFreshMs: 3000,
-	})
-	const referencedMap = data?.image
+	const canonicalNaddr = toBareNaddr(naddr)
+	const [{ data, cacheStatus }, catalog] = await Promise.all([
+		fetchCachedStoryEventOGData(naddr, serverConfig.relayUrl, { waitForFreshMs: 3000 }),
+		getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 800 }),
+	])
+	if (!data) return serveNotFoundAppShell(req)
+
+	const referencedMap = data.image
 		? { eventIds: [] }
-		: await resolveReferencedMap(data?.referencedAddresses ?? [])
-	const imageIdentity = createPreviewIdentity(data?.eventId, referencedMap.eventIds)
+		: await resolveReferencedMap(data.referencedAddresses)
+	const imageIdentity = createPreviewIdentity(data.eventId, referencedMap.eventIds)
+	const meta = createStoryOGMeta(
+		baseUrl,
+		canonicalNaddr,
+		data.title,
+		data.description,
+		undefined,
+		imageIdentity,
+		'read',
+	)
+	const authorName = data.authorPubkey ? catalog.profiles[data.authorPubkey]?.name : undefined
 	return serveEntityAppShell(
-		createStoryOGMeta(
-			baseUrl,
-			naddr,
-			data?.title ?? 'Story',
-			data?.description ?? 'Read this story on Earthly',
-			undefined,
-			imageIdentity,
-			'story',
-		),
-		cacheStatus,
+		{
+			...meta,
+			jsonLd: buildStoryJsonLd({
+				baseUrl,
+				canonicalUrl: meta.url,
+				title: data.title,
+				description: data.description,
+				imageUrl: meta.image ?? `${baseUrl}/static/og-default.png`,
+				createdAt: data.createdAt,
+				publishedAt: data.publishedAt,
+				authorPubkey: data.authorPubkey,
+				authorName,
+				tags: data.tags,
+			}),
+		},
+		{
+			cacheStatus,
+			ssrHtml: renderStorySsrHtml(data, catalog, meta.image ?? `${baseUrl}/static/og-default.png`),
+		},
 	)
 }
 
 /**
- * Handle the canonical Story reader. Unlike the legacy share route, this sends
- * the executable SPA document at the requested URL and enriches only its
- * metadata region. Crawlers and browsers therefore receive the same document;
- * no user-agent sniffing or redirect is involved.
+ * Handle the canonical Story reader. Sends the executable SPA document enriched
+ * with full Story metadata, JSON-LD Article schema, and semantic pre-JS HTML so
+ * crawlers and browsers receive the same document without UA sniffing.
  */
 async function handleStoryReadRoute(req: BunRouteRequest): Promise<Response> {
 	const naddr = req.params.naddr ?? ''
-	const appShellFile = file(PRODUCTION_INDEX_PATH)
-
-	// Keep malformed/wrong-kind input out of the OG cache and relay. The ordinary
-	// app shell still boots, so the client router owns the visible not-found state.
-	if (!isStoryReadAddress(naddr)) {
-		return serveBuiltFile(appShellFile, '/index.html')
-	}
+	if (!isStoryReadAddress(naddr)) return serveNotFoundAppShell(req)
 
 	const baseUrl = getBaseUrl(req)
-	const { data, cacheStatus } = await fetchCachedStoryEventOGData(naddr, serverConfig.relayUrl, {
-		waitForFreshMs: 3000,
-	})
-	const referencedMap = data?.image
+	const canonicalNaddr = toBareNaddr(naddr)
+	const [{ data, cacheStatus }, catalog] = await Promise.all([
+		fetchCachedStoryEventOGData(naddr, serverConfig.relayUrl, { waitForFreshMs: 3000 }),
+		getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 800 }),
+	])
+	if (!data) return serveNotFoundAppShell(req)
+
+	const referencedMap = data.image
 		? { eventIds: [] }
-		: await resolveReferencedMap(data?.referencedAddresses ?? [])
-	const imageIdentity = createPreviewIdentity(data?.eventId, referencedMap.eventIds)
+		: await resolveReferencedMap(data.referencedAddresses)
+	const imageIdentity = createPreviewIdentity(data.eventId, referencedMap.eventIds)
+	const appShellFile = file(PRODUCTION_INDEX_PATH)
 	const appShell = await appShellFile.text()
+	const canonicalUrl = `${baseUrl}/read/${canonicalNaddr}`
+	const imageVersion = createOGImageVersion(imageIdentity)
+	const ogImageUrl = `${baseUrl}/og/image/story/${canonicalNaddr}${imageVersion ? `/${imageVersion}` : ''}`
+	const authorName = data.authorPubkey ? catalog.profiles[data.authorPubkey]?.name : undefined
 	const html = generateStoryReadAppShell(appShell, {
 		baseUrl,
-		naddr,
-		title: data?.title ?? 'Story',
-		description: data?.description ?? 'Read this story on Earthly',
+		naddr: canonicalNaddr,
+		title: data.title,
+		description: data.description,
 		imageIdentity,
+		jsonLd: buildStoryJsonLd({
+			baseUrl,
+			canonicalUrl,
+			title: data.title,
+			description: data.description,
+			imageUrl: ogImageUrl,
+			createdAt: data.createdAt,
+			publishedAt: data.publishedAt,
+			authorPubkey: data.authorPubkey,
+			authorName,
+			tags: data.tags,
+		}),
+		ssrHtml: renderStorySsrHtml(data, catalog, ogImageUrl),
 	})
 
 	if (!html) {
@@ -436,66 +722,42 @@ async function handleStoryReadRoute(req: BunRouteRequest): Promise<Response> {
  *
  * SIGHT-03 (Pitfall P-1): the underlying `fetchSightingOGData` independently
  * checks the NIP-40 `expiration` tag and returns null for an expired sighting, so
- * a crawl of an expired/removed sighting renders the generic fallback card — the
- * sighting's title/description are never leaked.
+ * an expired/removed sighting returns 404 without leaking its title/description.
  */
 async function handleSightingRoute(req: BunRouteRequest): Promise<Response> {
 	const naddr = req.params.naddr ?? ''
-	if (!isNaddrForKind(naddr, TEMPORAL_SIGHTING_KIND)) return servePlainAppShell()
+	if (!isNaddrForKind(naddr, TEMPORAL_SIGHTING_KIND)) return serveNotFoundAppShell(req)
 
 	const baseUrl = getBaseUrl(req)
+	const canonicalNaddr = toBareNaddr(naddr)
 	const { data, cacheStatus } = await fetchCachedSightingEventOGData(naddr, serverConfig.relayUrl, {
 		waitForFreshMs: 3000,
 	})
-	return serveEntityAppShell(
-		createSightingOGMeta(
-			baseUrl,
-			naddr,
-			data?.title ?? 'Sighting',
-			data?.description ?? 'See this sighting on Earthly',
-			data?.eventId,
-		),
-		cacheStatus,
+	if (!data) return serveNotFoundAppShell(req)
+
+	const meta = createSightingOGMeta(
+		baseUrl,
+		canonicalNaddr,
+		data.title,
+		data.description,
+		data.eventId,
 	)
+	return serveEntityAppShell(meta, {
+		cacheStatus,
+		ssrHtml: renderSightingSsrHtml(data, meta.image ?? `${baseUrl}/static/og-default.png`),
+	})
 }
 
-/**
- * Handle the legacy /beacon/:naddr share alias with OG metadata and a clean redirect. A thin
- * per-kind clone of handleSightingRoute (Phase 13 / XCUT-02 owns generalization).
- *
- * T-12-05-OGLEAK (Pitfall P-1): the underlying `fetchBeaconOGData` independently
- * checks the NIP-40 `expiration` tag and returns null for an expired beacon, so a
- * crawl of an expired/removed beacon renders the generic fallback card — the
- * beacon's label is never leaked. The share naddr carries the THROWAWAY pubkey
- * (the beacon is not under the user's profile, D-05); the fetch resolves it by
- * `{ kind, pubkey, #d }`.
- */
-async function handleBeaconRoute(req: BunRouteRequest): Promise<Response> {
+/** Permanent 301 redirect from legacy /beacon/:naddr share URLs to /live/:naddr. */
+function handleBeaconRoute(req: BunRouteRequest): Response {
 	const naddr = req.params.naddr ?? ''
 	const commentId = req.params.commentId ?? ''
 	const baseUrl = getBaseUrl(req)
-
-	if (!naddr) {
-		return Response.redirect(baseUrl, 302)
-	}
-
-	const { data, cacheStatus } = await fetchCachedBeaconEventOGData(naddr, serverConfig.relayUrl, {
-		waitForFreshMs: 3000,
-	})
-	const redirectUrl = commentId
-		? `${baseUrl}/live/${naddr}/comment/${commentId}`
-		: `${baseUrl}/live/${naddr}`
-	const html = generateBeaconOGHtml(
-		baseUrl,
-		naddr,
-		data?.title ?? 'Live location',
-		data?.description ?? 'Live location — may have ended. Watch it on Earthly.',
-		data?.eventId,
-		redirectUrl,
-	)
-	return new Response(html, {
-		headers: getOGRouteHeaders(cacheStatus),
-	})
+	if (!naddr) return Response.redirect(`${baseUrl}/`, 301)
+	const target = commentId
+		? `${baseUrl}/live/${encodeURIComponent(naddr)}/comment/${encodeURIComponent(commentId)}`
+		: `${baseUrl}/live/${encodeURIComponent(naddr)}`
+	return Response.redirect(target, 301)
 }
 
 /**
@@ -683,6 +945,12 @@ const apiRoutes: Record<string, BunRoute> = {
 			}
 		},
 	},
+	'/robots.txt': withCanonicalHost((req) => createRobotsResponse(req, getBaseUrl(req))),
+	'/sitemap.xml': withCanonicalHost(async (req) => {
+		const baseUrl = getBaseUrl(req)
+		const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 8000 })
+		return createSitemapResponse(req, baseUrl, catalog)
+	}),
 	// NIP-05 (§ "Allowing access from JavaScript apps") requires wildcard CORS.
 	// Keeping this as an exact route also guarantees that the well-known request
 	// never falls through to the SPA index or an HTTP redirect.
@@ -742,27 +1010,38 @@ if (!isProduction) {
 	}
 
 	if (isProduction) {
-		// Stable public entity/OG routes (production only).
+		// Pre-warm the public Nostr SEO catalog projection in the background.
+		warmSeoCatalog(serverConfig.relayUrl)
+
+		// Stable public page, entity, OG, and legacy redirect routes (production only).
 		const ogRoutes: Record<string, BunRoute> = {
-			'/map/:naddr': handleMapAppRoute,
-			'/map/:naddr/comment/:commentId': handleMapAppRoute,
-			'/atlas/:naddr': handleAtlasAppRoute,
-			'/atlas/:naddr/comment/:commentId': handleAtlasAppRoute,
-			'/live/:naddr': handleLiveAppRoute,
-			'/live/:naddr/comment/:commentId': handleLiveAppRoute,
-			'/geoevent/:naddr': handleGeoEventRoute,
-			'/geoevent/:naddr/comment/:commentId': handleGeoEventRoute,
-			'/context/:naddr': handleContextRoute,
-			'/context/:naddr/comment/:commentId': handleContextRoute,
-			'/story/:naddr': handleStoryRoute,
-			'/story/:naddr/comment/:commentId': handleStoryRoute,
-			'/read/:naddr': handleStoryReadRoute,
-			'/sighting/:naddr': handleSightingRoute,
-			'/sighting/:naddr/comment/:commentId': handleSightingRoute,
-			'/beacon/:naddr': handleBeaconRoute,
-			'/beacon/:naddr/comment/:commentId': handleBeaconRoute,
-			'/og/image/:type/:naddr/:version': handleOGImageRoute,
-			'/og/image/:type/:naddr': handleOGImageRoute,
+			'/': withCanonicalHost(handleHomeRoute),
+			'/tour': withCanonicalHost(handleTourRoute),
+			'/browse/:kind': withCanonicalHost(handleBrowseRoute),
+			'/person/:id': withCanonicalHost(handlePersonRoute),
+			'/in/:atlas': withCanonicalHost((req) => serveNoindexAppShell(req, 'Atlas Lens')),
+			'/map/:naddr': withCanonicalHost(handleMapAppRoute),
+			'/map/:naddr/comment/:commentId': withCanonicalHost(handleMapAppRoute),
+			'/atlas/:naddr': withCanonicalHost(handleAtlasAppRoute),
+			'/atlas/:naddr/comment/:commentId': withCanonicalHost(handleAtlasAppRoute),
+			'/live/:naddr': withCanonicalHost(handleLiveAppRoute),
+			'/live/:naddr/comment/:commentId': withCanonicalHost(handleLiveAppRoute),
+			'/geoevent/:naddr': withCanonicalHost(handleGeoEventRoute),
+			'/geoevent/:naddr/comment/:commentId': withCanonicalHost(handleGeoEventRoute),
+			'/context/:naddr': withCanonicalHost(handleContextRoute),
+			'/context/:naddr/comment/:commentId': withCanonicalHost(handleContextRoute),
+			'/mapcontext/:naddr': withCanonicalHost(handleContextRoute),
+			'/mapcontext/:naddr/comment/:commentId': withCanonicalHost(handleContextRoute),
+			'/story/:naddr': withCanonicalHost(handleStoryRoute),
+			'/story/:naddr/comment/:commentId': withCanonicalHost(handleStoryRoute),
+			'/read/:naddr': withCanonicalHost(handleStoryReadRoute),
+			'/read/:naddr/comment/:commentId': withCanonicalHost(handleStoryReadRoute),
+			'/sighting/:naddr': withCanonicalHost(handleSightingRoute),
+			'/sighting/:naddr/comment/:commentId': withCanonicalHost(handleSightingRoute),
+			'/beacon/:naddr': withCanonicalHost(handleBeaconRoute),
+			'/beacon/:naddr/comment/:commentId': withCanonicalHost(handleBeaconRoute),
+			'/og/image/:type/:naddr/:version': withCanonicalHost(handleOGImageRoute),
+			'/og/image/:type/:naddr': withCanonicalHost(handleOGImageRoute),
 		}
 
 		// Production: Serve static files from dist/ and public/
@@ -773,22 +1052,15 @@ if (!isProduction) {
 				...apiRoutes,
 				...ogRoutes,
 				// Explicit static file route for stable URLs
-				'/static/*': serveStaticFile,
+				'/static/*': withCanonicalHost(serveStaticFile),
 				'/*': async (req) => {
+					const redirect = redirectWwwIfNeeded(req)
+					if (redirect) return redirect
+
 					const url = new URL(req.url)
+					const pathname = url.pathname
 
-					// Check for crawler on home page
-					if (url.pathname === '/' && isCrawler(req)) {
-						const baseUrl = getBaseUrl(req)
-						const html = generateHomeOGHtml(baseUrl)
-						return new Response(html, {
-							headers: getBuiltFileHeaders('/index.html'),
-						})
-					}
-
-					const pathname = url.pathname === '/' ? '/index.html' : url.pathname
-
-					// Try to serve from public/ first (for static assets like images)
+					// Try to serve from public/ first (for static assets like /favicon.ico)
 					const publicPath = join(process.cwd(), 'public', pathname)
 					const publicFile = file(publicPath)
 
@@ -796,7 +1068,7 @@ if (!isProduction) {
 						return serveBuiltFile(publicFile, pathname)
 					}
 
-					// Try to serve from dist/ (built assets)
+					// Try to serve from dist/ (built assets, including exact /index.html for release health checks)
 					const filePath = join(process.cwd(), 'dist', pathname)
 					const staticFile = file(filePath)
 
@@ -805,10 +1077,8 @@ if (!isProduction) {
 					}
 
 					// Assets that must NEVER fall through to the SPA index.html: a missing
-					// script/wasm/style served as text/html produces the opaque
-					// "Expected a JavaScript-or-Wasm module script" failure instead of a
-					// debuggable 404. Route paths (naddr segments, d-tags) never end in
-					// these extensions, so this cannot shadow client-side routes.
+					// script/wasm/style/xml/txt served as text/html produces opaque failures
+					// or invalid crawler responses instead of a clean 404.
 					if (isBrowserAssetPath(pathname)) {
 						return new Response('Not found', {
 							status: 404,
@@ -816,8 +1086,12 @@ if (!isProduction) {
 						})
 					}
 
-					// If file not found, serve index.html for client-side routing
-					return serveBuiltFile(file(join(process.cwd(), 'dist', 'index.html')), '/index.html')
+					const classification = classifyFallbackRoute(pathname)
+					if (classification.kind === 'noindex-app') {
+						return serveNoindexAppShell(req)
+					}
+
+					return serveNotFoundAppShell(req)
 				},
 			},
 		})

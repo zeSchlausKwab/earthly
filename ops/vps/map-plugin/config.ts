@@ -45,7 +45,7 @@ export function runtimeArtifacts(settings: DeploymentSettings, releaseDir: strin
 		},
 		out_file: join(sharedDir, 'logs/maps-out.log'), error_file: join(sharedDir, 'logs/maps-error.log'),
 	}]
-	const caddy = `# BEGIN earthly-map-plugin\n${settings.hostname} {\n\treverse_proxy 127.0.0.1:${settings.httpPort} {\n\t\tflush_interval -1\n\t}\n}\n# END earthly-map-plugin\n`
+	const caddy = `# BEGIN earthly-map-plugin\n${settings.hostname} {\n\tencode zstd gzip\n\treverse_proxy 127.0.0.1:${settings.httpPort} {\n\t\tflush_interval -1\n\t}\n}\n# END earthly-map-plugin\n`
 	return { ecosystem: `module.exports = ${JSON.stringify({ apps }, null, 2)}\n`, caddy }
 }
 
