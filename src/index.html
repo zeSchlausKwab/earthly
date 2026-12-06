@@ -23,6 +23,8 @@
          JetBrains Mono (values), Playfair Display (editorial display) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
+    <link rel="dns-prefetch" href="https://tiles.openfreemap.org" />
     <link
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Playfair+Display:wght@600;700;800&display=swap"
       rel="stylesheet"
@@ -72,59 +74,66 @@
         display: grid;
         place-items: center;
         overflow: hidden;
-        color: #20211f;
+        color: #1b1a18;
         background:
-          linear-gradient(rgba(45, 84, 66, 0.08) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(45, 84, 66, 0.08) 1px, transparent 1px),
-          #f1f0e9;
+          linear-gradient(rgba(27, 26, 24, 0.05) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(27, 26, 24, 0.05) 1px, transparent 1px),
+          #ecebe8;
         background-size: 32px 32px;
         font-family: "IBM Plex Sans", ui-sans-serif, sans-serif;
       }
       .dark .earthly-boot {
-        color: #f3f1e8;
-        background-color: #171a18;
+        color: #f0f0f2;
+        background-color: #1b1b1d;
         background-image:
-          linear-gradient(rgba(189, 222, 203, 0.07) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(189, 222, 203, 0.07) 1px, transparent 1px);
+          linear-gradient(rgba(231, 231, 234, 0.05) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(231, 231, 234, 0.05) 1px, transparent 1px);
       }
       .earthly-boot__card {
         width: min(32rem, calc(100vw - 2rem));
-        border: 1px solid currentColor;
-        border-top: 5px solid #f4c400;
+        border: 1px solid #d7d5d1;
+        border-top: 4px solid #f4c400;
         padding: 1.4rem;
-        background: color-mix(in srgb, Canvas 92%, transparent);
-        box-shadow: 10px 10px 0 rgba(32, 33, 31, 0.12);
+        background: #f7f6f4;
+        box-shadow: 0 12px 30px -8px rgba(0, 0, 0, 0.18);
+      }
+      .dark .earthly-boot__card {
+        border-color: #38383d;
+        background: #202023;
+        box-shadow: 0 12px 30px -8px rgba(0, 0, 0, 0.5);
       }
       .earthly-boot__eyebrow {
-        margin: 0 0 1.1rem;
-        color: #247748;
+        margin: 0 0 0.85rem;
+        color: #6d6b66;
         font: 600 0.72rem/1 "JetBrains Mono", ui-monospace, monospace;
-        letter-spacing: 0.14em;
+        letter-spacing: 0.12em;
         text-transform: uppercase;
       }
-      .earthly-boot h1 { margin: 0; font: 700 2rem/1 "Playfair Display", Georgia, serif; }
+      .dark .earthly-boot__eyebrow { color: #9b9ba3; }
+      .earthly-boot h1 { margin: 0; font: 700 1.75rem/1.1 "Playfair Display", Georgia, serif; }
       .earthly-boot p { margin: 0.65rem 0 0; line-height: 1.45; }
       .earthly-boot__progress {
         width: 100%;
-        height: 3px;
-        margin-top: 1.35rem;
+        height: 2px;
+        margin-top: 1.25rem;
         overflow: hidden;
-        background: rgba(32, 33, 31, 0.14);
+        background: rgba(27, 26, 24, 0.14);
       }
+      .dark .earthly-boot__progress { background: rgba(240, 240, 242, 0.14); }
       .earthly-boot__progress::after {
         display: block;
         width: 42%;
         height: 100%;
         content: "";
-        background: #247748;
+        background: #d9a404;
         animation: earthly-boot-scan 1.15s ease-in-out infinite alternate;
       }
       .earthly-boot[data-state="error"] .earthly-boot__progress { display: none; }
       .earthly-boot__retry {
         margin-top: 1.25rem;
-        border: 1px solid #20211f;
+        border: 1px solid #1b1a18;
         padding: 0.65rem 0.9rem;
-        color: #20211f;
+        color: #241f10;
         background: #f4c400;
         font: 600 0.82rem/1 "JetBrains Mono", ui-monospace, monospace;
         cursor: pointer;
@@ -134,51 +143,153 @@
         .earthly-boot__progress::after { animation: none; width: 72%; }
       }
       .earthly-ssr {
+        color: #1b1a18;
+        background: #ecebe8;
+        font-family: "IBM Plex Sans", ui-sans-serif, sans-serif;
+        line-height: 1.55;
+      }
+      .dark .earthly-ssr { color: #f0f0f2; background: #1b1b1d; }
+      .earthly-ssr--document {
         min-height: 100dvh;
         padding: 2rem 1.25rem 4rem;
-        color: #20211f;
-        background: #f1f0e9;
-        font-family: "IBM Plex Sans", ui-sans-serif, sans-serif;
-        line-height: 1.6;
       }
-      .dark .earthly-ssr { color: #f3f1e8; background: #171a18; }
+      .earthly-ssr--studio {
+        display: grid;
+        grid-template-rows: 46px minmax(0, 1fr);
+        width: 100%;
+        height: 100dvh;
+        min-height: 100svh;
+        overflow: hidden;
+      }
+      .earthly-ssr-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        height: 46px;
+        padding: 0 12px;
+        border-bottom: 1px solid #d7d5d1;
+        background: #f7f6f4;
+      }
+      .dark .earthly-ssr-topbar {
+        border-bottom-color: #38383d;
+        background: #151517;
+      }
+      .earthly-ssr-brand {
+        color: inherit;
+        font: 700 15px/1 "Playfair Display", Georgia, serif;
+        letter-spacing: -0.02em;
+        text-decoration: none;
+      }
+      .earthly-ssr-stage {
+        display: grid;
+        grid-template-columns: 30vw minmax(0, 1fr);
+        min-height: 0;
+        overflow: hidden;
+      }
+      .earthly-ssr-margin {
+        min-width: 0;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 1rem 1rem 2.5rem;
+        border-right: 1px solid #d7d5d1;
+        background: #f7f6f4;
+        font-size: 0.9rem;
+      }
+      .dark .earthly-ssr-margin {
+        border-right-color: #38383d;
+        background: #202023;
+      }
+      .earthly-ssr-canvas {
+        min-width: 0;
+        min-height: 0;
+        background:
+          linear-gradient(rgba(27, 26, 24, 0.045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(27, 26, 24, 0.045) 1px, transparent 1px),
+          #e8e6df;
+        background-size: 40px 40px;
+      }
+      .dark .earthly-ssr-canvas {
+        background:
+          linear-gradient(rgba(231, 231, 234, 0.045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(231, 231, 234, 0.045) 1px, transparent 1px),
+          #161719;
+        background-size: 40px 40px;
+      }
+      @media (max-width: 767px) {
+        .earthly-ssr-stage { grid-template-columns: minmax(0, 1fr); }
+        .earthly-ssr-margin { border-right: 0; }
+        .earthly-ssr-canvas { display: none; }
+      }
       .earthly-ssr__inner { max-width: 48rem; margin: 0 auto; }
       .earthly-ssr__nav {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.75rem 1.25rem;
+        gap: 0.5rem 1rem;
+        font: 500 12px/1 "IBM Plex Sans", ui-sans-serif, sans-serif;
+      }
+      .earthly-ssr--document .earthly-ssr__nav {
         padding-bottom: 1rem;
         margin-bottom: 1.75rem;
-        border-bottom: 1px solid rgba(32, 33, 31, 0.16);
+        border-bottom: 1px solid #d7d5d1;
         font: 600 0.82rem/1 "JetBrains Mono", ui-monospace, monospace;
       }
+      .dark .earthly-ssr--document .earthly-ssr__nav { border-bottom-color: #38383d; }
       .earthly-ssr a { color: #1b5e39; text-decoration: underline; text-underline-offset: 3px; }
       .dark .earthly-ssr a { color: #8ad6ab; }
-      .earthly-ssr h1 { margin: 0.4rem 0 0.75rem; font: 700 2.1rem/1.15 "Playfair Display", Georgia, serif; }
-      .earthly-ssr h2 { margin: 1.75rem 0 0.6rem; font: 700 1.35rem/1.25 "Playfair Display", Georgia, serif; }
-      .earthly-ssr h3 { margin: 1.25rem 0 0.4rem; font: 600 1.05rem/1.3 "IBM Plex Sans", sans-serif; }
+      .earthly-ssr-topbar a { color: inherit; text-decoration: none; }
+      .earthly-ssr-topbar a:hover { text-decoration: underline; }
+      .earthly-ssr h1 { margin: 0.35rem 0 0.65rem; font: 700 1.45rem/1.18 "Playfair Display", Georgia, serif; }
+      .earthly-ssr--document h1 { font-size: 2.1rem; }
+      .earthly-ssr h2 { margin: 1.35rem 0 0.5rem; font: 700 1.1rem/1.25 "Playfair Display", Georgia, serif; }
+      .earthly-ssr--document h2 { margin-top: 1.75rem; font-size: 1.35rem; }
+      .earthly-ssr h3 { margin: 0 0 0.25rem; font: 600 0.92rem/1.3 "IBM Plex Sans", sans-serif; }
+      .earthly-ssr--document h3 { margin-top: 1.1rem; font-size: 1.05rem; }
       .earthly-ssr__kicker {
         margin: 0;
-        color: #247748;
-        font: 600 0.72rem/1 "JetBrains Mono", ui-monospace, monospace;
-        letter-spacing: 0.14em;
+        color: #6d6b66;
+        font: 600 0.68rem/1 "JetBrains Mono", ui-monospace, monospace;
+        letter-spacing: 0.1em;
         text-transform: uppercase;
       }
-      .earthly-ssr__lead { font-size: 1.08rem; opacity: 0.88; margin: 0 0 1.25rem; }
-      .earthly-ssr__cover { width: 100%; height: auto; border: 1px solid rgba(32, 33, 31, 0.16); margin: 1rem 0 1.5rem; }
-      .earthly-ssr__list { list-style: none; padding: 0; margin: 0.75rem 0; display: grid; gap: 0.85rem; }
-      .earthly-ssr__list li { padding: 0.85rem 1rem; border: 1px solid rgba(32, 33, 31, 0.14); background: rgba(255, 255, 255, 0.45); }
-      .dark .earthly-ssr__list li { border-color: rgba(243, 241, 232, 0.16); background: rgba(255, 255, 255, 0.04); }
-      .earthly-ssr__meta { font: 500 0.78rem/1.4 "JetBrains Mono", ui-monospace, monospace; opacity: 0.72; }
+      .dark .earthly-ssr__kicker { color: #9b9ba3; }
+      .earthly-ssr__lead { font-size: 0.92rem; opacity: 0.88; margin: 0 0 1rem; }
+      .earthly-ssr--document .earthly-ssr__lead { font-size: 1.08rem; margin-bottom: 1.25rem; }
+      .earthly-ssr__cover { width: 100%; height: auto; border: 1px solid #d7d5d1; margin: 0.75rem 0 1rem; }
+      .dark .earthly-ssr__cover { border-color: #38383d; }
+      .earthly-ssr__list { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.5rem; }
+      .earthly-ssr__list li { padding: 0.65rem 0.75rem; border: 1px solid #d7d5d1; background: #ffffff; }
+      .earthly-ssr__list li p { margin: 0.2rem 0 0; font-size: 0.82rem; }
+      .dark .earthly-ssr__list li { border-color: #38383d; background: #26262a; }
+      .earthly-ssr__meta { font: 500 0.72rem/1.4 "JetBrains Mono", ui-monospace, monospace; opacity: 0.72; }
       .earthly-ssr__prose img { max-width: 100%; height: auto; margin: 1rem 0; }
       .earthly-ssr__prose blockquote { border-left: 3px solid #247748; margin: 1rem 0; padding-left: 1rem; opacity: 0.88; }
-      .earthly-ssr__boot-status { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid rgba(32, 33, 31, 0.14); }
     </style>
 
     <script data-earthly-boot-guard>
       (function () {
         var retryKey = "earthly-boot-import-retry-v1";
         var bootTemplate = null;
+
+        function resolveTemplateNode() {
+          if (bootTemplate) return bootTemplate;
+          var existing = document.querySelector("[data-earthly-boot]");
+          if (existing) {
+            bootTemplate = existing.cloneNode(true);
+            return bootTemplate;
+          }
+          var tpl = document.querySelector("template[data-earthly-boot-template]");
+          var first = tpl && tpl.content && tpl.content.firstElementChild;
+          if (first) {
+            bootTemplate = first.cloneNode(true);
+            return bootTemplate;
+          }
+          return null;
+        }
+
+        function captureTemplate() {
+          return resolveTemplateNode();
+        }
 
         function getBootElement() {
           var boot = document.querySelector("[data-earthly-boot]");
@@ -188,8 +299,9 @@
           }
 
           var root = document.getElementById("root");
-          if (!root || !bootTemplate) return null;
-          boot = bootTemplate.cloneNode(true);
+          var templateNode = resolveTemplateNode();
+          if (!root || !templateNode) return null;
+          boot = templateNode.cloneNode(true);
           root.replaceChildren(boot);
           return boot;
         }
@@ -256,7 +368,7 @@
         window.addEventListener("error", handleEntryModuleError, true);
 
         window.__earthlyBoot = {
-          captureTemplate: getBootElement,
+          captureTemplate: captureTemplate,
           clearReloadGuard: clearReloadGuard,
           reloadOnce: reloadOnce,
           showFailure: showFailure,
@@ -272,6 +384,28 @@
   <body>
     <div id="root">
       <!-- earthly:ssr:start -->
+      <div class="earthly-ssr earthly-ssr--studio" data-earthly-boot-shell>
+        <header class="earthly-ssr-topbar">
+          <a class="earthly-ssr-brand" href="/">Earthly</a>
+          <nav class="earthly-ssr__nav" aria-label="Primary">
+            <a href="/browse/stories">Stories</a>
+            <a href="/browse/maps">Maps</a>
+            <a href="/browse/atlases">Atlases</a>
+            <a href="/tour">Tour</a>
+          </nav>
+        </header>
+        <div class="earthly-ssr-stage">
+          <main class="earthly-ssr-margin">
+            <p class="earthly-ssr__kicker">Earthly · collaborative maps on Nostr</p>
+            <h1>Maps become shared places.</h1>
+            <p class="earthly-ssr__lead">Create GeoJSON maps, read illustrated map stories, and explore shared places on Nostr.</p>
+          </main>
+          <div class="earthly-ssr-canvas" aria-hidden="true"></div>
+        </div>
+      </div>
+      <!-- earthly:ssr:end -->
+    </div>
+    <template data-earthly-boot-template>
       <main class="earthly-boot" data-earthly-boot role="status" aria-live="polite">
         <section class="earthly-boot__card" aria-labelledby="earthly-boot-title">
           <p class="earthly-boot__eyebrow">Earthly · collaborative maps on Nostr</p>
@@ -289,8 +423,7 @@
           </button>
         </section>
       </main>
-      <!-- earthly:ssr:end -->
-    </div>
+    </template>
     <script>
       window.__earthlyBoot.captureTemplate();
       window.setTimeout(function () {

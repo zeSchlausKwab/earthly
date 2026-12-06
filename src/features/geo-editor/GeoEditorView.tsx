@@ -4,7 +4,6 @@ import { castEvent } from 'applesauce-core/casts'
 import {
 	BookOpen,
 	CircleHelp,
-	CircleDot,
 	Crosshair,
 	Database,
 	Eye,
@@ -13,14 +12,10 @@ import {
 	Hexagon,
 	Inbox,
 	Map as MapIcon,
-	MapPin,
-	MapPinned,
-	Maximize2,
 	MessageSquare,
-	MessageSquareOff,
 	MessageSquarePlus,
-	Minimize2,
-	PanelTopOpen,
+	PanelLeftClose,
+	PanelLeftOpen,
 	Plus,
 	Radio,
 	Search,
@@ -31,6 +26,8 @@ import {
 import type { FeatureCollection } from 'geojson'
 import type * as maplibregl from 'maplibre-gl'
 import {
+	lazy,
+	Suspense,
 	useCallback,
 	useEffect,
 	useMemo,
@@ -41,7 +38,6 @@ import {
 } from 'react'
 import { toast } from 'sonner'
 import { AppSidebar } from '@/components/AppSidebar'
-import { MapletsPanel } from '@/features/maplets/MapletsPanel'
 import { useMaplets } from '@/features/maplets/useMaplets'
 import { useMapletLayers } from '@/features/maplets/useMapletLayers'
 import { copyMapletSnapshot } from '@/features/maplets/snapshot'
@@ -61,9 +57,7 @@ import { getGroupEditorDraftRevision, subscribeGroupEditorDrafts, listNewGroupEd
 import { config } from '@/config/env.client'
 import { EARTHLY_ZAPSTORE_URL } from '@/config/app-downloads'
 import type { LocalDraftDestinationOption } from '@/components/WorkspaceDraftNavigator'
-import { ControlButton, ControlGroup } from '@/components/ui/map'
-import { BlossomUploadDialog } from '@/components/BlossomUploadDialog'
-import { DebugDialog } from '@/components/DebugDialog'
+import { ControlGroup } from '@/components/ui/map'
 import { MapStackPanel } from '@/components/MapStackPanel'
 import { Button } from '@/components/ui/button'
 import {
@@ -79,22 +73,16 @@ import { replaceEarthlySearch } from '@/router/navigation'
 import { buildRoutePath, navigateToRoute } from './hooks/useRouting'
 import { useDesktopThread } from './hooks/useDesktopThread'
 import { executeEditorCommand } from './commands'
+import type { DiscoveryItem, DiscoveryItemKind } from '@/features/discovery/DiscoverDialog'
 import {
-	DiscoverDialog,
-	getDiscoverWelcomeStorage,
-	hasSeenDiscoverWelcome,
 	isRenderableDiscoveryDataset,
-	markDiscoverWelcomeSeen,
 	normalizeDiscoveryText,
 	selectLatestEligibleDataset,
 	selectRecentDiscoveryItems,
-	shouldAutoOpenDiscover,
 	shouldSeedLandingDataset,
-	type DiscoveryItem,
-	type DiscoveryItemKind,
-} from '@/features/discovery'
-import { useTourStore } from '@/features/tour'
-import { WelcomeCard } from '../discovery/WelcomeCard.tsx'
+} from '@/features/discovery/landingModel'
+import { getDiscoverWelcomeStorage, markDiscoverWelcomeSeen } from '@/features/discovery/welcomeState'
+import { useTourStore } from '@/features/tour/store'
 import { StudioShell } from './components/StudioShell'
 import {
 	LensBar,
@@ -109,7 +97,6 @@ import {
 import { MeMenu } from './components/margin-shell/MeMenu'
 import { AccountMenuButton } from '@/features/auth/AccountMenuButton'
 import { StoryPublicationDialog } from '@/features/chat/referencePublishing/StoryPublicationDialog'
-import { MobileDrawingChrome } from './components/MobileDrawingChrome'
 import { useAvailableGeoFeatures } from '@/lib/hooks/useAvailableGeoFeatures'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
 import { useGeoDatasets, useMapContexts } from '@/lib/hooks/useGeoDatasets'
@@ -188,13 +175,12 @@ import {
 } from './inspectRouteOrigin'
 import { isDraftGeometryVisible } from './draftMapVisibility'
 import { aiMapPreviewTitle, resolveAiMapPreviewDraft } from './aiMapPreview'
-import { ImportOsmDialog } from './components/ImportOsmDialog'
 import { LocationInspectorPopup } from './components/LocationInspectorPopup'
 import { Magnifier } from './components/Magnifier'
 import { MapFeatureHoverOverlay } from './components/MapFeatureHoverOverlay'
 import type { PresentationFeatureProvenance } from './map-presentation/ids'
-import { mobilePanelHeightPx, MobilePanel, type MobilePanelProps } from './components/MobilePanel'
-import { MobileToolMenu } from './components/MobileToolMenu'
+import type { MobilePanelProps } from './components/MobilePanel'
+import { mobilePanelHeightPx } from './components/mobileSheetPresentation'
 import { CommentAnnotationPopup } from './components/CommentAnnotationPopup'
 import type { CommentAnnotationPopupData } from './components/CommentAnnotationPopup'
 import type { MapPopupPlacement } from './components/map-popup-positioning'
@@ -202,17 +188,17 @@ import { UserLocationMarker } from './components/UserLocationMarker'
 import { EntityPinBubbles } from './components/map/EntityPinBubbles'
 import { MapCallouts } from './callouts/MapCallouts'
 import {
-	calloutDisplayModeActionLabel,
 	nextCalloutDisplayMode,
 	type CalloutDisplayMode,
 } from './callouts/layout'
 import { getFeatureCallouts, withFeatureCallouts, type MapCallout } from '@/lib/geo/callouts'
-import { MobileMapActions } from './components/MobileMapActions'
 import { SightingPlacementPreview } from './components/SightingPlacementPreview'
-import { GeoEditorMap as MapComponent } from './components/map'
+import { getMapBackground, setMapBackground, useSatelliteSettings } from '@/lib/satellite'
+import { useTheme } from '@/lib/theme'
+import { GeoEditorMap as MapComponent, MapDisplayPopover } from './components/map'
+import type { BrowseMapToolId } from './components/BrowseMapToolsHost'
 import { OsmResultsPanel } from './components/OsmResultsPanel'
 import { StudioStatusBar } from './components/StudioStatusBar'
-import { Toolbar } from './components/Toolbar'
 import { PublishDropdown, type PublishAudienceOption } from './components/toolbar/PublishDropdown'
 import {
 	canUploadToPublicBlossom,
@@ -274,8 +260,6 @@ import {
 	type PresentationSourceAuthorization,
 	type StoryViewSnapshotV1,
 } from '@/lib/map-presentation'
-import { importCsvAsFeatureCollection } from './csvImport'
-import { exportShapefile, importShapefile } from './shapefile'
 import { getGeoJsonPasteCandidate } from './geoJsonPaste'
 import {
 	ensureActiveDraftMapPresentation,
@@ -286,6 +270,40 @@ import {
 	type PublishChannel,
 	type SidebarViewMode,
 } from './store'
+
+const LazyMapletsPanel = lazy(() =>
+	import('@/features/maplets/MapletsPanel').then((m) => ({ default: m.MapletsPanel })),
+)
+const LazyDiscoverDialog = lazy(() =>
+	import('@/features/discovery/DiscoverDialog').then((m) => ({ default: m.DiscoverDialog })),
+)
+const LazyBlossomUploadDialog = lazy(() =>
+	import('@/components/BlossomUploadDialog').then((m) => ({ default: m.BlossomUploadDialog })),
+)
+const LazyDebugDialog = lazy(() =>
+	import('@/components/DebugDialog').then((m) => ({ default: m.DebugDialog })),
+)
+const LazyImportOsmDialog = lazy(() =>
+	import('./components/ImportOsmDialog').then((m) => ({ default: m.ImportOsmDialog })),
+)
+const LazyMobilePanel = lazy(() =>
+	import('./components/MobilePanel').then((m) => ({ default: m.MobilePanel })),
+)
+const LazyMobileDrawingChrome = lazy(() =>
+	import('./components/MobileDrawingChrome').then((m) => ({ default: m.MobileDrawingChrome })),
+)
+const LazyMobileToolMenu = lazy(() =>
+	import('./components/MobileToolMenu').then((m) => ({ default: m.MobileToolMenu })),
+)
+const LazyMobileMapActions = lazy(() =>
+	import('./components/MobileMapActions').then((m) => ({ default: m.MobileMapActions })),
+)
+const LazyToolbar = lazy(() =>
+	import('./components/Toolbar').then((m) => ({ default: m.Toolbar })),
+)
+const LazyBrowseMapToolsHost = lazy(() =>
+	import('./components/BrowseMapToolsHost').then((m) => ({ default: m.BrowseMapToolsHost })),
+)
 
 function publishChannelOptionId(channel: PublishChannel): string | undefined {
 	if (channel.kind === 'public') return 'public'
@@ -634,9 +652,28 @@ export function GeoEditorView() {
 	const [mounted, setMounted] = useState(false)
 	const [loadedMap, setLoadedMap] = useState<maplibregl.Map | null>(null)
 	const [discoverOpen, setDiscoverOpen] = useState(false)
+	const [desktopMarginCollapsed, setDesktopMarginCollapsed] = useState<boolean>(() => {
+		try {
+			return window.localStorage.getItem('earthly-desktop-margin-collapsed') === '1'
+		} catch {
+			return false
+		}
+	})
+	const setMarginCollapsed = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+		setDesktopMarginCollapsed((prev) => {
+			const resolved = typeof next === 'function' ? next(prev) : next
+			try {
+				window.localStorage.setItem('earthly-desktop-margin-collapsed', resolved ? '1' : '0')
+			} catch {
+				// Storage may be unavailable in restricted contexts.
+			}
+			return resolved
+		})
+	}, [])
+	const expandDesktopMargin = useCallback(() => {
+		setMarginCollapsed(false)
+	}, [setMarginCollapsed])
 	const [inboxUnreadCount, setInboxUnreadCount] = useState(0)
-	const discoverAutoOpenedRef = useRef(false)
-	const discoverOpenedAutomaticallyRef = useRef(false)
 	const landingDatasetSeededRef = useRef(false)
 	const landingDatasetFitPendingRef = useRef<GeoDataset | null>(null)
 	const startTour = useTourStore((state) => state.startTour)
@@ -680,6 +717,13 @@ export function GeoEditorView() {
 	// New Story drafts have no published object address yet.
 	const routedThreadOpen = route.tab === 'thread'
 	const isMobile = useIsMobile()
+	useEffect(() => {
+		if (!mounted || isMobile) return
+		const frame = window.requestAnimationFrame(() => {
+			map.current?.resize()
+		})
+		return () => window.cancelAnimationFrame(frame)
+	}, [desktopMarginCollapsed, isMobile, mounted])
 	const desktopThread = useDesktopThread(route, isMobile)
 	const threadVisible = isMobile ? routedAskOpen || routedThreadOpen : desktopThread.open
 	const {
@@ -949,6 +993,22 @@ export function GeoEditorView() {
 	const isDrawingMode = isDrawingEditorMode(currentMode)
 	const mapSource = useEditorStore((state) => state.mapSource)
 	const inspectorActive = useEditorStore((state) => state.inspectorActive)
+	const setInspectorActive = useEditorStore((state) => state.setInspectorActive)
+	const showMapSettings = useEditorStore((state) => state.showMapSettings)
+	const setShowMapSettings = useEditorStore((state) => state.setShowMapSettings)
+	const [theme, setTheme] = useTheme()
+	const [satelliteSettings] = useSatelliteSettings()
+	const mapBackgroundMode = getMapBackground(satelliteSettings)
+	const [browseMapTool, setBrowseMapTool] = useState<BrowseMapToolId>(null)
+	const toggleBrowseInspector = useCallback(() => {
+		if (inspectorActive) {
+			setInspectorActive(false)
+			disableInspector()
+			return
+		}
+		setInspectorActive(true)
+		if (currentMode !== 'select') executeEditorCommand('set_mode', { mode: 'select' })
+	}, [currentMode, disableInspector, inspectorActive, setInspectorActive])
 	const mapSourceKey = useMemo(() => {
 		const file = mapSource.file
 		return [
@@ -2306,62 +2366,6 @@ export function GeoEditorView() {
 		zoomToDataset(landingDatasetFitPendingRef.current)
 		landingDatasetFitPendingRef.current = null
 	}, [mounted, zoomToDataset])
-
-	// First-visit welcome is deliberately independent from tour completion. It
-	// opens only on the safe plain-root landing and can always be reopened via
-	// Discover in the desktop rail or mobile navigation.
-	useEffect(() => {
-		if (discoverAutoOpenedRef.current || getPendingNativeDeepLink()) return
-		const state = useEditorStore.getState()
-		if (
-			!shouldAutoOpenDiscover({
-				pathname: window.location.pathname,
-				search: window.location.search,
-				hash: window.location.hash,
-				route,
-				stance: state.stance,
-				stackUrlHydrated,
-				activeDraftId: state.activeGeoEditDraftId,
-				activeWorkspaceId: state.activeWorkspaceId,
-				hasEditorFeatures: state.features.length > 0,
-				hasDraftStackEntry: state.mapStackOrder.some(
-					(id) => state.mapStackEntries[id]?.entityType === 'draft',
-				),
-			})
-		)
-			return
-		if (hasSeenDiscoverWelcome(getDiscoverWelcomeStorage())) return
-		discoverAutoOpenedRef.current = true
-		discoverOpenedAutomaticallyRef.current = true
-		setDiscoverOpen(true)
-	}, [route, stackUrlHydrated])
-
-	// A native cold-launch link can arrive after the first root render. Close
-	// only an automatically-opened welcome in that case; a user-invoked Discover
-	// modal is intentionally available on every route.
-	useEffect(() => {
-		if (!discoverOpen || !discoverOpenedAutomaticallyRef.current) return
-		const state = useEditorStore.getState()
-		const stillSafeToWelcome =
-			!getPendingNativeDeepLink() &&
-			shouldAutoOpenDiscover({
-				pathname: window.location.pathname,
-				search: window.location.search,
-				hash: window.location.hash,
-				route,
-				stance: state.stance,
-				stackUrlHydrated,
-				activeDraftId: state.activeGeoEditDraftId,
-				activeWorkspaceId: state.activeWorkspaceId,
-				hasEditorFeatures: state.features.length > 0,
-				hasDraftStackEntry: state.mapStackOrder.some(
-					(id) => state.mapStackEntries[id]?.entityType === 'draft',
-				),
-			})
-		if (stillSafeToWelcome) return
-		discoverOpenedAutomaticallyRef.current = false
-		setDiscoverOpen(false)
-	}, [discoverOpen, route, stackUrlHydrated])
 
 	// Store state for viewMode
 	const viewMode = useEditorStore((state) => state.viewMode)
@@ -3736,6 +3740,7 @@ export function GeoEditorView() {
 		if (!collection) return
 
 		try {
+			const { exportShapefile } = await import('./shapefile')
 			const { blob, skippedCount, downloadName } = await exportShapefile(collection, 'features')
 			const url = URL.createObjectURL(blob)
 			const a = document.createElement('a')
@@ -3765,9 +3770,11 @@ export function GeoEditorView() {
 				let importSource = 'geojson'
 
 				if (extension === 'zip' || extension === 'shp') {
+					const { importShapefile } = await import('./shapefile')
 					collection = await importShapefile(file)
 					importSource = 'shapefile'
 				} else if (extension === 'csv' || extension === 'tsv') {
+					const { importCsvAsFeatureCollection } = await import('./csvImport')
 					collection = await importCsvAsFeatureCollection(file)
 					importSource = 'csv'
 				} else if (extension === 'geojson' || extension === 'json') {
@@ -3899,26 +3906,28 @@ export function GeoEditorView() {
 		})
 	}, [maplets.setHostActions, handleCopyMaplet, handleFitMaplet, handleSelectMapletFeature])
 	const mapletsPanel = (
-		<MapletsPanel
-			catalog={maplets.catalog}
-			instances={maplets.instances}
-			onAdd={maplets.add}
-			onRemove={maplets.remove}
-			onToggleVisibility={maplets.toggleVisibility}
-			onRefresh={maplets.refresh}
-			onConfigure={maplets.configure}
-			onCopy={handleCopyMaplet}
-			onFit={handleFitMaplet}
-			onOpenWorkspace={maplets.openWorkspace}
-			appOpen={maplets.appOpen}
-			onSurface={maplets.surfaceMounted}
-			onDiscover={maplets.discover}
-			discovering={maplets.discovering}
-			discoveryError={maplets.discoveryError}
-			selectedFeature={maplets.selectedFeature}
-			onSelectFeature={handleSelectMapletFeature}
-			settingsRequest={maplets.settingsRequest}
-		/>
+		<Suspense fallback={null}>
+			<LazyMapletsPanel
+				catalog={maplets.catalog}
+				instances={maplets.instances}
+				onAdd={maplets.add}
+				onRemove={maplets.remove}
+				onToggleVisibility={maplets.toggleVisibility}
+				onRefresh={maplets.refresh}
+				onConfigure={maplets.configure}
+				onCopy={handleCopyMaplet}
+				onFit={handleFitMaplet}
+				onOpenWorkspace={maplets.openWorkspace}
+				appOpen={maplets.appOpen}
+				onSurface={maplets.surfaceMounted}
+				onDiscover={maplets.discover}
+				discovering={maplets.discovering}
+				discoveryError={maplets.discoveryError}
+				selectedFeature={maplets.selectedFeature}
+				onSelectFeature={handleSelectMapletFeature}
+				settingsRequest={maplets.settingsRequest}
+			/>
+		</Suspense>
 	)
 
 	const { handleOsmQueryClick, handleOsmQueryView, handleOsmImport, clearOsmQuery } = useOsmQuery(
@@ -4709,13 +4718,11 @@ export function GeoEditorView() {
 	)
 
 	const handleDiscoverOpenChange = useCallback((open: boolean) => {
-		discoverOpenedAutomaticallyRef.current = false
 		setDiscoverOpen(open)
 		if (!open) markDiscoverWelcomeSeen(getDiscoverWelcomeStorage())
 	}, [])
 
 	const handleOpenDiscover = useCallback(() => {
-		discoverOpenedAutomaticallyRef.current = false
 		setDiscoverOpen(true)
 	}, [])
 
@@ -5969,6 +5976,7 @@ export function GeoEditorView() {
 
 	const handleGlobalEntitySearchSelect = useCallback(
 		(result: EntitySearchResult) => {
+			if (result.type !== 'place') expandDesktopMargin()
 			switch (result.type) {
 				case 'dataset': {
 					const dataset = result.entity as GeoDataset
@@ -6012,6 +6020,7 @@ export function GeoEditorView() {
 		},
 		[
 			addDatasetToMapStack,
+			expandDesktopMargin,
 			handleInspectBeacon,
 			handleInspectContext,
 			handleInspectDatasetWithModeSwitch,
@@ -6084,7 +6093,10 @@ export function GeoEditorView() {
 			active: ['datasets', 'stories', 'contexts', 'sightings', 'beacons'].includes(
 				route.sidebarView,
 			),
-			onActivate: () => navigateToView('stories'),
+			onActivate: () => {
+				expandDesktopMargin()
+				navigateToView('stories')
+			},
 		},
 		{
 			id: 'drafts',
@@ -6092,7 +6104,10 @@ export function GeoEditorView() {
 			icon: <FilePenLine />,
 			badge: retainedDraftCount,
 			active: route.sidebarView === 'drafts',
-			onActivate: () => navigateToView('drafts'),
+			onActivate: () => {
+				expandDesktopMargin()
+				navigateToView('drafts')
+			},
 		},
 		{
 			id: 'inbox',
@@ -6101,7 +6116,10 @@ export function GeoEditorView() {
 			badge: inboxUnreadCount,
 			badgeTone: inboxUnreadCount > 0 ? 'warning' : 'default',
 			active: route.sidebarView === 'delivery',
-			onActivate: () => navigateToView('delivery'),
+			onActivate: () => {
+				expandDesktopMargin()
+				navigateToView('delivery')
+			},
 		},
 		{
 			id: 'ask',
@@ -6115,7 +6133,10 @@ export function GeoEditorView() {
 			label: 'Me',
 			icon: <UserRound />,
 			active: route.sidebarView === 'user',
-			onActivate: () => navigateToView('user'),
+			onActivate: () => {
+				expandDesktopMargin()
+				navigateToView('user')
+			},
 		},
 		{
 			id: 'help',
@@ -6123,11 +6144,32 @@ export function GeoEditorView() {
 			ariaLabel: 'Help',
 			icon: <CircleHelp />,
 			active: route.sidebarView === 'help',
-			onActivate: () => navigateToView('help'),
+			onActivate: () => {
+				expandDesktopMargin()
+				navigateToView('help')
+			},
 		},
 	]
 	const topBarSlot = (
 		<TopBar
+			leadingControl={
+				<button
+					type="button"
+					className="earthly-topbar__lead-toggle"
+					aria-label="Sidebar panel"
+					aria-expanded={!desktopMarginCollapsed}
+					aria-controls="earthly-margin-panel"
+					title={desktopMarginCollapsed ? 'Show sidebar panel' : 'Hide sidebar panel'}
+					data-testid="toggle-left-margin"
+					onClick={() => setMarginCollapsed((current) => !current)}
+				>
+					{desktopMarginCollapsed ? (
+						<PanelLeftOpen aria-hidden="true" />
+					) : (
+						<PanelLeftClose aria-hidden="true" />
+					)}
+				</button>
+			}
 			search={
 				<EntitySearchPopover
 					sources={{
@@ -6180,7 +6222,10 @@ export function GeoEditorView() {
 					<TopBarActionControl key={action.id} action={action} />
 				),
 			)}
-			onBrandActivate={() => navigateToUnscopedView('stories')}
+			onBrandActivate={() => {
+				expandDesktopMargin()
+				navigateToUnscopedView('stories')
+			}}
 		/>
 	)
 	const lensBarSlot = routedLensAtlas ? (
@@ -6215,7 +6260,8 @@ export function GeoEditorView() {
 			onLeave={clearContextScope}
 		/>
 	) : null
-	const shelfSlot = (
+	const hasShelfContent = shelfItems.length > 0 || (liveShelfItem?.count ?? 0) > 0
+	const shelfSlot = hasShelfContent ? (
 		<ShelfStrip
 			items={shelfItems}
 			live={liveShelfItem}
@@ -6223,18 +6269,22 @@ export function GeoEditorView() {
 			onToggleItem={handleShelfToggleItem}
 			onRemoveItem={handleShelfRemoveItem}
 			onReorderItem={handleShelfReorderItem}
-			onOpenShelf={() => navigateToView('map-stack')}
+			onOpenShelf={() => {
+				expandDesktopMargin()
+				navigateToView('map-stack')
+			}}
 			onSaveView={() => {
 				const captured = captureMapPresentation()
 				if (!captured) {
 					toast.error("Couldn't capture this canvas yet. Wait for the map to finish loading.")
 					return
 				}
+				expandDesktopMargin()
 				handleCreateContext(buildSavedViewAtlasSeed(captured))
 				toast.success('Canvas captured in a new personal Atlas draft.')
 			}}
 		/>
-	)
+	) : null
 	const shelfPanelSlot = (
 		<MapStackPanel
 			geoEvents={mapGeoEvents}
@@ -6257,53 +6307,59 @@ export function GeoEditorView() {
 			onClose={() => navigateToView('datasets')}
 		/>
 	)
-	const canvasToolbarSlot = !isMobile ? (
-		<Toolbar
-			datasetActions={{
-				authoringIntent: mapAuthoringIntent,
-				onExportGeoJSON: exportGeoJSON,
-				onExportSHP: exportSHP,
-				canExport: stats.total > 0,
-				onImport: handleImport,
-				onClear: handleClear,
-				onPublishNew: handlePublishNew,
-				canPublishNew,
-				onPublishUpdate: handlePublishUpdate,
-				canPublishUpdate,
-				onPublishCopy: handlePublishCopy,
-				canPublishCopy,
-				onProposeEdit: handleProposeEdit,
-				canProposeEdit,
-				publishMode: datasetPublishMode,
-				isPublishing,
-			}}
-			showSidebarTrigger={false}
-			onSearchResultSelect={handleSearchResultSelect}
-			onInspectorDeactivate={disableInspector}
-			onStartNewDataset={startNewDataset}
-			onCancelEditing={tearDownEditSession}
-			onOsmQueryClick={handleOsmQueryClick}
-			onOsmQueryView={handleOsmQueryView}
-			onOsmAdvanced={() => setImportOsmDialogOpen(true)}
-			mapStackOpen={toolbarMapStackOpen}
-			mapStackEntryCount={mapStackStats.total}
-			mapStackVisibleCount={mapStackStats.visible}
-			chatOpen={threadVisible}
-			onToggleMapStack={toggleToolbarMapStack}
-			onToggleChat={handleToggleThread}
-			onOpenSelectedCallout={handleOpenSelectedCallout}
-			selectedFeatureCount={selectedFeatureIds.length}
-			selectedFeatureHasCallout={selectedFeatureHasCallout}
-			calloutComposerActive={calloutComposerActive}
-			calloutAnchorDrawing={calloutAnchorDrawing}
-			destination={activeDraftPublishChannel ? currentDestination : undefined}
-			audienceOptions={publishAudienceOptions}
-			selectedAudienceId={selectedAudienceId}
-			onAudienceChange={handleAudienceChange}
-			onActivateDestination={openCurrentDestination}
-			onLeaveDestination={leaveCurrentDestination}
-		/>
-	) : null
+	// Show the full floating authoring Toolbar only when actively authoring on desktop.
+	// Browse mode keeps the top of the map canvas calm; secondary display/tool controls
+	// live in the compact MapDisplayPopover in the right-edge control rail.
+	const canvasToolbarSlot =
+		!isMobile && stance === 'author' ? (
+			<Suspense fallback={null}>
+				<LazyToolbar
+					datasetActions={{
+						authoringIntent: mapAuthoringIntent,
+						onExportGeoJSON: exportGeoJSON,
+						onExportSHP: exportSHP,
+						canExport: stats.total > 0,
+						onImport: handleImport,
+						onClear: handleClear,
+						onPublishNew: handlePublishNew,
+						canPublishNew,
+						onPublishUpdate: handlePublishUpdate,
+						canPublishUpdate,
+						onPublishCopy: handlePublishCopy,
+						canPublishCopy,
+						onProposeEdit: handleProposeEdit,
+						canProposeEdit,
+						publishMode: datasetPublishMode,
+						isPublishing,
+					}}
+					showSidebarTrigger={false}
+					onSearchResultSelect={handleSearchResultSelect}
+					onInspectorDeactivate={disableInspector}
+					onStartNewDataset={startNewDataset}
+					onCancelEditing={tearDownEditSession}
+					onOsmQueryClick={handleOsmQueryClick}
+					onOsmQueryView={handleOsmQueryView}
+					onOsmAdvanced={() => setImportOsmDialogOpen(true)}
+					mapStackOpen={toolbarMapStackOpen}
+					mapStackEntryCount={mapStackStats.total}
+					mapStackVisibleCount={mapStackStats.visible}
+					chatOpen={threadVisible}
+					onToggleMapStack={toggleToolbarMapStack}
+					onToggleChat={handleToggleThread}
+					onOpenSelectedCallout={handleOpenSelectedCallout}
+					selectedFeatureCount={selectedFeatureIds.length}
+					selectedFeatureHasCallout={selectedFeatureHasCallout}
+					calloutComposerActive={calloutComposerActive}
+					calloutAnchorDrawing={calloutAnchorDrawing}
+					destination={activeDraftPublishChannel ? currentDestination : undefined}
+					audienceOptions={publishAudienceOptions}
+					selectedAudienceId={selectedAudienceId}
+					onAudienceChange={handleAudienceChange}
+					onActivateDestination={openCurrentDestination}
+					onLeaveDestination={leaveCurrentDestination}
+				/>
+			</Suspense>
+		) : null
 
 	// Desktop status bar + chat are passed to StudioShell as slots; the shell
 	// owns the responsive frame (widths/insets from the --shell-* CSS vars).
@@ -6521,6 +6577,8 @@ export function GeoEditorView() {
 			mobileTop={lensBarSlot}
 			canvasToolbar={canvasToolbarSlot}
 			shelf={shelfSlot}
+			marginCollapsed={desktopMarginCollapsed}
+			marginId="earthly-margin-panel"
 			statusBar={statusBarSlot}
 			chat={chatSlot}
 			threadOpen={desktopThread.open}
@@ -6658,29 +6716,26 @@ export function GeoEditorView() {
 					/>
 			)}
 		>
-			{discoverOpen && discoverOpenedAutomaticallyRef.current && <WelcomeCard
-				canCreate={Boolean(editor)}
-				onDismiss={() => handleDiscoverOpenChange(false)}
-				onBrowse={() => { handleDiscoverOpenChange(false); navigateToUnscopedView('stories'); if (isMobile) selectMobileSidebarDestination('stories') }}
-				onCreate={() => { handleDiscoverOpenChange(false); startNewDataset() }}
-				onTour={() => { handleDiscoverOpenChange(false); handleTakeDiscoverTour() }}
-			/>}
-			<DiscoverDialog
-				open={discoverOpen && !discoverOpenedAutomaticallyRef.current}
-				onOpenChange={handleDiscoverOpenChange}
-				datasets={discoveryDatasets}
-				stories={discoveryStories}
-				contexts={discoveryContexts}
-				onSelectItem={handleSelectDiscoveryItem}
-				onBrowseSightings={handleBrowseDiscoverSightings}
-				onCreatePrivateGroup={handleCreateDiscoverPrivateGroup}
-				onGetApp={handleGetEarthlyApp}
-				onTakeTour={handleTakeDiscoverTour}
-				// The tour targets stable editor chrome and filters unavailable steps.
-				// Do not make it depend on remote basemap/style completion.
-				tourReady
-				loading={discoveryLoading}
-			/>
+			{discoverOpen ? (
+				<Suspense fallback={null}>
+					<LazyDiscoverDialog
+						open={discoverOpen}
+						onOpenChange={handleDiscoverOpenChange}
+						datasets={discoveryDatasets}
+						stories={discoveryStories}
+						contexts={discoveryContexts}
+						onSelectItem={handleSelectDiscoveryItem}
+						onBrowseSightings={handleBrowseDiscoverSightings}
+						onCreatePrivateGroup={handleCreateDiscoverPrivateGroup}
+						onGetApp={handleGetEarthlyApp}
+						onTakeTour={handleTakeDiscoverTour}
+						// The tour targets stable editor chrome and filters unavailable steps.
+						// Do not make it depend on remote basemap/style completion.
+						tourReady
+						loading={discoveryLoading}
+					/>
+				</Suspense>
+			) : null}
 			{savedRegionHydration.state === 'ready'
 				? Object.entries(savedRegionHydration.regionDeletionTargets).map(([regionId, targets]) => (
 						<SavedRegionDeletionMonitor key={regionId} regionId={regionId} targets={targets} />
@@ -6704,6 +6759,8 @@ export function GeoEditorView() {
 				onLocate={handleLocate}
 				onLocateError={handleLocateError}
 				attributionCompact
+				showFullscreen={false}
+				showBackgroundControl={false}
 				// On mobile the bottom sheet + tool strip/dock occupy the lower edge,
 				// so the control stack lives top-right (clear of the sheet at every
 				// detent). Desktop keeps them bottom-right (thumb-free, above the status bar).
@@ -6720,66 +6777,41 @@ export function GeoEditorView() {
 				controlsChildren={
 					!isMobile ? (
 						<ControlGroup>
-							<ControlButton
-								onClick={() => setCalloutsEnabled(!calloutsEnabled)}
-								label={calloutsEnabled ? 'Hide map callouts' : 'Show map callouts'}
-								pressed={calloutsEnabled}
-							>
-								<MapPin className="h-4 w-4" />
-							</ControlButton>
-							<ControlButton
-								onClick={cycleCalloutDisplayMode}
-								label={calloutDisplayModeActionLabel(calloutDisplayMode)}
-								disabled={!calloutsEnabled}
-							>
-								{calloutDisplayMode === 'full' ? (
-									<Maximize2 className="h-4 w-4" />
-								) : calloutDisplayMode === 'compact' ? (
-									<Minimize2 className="h-4 w-4" />
-								) : (
-									<CircleDot className="h-4 w-4" />
-								)}
-							</ControlButton>
-							<ControlButton
-								onClick={() => setMapPopupsEnabled((current) => !current)}
-								label={mapPopupsEnabled ? 'Disable hover previews' : 'Enable hover previews'}
-								pressed={mapPopupsEnabled}
-							>
-								{mapPopupsEnabled ? (
-									<MessageSquare className="h-4 w-4" />
-								) : (
-									<MessageSquareOff className="h-4 w-4" />
-								)}
-							</ControlButton>
-							<ControlButton
-								onClick={() =>
-									setMapPopupPlacement((current) => (current === 'geometry' ? 'dock' : 'geometry'))
-								}
-								label={
-									mapPopupPlacement === 'geometry'
-										? 'Dock popups in the top-right corner'
-										: 'Show popups above geometry'
-								}
-								pressed={mapPopupPlacement === 'dock'}
-							>
-								{mapPopupPlacement === 'geometry' ? (
-									<MapPinned className="h-4 w-4" />
-								) : (
-									<PanelTopOpen className="h-4 w-4" />
-								)}
-							</ControlButton>
+							<MapDisplayPopover
+								backgroundMode={mapSource.type === 'default' ? mapBackgroundMode : undefined}
+								onBackgroundModeChange={mapSource.type === 'default' ? setMapBackground : undefined}
+								calloutsEnabled={calloutsEnabled}
+								calloutDisplayMode={calloutDisplayMode}
+								onToggleCallouts={() => setCalloutsEnabled(!calloutsEnabled)}
+								onCalloutDisplayModeChange={setCalloutDisplayMode}
+								popupsEnabled={mapPopupsEnabled}
+								popupPlacement={mapPopupPlacement}
+								onTogglePopups={() => setMapPopupsEnabled((current) => !current)}
+								onPopupPlacementChange={setMapPopupPlacement}
+								theme={theme}
+								onThemeChange={setTheme}
+								inspectorActive={stance !== 'author' ? inspectorActive : undefined}
+								onToggleInspector={stance !== 'author' ? toggleBrowseInspector : undefined}
+								onOpenMeasure={stance !== 'author' ? () => setBrowseMapTool('measure') : undefined}
+								onOpenExcerpt={stance !== 'author' ? () => setBrowseMapTool('excerpt') : undefined}
+								onOpenShare={stance !== 'author' ? () => setBrowseMapTool('share') : undefined}
+								onOpenMapSettings={() => setShowMapSettings(true)}
+							/>
 						</ControlGroup>
 					) : stance !== 'author' ? (
 						// Mobile browse/inspect: desktop-toolbar parity actions (search,
-						// location lookup, theme, share). Hidden while authoring — the
-						// edit tool strip + MobileToolMenu own that surface.
-						<MobileMapActions
-							onSearchResultSelect={handleSearchResultSelect}
-							calloutsEnabled={calloutsEnabled}
-							calloutDisplayMode={calloutDisplayMode}
-							onToggleCallouts={() => setCalloutsEnabled(!calloutsEnabled)}
-							onCycleCalloutDisplayMode={cycleCalloutDisplayMode}
-						/>
+						// display options, location lookup, theme, share). Hidden while
+						// authoring — the edit tool strip + MobileToolMenu own that surface.
+						<Suspense fallback={null}>
+							<LazyMobileMapActions
+								onSearchResultSelect={handleSearchResultSelect}
+								showBackgroundControl={mapSource.type === 'default'}
+								calloutsEnabled={calloutsEnabled}
+								calloutDisplayMode={calloutDisplayMode}
+								onToggleCallouts={() => setCalloutsEnabled(!calloutsEnabled)}
+								onCalloutDisplayModeChange={setCalloutDisplayMode}
+							/>
+						</Suspense>
 					) : null
 				}
 			>
@@ -7014,10 +7046,18 @@ export function GeoEditorView() {
 					onStop={handleStopBeacon}
 				/>
 			)}
-			{/* Desktop: map controls (zoom/compass/locate/pitch/globe/fullscreen
-					    + the popup toggles via controlsChildren) live inside mapcn's
-					    MapControls — see <MapComponent> above. */}
-			{!isMobile && (
+			{!isMobile && stance !== 'author' && (browseMapTool !== null || showMapSettings) ? (
+				<Suspense fallback={null}>
+					<LazyBrowseMapToolsHost
+						activeTool={browseMapTool}
+						onActiveToolChange={setBrowseMapTool}
+						showMapSettings={showMapSettings}
+						onShowMapSettingsChange={setShowMapSettings}
+					/>
+				</Suspense>
+			) : null}
+			{/* Desktop multi-select hint only applies while actively authoring geometry. */}
+			{!isMobile && stance === 'author' && (
 				<div className="absolute bottom-0 left-0 right-0 z-10 pointer-events-none">
 					<div className="mx-auto w-full max-w-6xl px-6 pb-2 text-xs text-muted-foreground text-center pointer-events-auto">
 						Hold <strong>{multiSelectModifierLabel}</strong> to multi-select
@@ -7027,195 +7067,199 @@ export function GeoEditorView() {
 			)}
 			{/* Mobile Panel - unified tabbed drawer */}
 			{isMobile && (
-				<MobilePanel
-					mapletsPanel={mapletsPanel}
-					mapGroups={groups}
-					mapStories={stories}
-					onPublishNew={handlePublishNew}
-					canPublishNew={canPublishNew}
-					mapEditPublishAction={
-						<PublishDropdown
-							authoringIntent={mapAuthoringIntent}
-							canPublishNew={canPublishNew}
-							canPublishUpdate={canPublishUpdate}
-							canPublishCopy={canPublishCopy}
-							canProposeEdit={canProposeEdit}
-							onPublishNew={handlePublishNew}
-							onPublishUpdate={handlePublishUpdate}
-							onPublishCopy={handlePublishCopy}
-							onProposeEdit={handleProposeEdit}
-							isPublishing={isPublishing}
-							publishMode={datasetPublishMode}
-							publishingScope={currentDestination}
-							audienceOptions={publishAudienceOptions}
-							selectedAudienceId={selectedAudienceId}
-							onAudienceChange={handleAudienceChange}
-							onOpenPublishingScope={openCurrentDestination}
-							onLeavePublishingScope={leaveCurrentDestination}
-						/>
-					}
-					onOpenDiscover={handleOpenDiscover}
-					geoEvents={scopedGeoEvents}
-					mapContextEvents={mapContextEvents}
-					activeDataset={activeDataset}
-					currentUserPubkey={currentUser?.pubkey}
-					userPubkey={userPubkey}
-					datasetVisibility={effectiveVisibility}
-					isPublishing={isPublishing}
-					deletingKey={deletingKey}
-					isFocused={isFocused}
-					multiSelectModifier={multiSelectModifierLabel}
-					onLoadDataset={loadDatasetForCurrentChannel}
-					onStartNewDataset={startNewDataset}
-					privateDatasetActions={privateDatasetActions}
-					fieldDatasetActions={fieldDatasetActions}
-					fieldSessionEvents={fieldTransport.events}
-					onPublishFieldSessionEvent={fieldTransport.publishEvent}
-					onRefreshFieldSessionEvents={fieldTransport.refresh}
-					onSwitchWorkspace={handleSwitchWorkspace}
-					onDeleteWorkspace={handleDeleteWorkspace}
-					onAddDraftToWorkspace={handleAddDraftToWorkspace}
-					onLoadDraft={handleLoadDraft}
-					onDeleteDraft={handleDeleteDraft}
-					draftDestinationOptions={localDraftDestinationOptions}
-					onResolveDraftDestination={handleResolveDraftDestination}
-					onToggleVisibility={handleToggleVisibilityWithExitFocus}
-					onToggleAllVisibility={handleToggleAllVisibilityWithExitFocus}
-					onZoomToDataset={zoomToDataset}
-					onAddDatasetToMap={addDatasetToMapStack}
-					onRemoveDatasetFromMap={removeDatasetFromMapStack}
-					onInspectMaplet={handleInspectMaplet}
-					onZoomToMaplet={handleFitMaplet}
-					onSetMapStackEntryVisible={setMapStackVisibility}
-					onSetMapStackEntryIsolated={setMapStackIsolation}
-					onRemoveMapStackEntry={removeFromMapStack}
-					onOpenDraftEditor={openDraftEditor}
-					onZoomToDraft={zoomToDraft}
-					onClearMapStack={clearMapStackAndVisibility}
-					onDeleteDataset={onDeleteDataset}
-					onDeleteContext={onDeleteContext}
-					getDatasetKey={getDatasetKey}
-					getDatasetName={getDatasetName}
-					onOpenGeometryEditor={handleOpenGeometryEditor}
-					onInspectDataset={handleInspectDatasetWithModeSwitch}
-					onExitFocus={clearFocus}
-					onInspectContext={handleInspectContext}
-					onCreateContext={handleCreateContext}
-					onEditContext={handleEditContext}
-					onOpenDebug={handleOpenDebug}
-					onExitViewMode={exitViewMode}
-					onCommentGeometryVisibility={handleCommentGeometryVisibility}
-					onZoomToBounds={handleZoomToBounds}
-					onZoomToSighting={handleZoomToSighting}
-					availableFeatures={availableFeatures}
-					onMentionVisibilityToggle={handleMentionVisibilityToggle}
-					onMentionZoomTo={handleMentionZoomTo}
-					isMentionVisible={isMentionVisible}
-					captureMapPresentation={captureMapPresentation}
-					captureStoryView={captureStoryView}
-					onStoryViewActivate={handleStoryViewActivate}
-					onStoryViewPreviewReset={handleStoryViewPreviewReset}
-					onStoryEditorActiveChange={isMobile ? handleMobileStoryEditorActiveChange : undefined}
-					renderStoryViewFigure={renderStoryViewFigure}
-					activeStoryViewId={activeStoryView?.snapshot.view.id ?? null}
-					contextEditorMode={contextEditorMode}
-					editingContext={editingContext}
-					contextCreationSeed={contextCreationSeed}
-					onSaveContext={handleSaveContext}
-					onCloseContextEditor={handleCloseContextEditor}
-					storyEditorMode={storyEditorMode}
-					editingStory={editingStory}
-					onSaveStory={handleSaveStory}
-					onCloseStoryEditor={handleCloseStoryEditor}
-					onEditStory={handleEditStory}
-					onDeleteStory={handleDeleteStory}
-					onStoryUpdated={handleInspectStory}
-					sightingEditorMode={sightingEditorMode}
-					editingSighting={editingSighting}
-					viewSighting={viewSighting}
-					sightingFocusCommentId={sightingFocusCommentId}
-					beaconFocusCommentId={beaconFocusCommentId}
-					placedSightingGeometry={placedSightingGeometry}
-					onDrawSightingArea={handleDrawSightingArea}
-					onSaveSighting={handleSaveSighting}
-					onCloseSightingEditor={handleCloseSightingEditor}
-					onEditSighting={handleEditSighting}
-					onDeleteSighting={handleDeleteSighting}
-					beaconControlMode={beaconControlMode}
-					adjustingBeacon={adjustingBeacon}
-					viewBeacon={viewBeacon}
-					isFollowingBeacon={isFollowingBeacon}
-					onToggleFollowBeacon={toggleFollowBeacon}
-					beaconIsStarting={beaconSubState === 'searching' && !beaconIsLive}
-					onStartBeacon={handleStartBeacon}
-					onCloseBeaconControl={handleCloseBeaconControl}
-					onWatchOnMapBeacon={handleZoomToBeacon}
-					onAddBeaconToMapStack={addBeaconToMapStack}
-					onAddSightingToMapStack={addSightingToMapStack}
-					onStopBeacon={() => handleStopBeacon()}
-					onAdjustBeacon={handleAdjustBeacon}
-					onZoomToFeature={handleZoomToFeature}
-					featureCollectionForUpload={
-						canUploadToPublicBlossom(authoringPublishChannel)
-							? memoizedFeatureCollection
-							: undefined
-					}
-					onBlossomUploadComplete={handleBlobUploadComplete}
-					focusCommentId={focusCommentId}
-					onFilteredDatasetKeysChange={handleFilteredDatasetKeysChange}
-					onToggleProposalOverlay={handleToggleProposalOverlay}
-					onProposalAccepted={handleProposalAccepted}
-					visibleProposalIds={visibleProposalIds}
-					sightingsPanelProps={mobileSightingsPanelProps}
-					beaconsPanelProps={mobileBeaconsPanelProps}
-					storiesPanelProps={mobileStoriesPanelProps}
-				/>
+				<Suspense fallback={null}>
+					<LazyMobilePanel
+						mapletsPanel={mapletsPanel}
+						mapGroups={groups}
+						mapStories={stories}
+						onPublishNew={handlePublishNew}
+						canPublishNew={canPublishNew}
+						mapEditPublishAction={
+							<PublishDropdown
+								authoringIntent={mapAuthoringIntent}
+								canPublishNew={canPublishNew}
+								canPublishUpdate={canPublishUpdate}
+								canPublishCopy={canPublishCopy}
+								canProposeEdit={canProposeEdit}
+								onPublishNew={handlePublishNew}
+								onPublishUpdate={handlePublishUpdate}
+								onPublishCopy={handlePublishCopy}
+								onProposeEdit={handleProposeEdit}
+								isPublishing={isPublishing}
+								publishMode={datasetPublishMode}
+								publishingScope={currentDestination}
+								audienceOptions={publishAudienceOptions}
+								selectedAudienceId={selectedAudienceId}
+								onAudienceChange={handleAudienceChange}
+								onOpenPublishingScope={openCurrentDestination}
+								onLeavePublishingScope={leaveCurrentDestination}
+							/>
+						}
+						onOpenDiscover={handleOpenDiscover}
+						geoEvents={scopedGeoEvents}
+						mapContextEvents={mapContextEvents}
+						activeDataset={activeDataset}
+						currentUserPubkey={currentUser?.pubkey}
+						userPubkey={userPubkey}
+						datasetVisibility={effectiveVisibility}
+						isPublishing={isPublishing}
+						deletingKey={deletingKey}
+						isFocused={isFocused}
+						multiSelectModifier={multiSelectModifierLabel}
+						onLoadDataset={loadDatasetForCurrentChannel}
+						onStartNewDataset={startNewDataset}
+						privateDatasetActions={privateDatasetActions}
+						fieldDatasetActions={fieldDatasetActions}
+						fieldSessionEvents={fieldTransport.events}
+						onPublishFieldSessionEvent={fieldTransport.publishEvent}
+						onRefreshFieldSessionEvents={fieldTransport.refresh}
+						onSwitchWorkspace={handleSwitchWorkspace}
+						onDeleteWorkspace={handleDeleteWorkspace}
+						onAddDraftToWorkspace={handleAddDraftToWorkspace}
+						onLoadDraft={handleLoadDraft}
+						onDeleteDraft={handleDeleteDraft}
+						draftDestinationOptions={localDraftDestinationOptions}
+						onResolveDraftDestination={handleResolveDraftDestination}
+						onToggleVisibility={handleToggleVisibilityWithExitFocus}
+						onToggleAllVisibility={handleToggleAllVisibilityWithExitFocus}
+						onZoomToDataset={zoomToDataset}
+						onAddDatasetToMap={addDatasetToMapStack}
+						onRemoveDatasetFromMap={removeDatasetFromMapStack}
+						onInspectMaplet={handleInspectMaplet}
+						onZoomToMaplet={handleFitMaplet}
+						onSetMapStackEntryVisible={setMapStackVisibility}
+						onSetMapStackEntryIsolated={setMapStackIsolation}
+						onRemoveMapStackEntry={removeFromMapStack}
+						onOpenDraftEditor={openDraftEditor}
+						onZoomToDraft={zoomToDraft}
+						onClearMapStack={clearMapStackAndVisibility}
+						onDeleteDataset={onDeleteDataset}
+						onDeleteContext={onDeleteContext}
+						getDatasetKey={getDatasetKey}
+						getDatasetName={getDatasetName}
+						onOpenGeometryEditor={handleOpenGeometryEditor}
+						onInspectDataset={handleInspectDatasetWithModeSwitch}
+						onExitFocus={clearFocus}
+						onInspectContext={handleInspectContext}
+						onCreateContext={handleCreateContext}
+						onEditContext={handleEditContext}
+						onOpenDebug={handleOpenDebug}
+						onExitViewMode={exitViewMode}
+						onCommentGeometryVisibility={handleCommentGeometryVisibility}
+						onZoomToBounds={handleZoomToBounds}
+						onZoomToSighting={handleZoomToSighting}
+						availableFeatures={availableFeatures}
+						onMentionVisibilityToggle={handleMentionVisibilityToggle}
+						onMentionZoomTo={handleMentionZoomTo}
+						isMentionVisible={isMentionVisible}
+						captureMapPresentation={captureMapPresentation}
+						captureStoryView={captureStoryView}
+						onStoryViewActivate={handleStoryViewActivate}
+						onStoryViewPreviewReset={handleStoryViewPreviewReset}
+						onStoryEditorActiveChange={isMobile ? handleMobileStoryEditorActiveChange : undefined}
+						renderStoryViewFigure={renderStoryViewFigure}
+						activeStoryViewId={activeStoryView?.snapshot.view.id ?? null}
+						contextEditorMode={contextEditorMode}
+						editingContext={editingContext}
+						contextCreationSeed={contextCreationSeed}
+						onSaveContext={handleSaveContext}
+						onCloseContextEditor={handleCloseContextEditor}
+						storyEditorMode={storyEditorMode}
+						editingStory={editingStory}
+						onSaveStory={handleSaveStory}
+						onCloseStoryEditor={handleCloseStoryEditor}
+						onEditStory={handleEditStory}
+						onDeleteStory={handleDeleteStory}
+						onStoryUpdated={handleInspectStory}
+						sightingEditorMode={sightingEditorMode}
+						editingSighting={editingSighting}
+						viewSighting={viewSighting}
+						sightingFocusCommentId={sightingFocusCommentId}
+						beaconFocusCommentId={beaconFocusCommentId}
+						placedSightingGeometry={placedSightingGeometry}
+						onDrawSightingArea={handleDrawSightingArea}
+						onSaveSighting={handleSaveSighting}
+						onCloseSightingEditor={handleCloseSightingEditor}
+						onEditSighting={handleEditSighting}
+						onDeleteSighting={handleDeleteSighting}
+						beaconControlMode={beaconControlMode}
+						adjustingBeacon={adjustingBeacon}
+						viewBeacon={viewBeacon}
+						isFollowingBeacon={isFollowingBeacon}
+						onToggleFollowBeacon={toggleFollowBeacon}
+						beaconIsStarting={beaconSubState === 'searching' && !beaconIsLive}
+						onStartBeacon={handleStartBeacon}
+						onCloseBeaconControl={handleCloseBeaconControl}
+						onWatchOnMapBeacon={handleZoomToBeacon}
+						onAddBeaconToMapStack={addBeaconToMapStack}
+						onAddSightingToMapStack={addSightingToMapStack}
+						onStopBeacon={() => handleStopBeacon()}
+						onAdjustBeacon={handleAdjustBeacon}
+						onZoomToFeature={handleZoomToFeature}
+						featureCollectionForUpload={
+							canUploadToPublicBlossom(authoringPublishChannel)
+								? memoizedFeatureCollection
+								: undefined
+						}
+						onBlossomUploadComplete={handleBlobUploadComplete}
+						focusCommentId={focusCommentId}
+						onFilteredDatasetKeysChange={handleFilteredDatasetKeysChange}
+						onToggleProposalOverlay={handleToggleProposalOverlay}
+						onProposalAccepted={handleProposalAccepted}
+						visibleProposalIds={visibleProposalIds}
+						sightingsPanelProps={mobileSightingsPanelProps}
+						beaconsPanelProps={mobileBeaconsPanelProps}
+						storiesPanelProps={mobileStoriesPanelProps}
+					/>
+				</Suspense>
 			)}
 			{mobileMapEditing && (
-				<MobileDrawingChrome
-					showStatus={!mobilePanelOpen || mobilePanelSnap === 'peek'}
-					onDone={finishMobileMapEdit}
-					onAsk={handleToggleThread}
-					moreTools={
-						<MobileToolMenu
-							dock
-							additionalActions={
-								<DropdownMenuItem onSelect={handleOpenSelectedCallout}>
-									<MessageSquarePlus className="h-4 w-4" />
-									{calloutAnchorDrawing || calloutComposerActive
-										? 'Cancel map callout'
-										: 'Add map callout'}
-								</DropdownMenuItem>
-							}
-							panLocked={panLocked}
-							onTogglePanLock={togglePanLock}
-							magnifierEnabled={magnifierEnabled}
-							onToggleMagnifier={toggleMagnifier}
-							onExportGeoJSON={exportGeoJSON}
-							onExportSHP={exportSHP}
-							onImport={handleImport}
-							onClear={handleClear}
-							onCancelEditing={finishMobileMapEdit}
-							canExport={stats.total > 0}
-							canClear={stats.total > 0}
-							onPublishUpdate={handlePublishUpdate}
-							canPublishUpdate={canPublishUpdate}
-							onPublishCopy={handlePublishCopy}
-							canPublishCopy={canPublishCopy}
-							onProposeEdit={handleProposeEdit}
-							canProposeEdit={canProposeEdit}
-							isPublishing={isPublishing}
-							publishMode={datasetPublishMode}
-							onOsmClick={handleOsmQueryClick}
-							onOsmView={handleOsmQueryView}
-							onOsmAdvanced={() => setImportOsmDialogOpen(true)}
-							calloutsEnabled={calloutsEnabled}
-							calloutDisplayMode={calloutDisplayMode}
-							onToggleCallouts={() => setCalloutsEnabled(!calloutsEnabled)}
-							onCycleCalloutDisplayMode={cycleCalloutDisplayMode}
-						/>
-					}
-				/>
+				<Suspense fallback={null}>
+					<LazyMobileDrawingChrome
+						showStatus={!mobilePanelOpen || mobilePanelSnap === 'peek'}
+						onDone={finishMobileMapEdit}
+						onAsk={handleToggleThread}
+						moreTools={
+							<LazyMobileToolMenu
+								dock
+								additionalActions={
+									<DropdownMenuItem onSelect={handleOpenSelectedCallout}>
+										<MessageSquarePlus className="h-4 w-4" />
+										{calloutAnchorDrawing || calloutComposerActive
+											? 'Cancel map callout'
+											: 'Add map callout'}
+									</DropdownMenuItem>
+								}
+								panLocked={panLocked}
+								onTogglePanLock={togglePanLock}
+								magnifierEnabled={magnifierEnabled}
+								onToggleMagnifier={toggleMagnifier}
+								onExportGeoJSON={exportGeoJSON}
+								onExportSHP={exportSHP}
+								onImport={handleImport}
+								onClear={handleClear}
+								onCancelEditing={finishMobileMapEdit}
+								canExport={stats.total > 0}
+								canClear={stats.total > 0}
+								onPublishUpdate={handlePublishUpdate}
+								canPublishUpdate={canPublishUpdate}
+								onPublishCopy={handlePublishCopy}
+								canPublishCopy={canPublishCopy}
+								onProposeEdit={handleProposeEdit}
+								canProposeEdit={canProposeEdit}
+								isPublishing={isPublishing}
+								publishMode={datasetPublishMode}
+								onOsmClick={handleOsmQueryClick}
+								onOsmView={handleOsmQueryView}
+								onOsmAdvanced={() => setImportOsmDialogOpen(true)}
+								calloutsEnabled={calloutsEnabled}
+								calloutDisplayMode={calloutDisplayMode}
+								onToggleCallouts={() => setCalloutsEnabled(!calloutsEnabled)}
+								onCycleCalloutDisplayMode={cycleCalloutDisplayMode}
+							/>
+						}
+					/>
+				</Suspense>
 			)}
 			{/* Map-first phone dock: Browse and Chat open sheets; Me opens an anchored menu. */}
 			{isMobile && !mobileMapEditing && (
@@ -7365,55 +7409,69 @@ export function GeoEditorView() {
 					/>
 				</nav>
 			)}
-			{debugEvent && (
-				<DebugDialog event={debugEvent} open={debugDialogOpen} onOpenChange={setDebugDialogOpen} />
+			{debugEvent && debugDialogOpen && (
+				<Suspense fallback={null}>
+					<LazyDebugDialog
+						event={debugEvent}
+						open={debugDialogOpen}
+						onOpenChange={setDebugDialogOpen}
+					/>
+				</Suspense>
 			)}
 			<ReferencePublishDialog />
 			<StoryPublicationDialog />
 			<StoryTargetDialog />
 			{/* Blossom Upload Dialog */}
-			<BlossomUploadDialog
-				open={blossomUploadDialogOpen}
-				onOpenChange={setBlossomUploadDialogOpen}
-				geojson={pendingPublishCollection ?? memoizedFeatureCollection}
-				onUploadComplete={handleBlobUploadComplete}
-				onPublishWithUpload={handlePublishWithBlossomUpload}
-				onSkip={handlePublishNew}
-				allowSkip={false}
-				title="Map Size Warning"
-			/>
+			{blossomUploadDialogOpen ? (
+				<Suspense fallback={null}>
+					<LazyBlossomUploadDialog
+						open={blossomUploadDialogOpen}
+						onOpenChange={setBlossomUploadDialogOpen}
+						geojson={pendingPublishCollection ?? memoizedFeatureCollection}
+						onUploadComplete={handleBlobUploadComplete}
+						onPublishWithUpload={handlePublishWithBlossomUpload}
+						onSkip={handlePublishNew}
+						allowSkip={false}
+						title="Map Size Warning"
+					/>
+				</Suspense>
+			) : null}
 			{/* Import OSM Dialog */}
-			<ImportOsmDialog
-				open={importOsmDialogOpen}
-				onOpenChange={setImportOsmDialogOpen}
-				mapCenter={
-					map.current
-						? (() => {
-								const center = map.current.getCenter()
-								return { lat: center.lat, lon: center.lng }
-							})()
-						: undefined
-				}
-				mapBounds={
-					map.current
-						? (() => {
-								const bounds = map.current.getBounds()
-								return {
-									west: bounds.getWest(),
-									south: bounds.getSouth(),
-									east: bounds.getEast(),
-									north: bounds.getNorth(),
-								}
-							})()
-						: undefined
-				}
-				onImport={(features) => {
-					if (!editor) return
-					// INFRA-02 / D-08: route through the Authoring API (normalizes raw
-					// features internally via toEditorFeature; append with dedup-by-id).
-					createAuthoring(editor).writeGeoJSON(features, { replace: false })
-				}}
-			/>
+			{importOsmDialogOpen ? (
+				<Suspense fallback={null}>
+					<LazyImportOsmDialog
+						open={importOsmDialogOpen}
+						onOpenChange={setImportOsmDialogOpen}
+						mapCenter={
+							map.current
+								? (() => {
+										const center = map.current.getCenter()
+										return { lat: center.lat, lon: center.lng }
+									})()
+								: undefined
+						}
+						mapBounds={
+							map.current
+								? (() => {
+										const bounds = map.current.getBounds()
+										return {
+											west: bounds.getWest(),
+											south: bounds.getSouth(),
+											east: bounds.getEast(),
+											north: bounds.getNorth(),
+										}
+									})()
+								: undefined
+						}
+						onImport={(features) => {
+							if (!editor) return
+							// INFRA-02 / D-08: route through the Authoring API (normalizes raw
+							// features internally via toEditorFeature; append with dedup-by-id).
+							createAuthoring(editor).writeGeoJSON(features, { replace: false })
+						}}
+					/>
+				</Suspense>
+			) : null}
 			{/* OSM Query Results Panel (cursor-oriented) */}
 			<OsmResultsPanel onImport={handleOsmImport} onClose={clearOsmQuery} />
 			{maplets.runtimes}

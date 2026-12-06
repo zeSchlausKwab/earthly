@@ -161,6 +161,8 @@ interface ToolbarProps {
 	datasetActions?: DatasetActionsProps
 	/** The Margin shell has no collapsible legacy sidebar to toggle. */
 	showSidebarTrigger?: boolean
+	/** Unified search lives in TopBar; omit the duplicate toolbar location search by default. */
+	showLocationSearch?: boolean
 	onSearchResultSelect?: (result: GeoSearchResult) => void
 	onInspectorDeactivate?: () => void
 	onStartNewDataset?: () => void
@@ -346,6 +348,7 @@ function ToolbarMenuCheckbox({
 export function Toolbar({
 	datasetActions,
 	showSidebarTrigger = true,
+	showLocationSearch = false,
 	onSearchResultSelect,
 	onInspectorDeactivate,
 	onStartNewDataset,
@@ -1541,51 +1544,53 @@ export function Toolbar({
 
 					{/* Grow-spacer: once the priority-expanding menus can't grow any
 					    further, this invisible element takes the slack and pushes the
-					    search bar + right cluster to the right edge. */}
+					    right cluster to the right edge. */}
 					<div ref={spacerRef} className="min-w-0 flex-1" aria-hidden="true" />
 
 					<Divider />
 
-					<div ref={searchRef} className={cn('shrink-0', compactSearch ? 'w-8' : 'w-36')}>
-						{compactSearch ? (
-							<Popover open={searchOpen} onOpenChange={setSearchOpen}>
-								<PopoverTrigger asChild>
-									<Button
-										variant="ghost"
-										size="icon-sm"
-										className="h-8 w-8 shrink-0"
-										aria-label="Search location"
-										title="Search location"
-									>
-										<Search className="h-4 w-4" />
-									</Button>
-								</PopoverTrigger>
-								<PopoverContent aria-label="Search location" align="end" className="w-80 gap-2">
-									{searchForm}
-									{searchFeedback}
-								</PopoverContent>
-							</Popover>
-						) : (
-							<>
-								{searchForm}
-								{showSearchDropdown &&
-									searchAnchorRect &&
-									typeof document !== 'undefined' &&
-									createPortal(
-										<div
-											className="fixed z-50 w-72"
-											style={{
-												top: searchAnchorRect.bottom + 8,
-												left: Math.min(searchAnchorRect.left, window.innerWidth - 300),
-											}}
+					{showLocationSearch ? (
+						<div ref={searchRef} className={cn('shrink-0', compactSearch ? 'w-8' : 'w-36')}>
+							{compactSearch ? (
+								<Popover open={searchOpen} onOpenChange={setSearchOpen}>
+									<PopoverTrigger asChild>
+										<Button
+											variant="ghost"
+											size="icon-sm"
+											className="h-8 w-8 shrink-0"
+											aria-label="Search location"
+											title="Search location"
 										>
-											{searchFeedback}
-										</div>,
-										document.body,
-									)}
-							</>
-						)}
-					</div>
+											<Search className="h-4 w-4" />
+										</Button>
+									</PopoverTrigger>
+									<PopoverContent aria-label="Search location" align="end" className="w-80 gap-2">
+										{searchForm}
+										{searchFeedback}
+									</PopoverContent>
+								</Popover>
+							) : (
+								<>
+									{searchForm}
+									{showSearchDropdown &&
+										searchAnchorRect &&
+										typeof document !== 'undefined' &&
+										createPortal(
+											<div
+												className="fixed z-50 w-72"
+												style={{
+													top: searchAnchorRect.bottom + 8,
+													left: Math.min(searchAnchorRect.left, window.innerWidth - 300),
+												}}
+											>
+												{searchFeedback}
+											</div>,
+											document.body,
+										)}
+								</>
+							)}
+						</div>
+					) : null}
 					{moreTools}
 					{/* Workflow audit P2: publishing is the completion of the core
 					    workflow, so the primary Publish action stays persistently

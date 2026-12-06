@@ -80,7 +80,10 @@ export function useResponsiveToolbar(authoring: boolean) {
 			const bounds = row.getBoundingClientRect()
 			if (!bounds.width) return
 			const buttonWidth = probes.children[0]!.getBoundingClientRect().width
-			const searchExtra = probes.children[1]!.getBoundingClientRect().width - buttonWidth
+			const searchExtra =
+				searchRef.current && probes.children[1]
+					? probes.children[1].getBoundingClientRect().width - buttonWidth
+					: 0
 			const menuGap = Number.parseFloat(getComputedStyle(menu).columnGap) || 0
 			const rowGap = Number.parseFloat(getComputedStyle(row).columnGap) || 0
 			let budget = spacer.getBoundingClientRect().width
@@ -91,10 +94,9 @@ export function useResponsiveToolbar(authoring: boolean) {
 					shortcut.getBoundingClientRect().width +
 					(shortcut.parentElement === menu ? menuGap : rowGap)
 			}
-			budget += Math.max(
-				0,
-				(searchRef.current?.getBoundingClientRect().width ?? buttonWidth) - buttonWidth,
-			)
+			if (searchRef.current) {
+				budget += Math.max(0, searchRef.current.getBoundingClientRect().width - buttonWidth)
+			}
 			const lastControl = row.lastElementChild!.getBoundingClientRect()
 			budget -= Math.max(0, lastControl.right - bounds.right)
 			const next = {

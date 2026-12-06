@@ -33,8 +33,12 @@ export interface StudioShellProps {
 	banners?: ReactNode
 	/** Existing desktop toolbar, positioned as a canvas overlay when provided. */
 	canvasToolbar?: ReactNode
-	/** The always-present 42px `ShelfStrip`. */
-	shelf: ReactNode
+	/** Optional 42px `ShelfStrip` — omitted when empty to reclaim canvas height. */
+	shelf?: ReactNode
+	/** Collapse the desktop left margin panel to maximize map canvas area. */
+	marginCollapsed?: boolean
+	/** DOM id attached to the desktop left margin container for `aria-controls`. */
+	marginId?: string
 	/** Optional phone-only slots. Existing MobilePanel controls can remain in children. */
 	mobileTop?: ReactNode
 	mobileMargin?: ReactNode
@@ -56,6 +60,8 @@ export function StudioShell({
 	banners,
 	canvasToolbar,
 	shelf,
+	marginCollapsed = false,
+	marginId,
 	mobileTop,
 	mobileMargin,
 	mobileDock,
@@ -85,6 +91,8 @@ export function StudioShell({
 			threadOpen={threadOpen}
 			threadDock={threadDock}
 			marginCovered={threadOpen && (threadDock === 'left' || compact)}
+			marginCollapsed={marginCollapsed}
+			marginId={marginId}
 			mobileTop={mobileTop}
 			mobileMargin={mobileMargin}
 			mobileDock={mobileDock}

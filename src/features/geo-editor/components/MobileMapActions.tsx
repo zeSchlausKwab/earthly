@@ -12,10 +12,12 @@
  * own that surface, and the map controls column stays short for drawing.
  */
 
-import { CircleDot, Crosshair, MapPin, Maximize2, Minimize2, Moon, Search, Sun } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { ControlButton, ControlGroup } from '@/components/ui/map'
+import { getMapBackground, setMapBackground, useSatelliteSettings } from '@/lib/satellite'
 import { useTheme } from '@/lib/theme'
-import { calloutDisplayModeActionLabel, type CalloutDisplayMode } from '../callouts/layout'
+import type { CalloutDisplayMode } from '../callouts/layout'
+import { MapDisplayPopover } from './map/MapDisplayPopover'
 import { ShareExportPopover } from './share/ShareExportPopover'
 import { MobileSearch } from './MobileSearch'
 import type { GeoSearchResult } from '../types'
@@ -24,21 +26,24 @@ import { useEditorStore } from '../store'
 
 interface MobileMapActionsProps {
 	onSearchResultSelect: (result: GeoSearchResult) => void
+	showBackgroundControl?: boolean
 	calloutsEnabled: boolean
 	calloutDisplayMode: CalloutDisplayMode
 	onToggleCallouts: () => void
-	onCycleCalloutDisplayMode: () => void
+	onCalloutDisplayModeChange: (mode: CalloutDisplayMode) => void
 }
 
 export function MobileMapActions({
 	onSearchResultSelect,
+	showBackgroundControl = true,
 	calloutsEnabled,
 	calloutDisplayMode,
 	onToggleCallouts,
-	onCycleCalloutDisplayMode,
+	onCalloutDisplayModeChange,
 }: MobileMapActionsProps) {
 	const [theme, setTheme] = useTheme()
-	const isDark = theme === 'dark'
+	const [satelliteSettings] = useSatelliteSettings()
+	const backgroundMode = getMapBackground(satelliteSettings)
 
 	const searchOpen = useEditorStore((state) => state.mobileSearchOpen)
 	const setSearchOpen = useEditorStore((state) => state.setMobileSearchOpen)
@@ -70,45 +75,23 @@ export function MobileMapActions({
 				<ControlButton label="Search places" onClick={() => setSearchOpen(true)}>
 					<Search className="h-4 w-4" />
 				</ControlButton>
+				<MapDisplayPopover
+					backgroundMode={showBackgroundControl ? backgroundMode : undefined}
+					onBackgroundModeChange={showBackgroundControl ? setMapBackground : undefined}
+					calloutsEnabled={calloutsEnabled}
+					calloutDisplayMode={calloutDisplayMode}
+					onToggleCallouts={onToggleCallouts}
+					onCalloutDisplayModeChange={onCalloutDisplayModeChange}
+					theme={theme}
+					onThemeChange={setTheme}
+					inspectorActive={inspectorActive}
+					onToggleInspector={toggleInspector}
+				/>
 			</ControlGroup>
+			{/* Share/export brings its own popover trigger, wrapped in a ControlGroup to match. */}
 			<ControlGroup>
-				<ControlButton
-					label={calloutsEnabled ? 'Hide map callouts' : 'Show map callouts'}
-					onClick={onToggleCallouts}
-					pressed={calloutsEnabled}
-				>
-					<MapPin className="h-4 w-4" />
-				</ControlButton>
-				<ControlButton
-					label={calloutDisplayModeActionLabel(calloutDisplayMode)}
-					onClick={onCycleCalloutDisplayMode}
-					disabled={!calloutsEnabled}
-				>
-					{calloutDisplayMode === 'full' ? (
-						<Maximize2 className="h-4 w-4" />
-					) : calloutDisplayMode === 'compact' ? (
-						<Minimize2 className="h-4 w-4" />
-					) : (
-						<CircleDot className="h-4 w-4" />
-					)}
-				</ControlButton>
+				<ShareExportPopover small />
 			</ControlGroup>
-			<ControlGroup>
-				<ControlButton
-					label={inspectorActive ? 'Disable location lookup' : 'Enable location lookup'}
-					onClick={toggleInspector}
-				>
-					<Crosshair className={`h-4 w-4 ${inspectorActive ? 'text-primary' : ''}`} />
-				</ControlButton>
-				<ControlButton
-					label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-					onClick={() => setTheme(isDark ? 'light' : 'dark')}
-				>
-					{isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-				</ControlButton>
-			</ControlGroup>
-			{/* Share/export brings its own popover trigger, styled to match. */}
-			<ShareExportPopover small />
 			{searchOpen ? (
 				<MobileSearch
 					searchQuery={searchQuery}

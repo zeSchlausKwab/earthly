@@ -355,5 +355,23 @@ describe('route classification, apex redirect, and app shell SSR injection', () 
 		expect(mapHtml).toContain('<h1>Fiordland</h1>')
 		expect(mapHtml).toContain('Milford Sound')
 		expect(mapHtml).toContain('Mapped Places &amp; Features')
+		expect(mapHtml).toContain('earthly-ssr--studio')
+		expect(mapHtml).toContain('earthly-ssr-canvas')
+		expect(storyHtml).toContain('earthly-ssr--document')
+
+		const studioStoryHtml = renderStorySsrHtml(
+			{
+				eventId: '1'.repeat(64),
+				createdAt: 1_760_000_000,
+				title: 'A Journey',
+				description: 'Walk across continents',
+				markdownBody: '## Chapter 1\n\nStepped onto Dover beach.',
+				referencedAddresses: [],
+			},
+			catalog,
+			'https://earthly.city/og/image/story/naddr1test',
+			'studio',
+		)
+		expect(studioStoryHtml).toContain('earthly-ssr--studio')
 	})
 })

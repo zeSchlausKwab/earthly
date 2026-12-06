@@ -10,6 +10,10 @@ export interface ShellFrameProps {
 	threadOpen: boolean
 	threadDock: 'left' | 'right'
 	marginCovered?: boolean
+	/** Collapse the desktop left margin to maximize the map canvas. */
+	marginCollapsed?: boolean
+	/** Stable DOM id for `aria-controls` on the sidebar toggle button. */
+	marginId?: string
 	mobileTop?: ReactNode
 	mobileMargin?: ReactNode
 	mobileDock?: ReactNode
@@ -26,26 +30,32 @@ export function ShellFrame({
 	threadOpen,
 	threadDock,
 	marginCovered = false,
+	marginCollapsed = false,
+	marginId,
 	mobileTop,
 	mobileMargin,
 	mobileDock,
 	translucent = false,
 	className,
 }: ShellFrameProps) {
+	const collapseEffective = marginCollapsed && !(threadOpen && threadDock === 'left')
+	const marginHidden = marginCovered || collapseEffective
 	return (
 		<div
 			className={cn('earthly-shell-frame', className)}
 			data-thread-open={threadOpen || undefined}
 			data-thread-dock={threadDock}
+			data-margin-collapsed={collapseEffective || undefined}
 			data-translucent={translucent || undefined}
 		>
 			<div className="earthly-shell-frame__top">{topBar}</div>
 			{banners ? <div className="earthly-shell-frame__banners">{banners}</div> : null}
 			<div className="earthly-shell-frame__stage">
 				<div
+					id={marginId}
 					className="earthly-shell-frame__margin"
-					aria-hidden={marginCovered || undefined}
-					inert={marginCovered || undefined}
+					aria-hidden={marginHidden ? 'true' : undefined}
+					inert={marginHidden || undefined}
 				>
 					{margin}
 				</div>
@@ -73,13 +83,14 @@ export interface CanvasFrameProps {
 	children: ReactNode
 	toolbar?: ReactNode
 	status?: ReactNode
-	shelf: ReactNode
+	shelf?: ReactNode
 }
 
 export function CanvasFrame({ containerRef, children, toolbar, status, shelf }: CanvasFrameProps) {
 	const frameRef = useRef<HTMLElement | null>(null)
 	const toolbarRef = useRef<HTMLDivElement | null>(null)
 	const hasToolbar = Boolean(toolbar)
+	const hasShelf = Boolean(shelf)
 	useEffect(() => {
 		const frame = frameRef.current
 		const bar = toolbarRef.current
@@ -102,7 +113,7 @@ export function CanvasFrame({ containerRef, children, toolbar, status, shelf }: 
 			ref={frameRef}
 			className="earthly-canvas-frame"
 			aria-label="Map canvas"
-			data-has-shelf
+			data-has-shelf={hasShelf || undefined}
 			data-has-status={Boolean(status) || undefined}
 		>
 			<div ref={containerRef} data-tour="map-canvas" className="earthly-canvas-frame__map">
@@ -114,7 +125,7 @@ export function CanvasFrame({ containerRef, children, toolbar, status, shelf }: 
 				</div>
 			) : null}
 			{status ? <div className="earthly-canvas-frame__status">{status}</div> : null}
-			<div className="earthly-canvas-frame__shelf">{shelf}</div>
+			{hasShelf ? <div className="earthly-canvas-frame__shelf">{shelf}</div> : null}
 		</main>
 	)
 }

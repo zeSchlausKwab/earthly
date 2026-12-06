@@ -29,9 +29,11 @@ function getRootElement(): HTMLElement {
 }
 
 const elem = getRootElement()
-const bootTemplate = elem.querySelector<HTMLElement>('[data-earthly-boot]')?.cloneNode(true) as
-	| HTMLElement
-	| undefined
+const bootTemplate = (
+	elem.querySelector<HTMLElement>('[data-earthly-boot]') ??
+	document.querySelector<HTMLTemplateElement>('template[data-earthly-boot-template]')?.content
+		.firstElementChild
+)?.cloneNode(true) as HTMLElement | undefined
 
 const BOOT_IMPORT_RETRY_KEY = 'earthly-boot-import-retry-v1'
 
@@ -120,6 +122,12 @@ function isTourPathname(pathname: string) {
 	return pathname.replace(/\/+$/, '') === '/tour'
 }
 
+function isReadPathname(pathname: string, hash: string) {
+	if (/^\/read(?:\/|$)/u.test(pathname)) return true
+	const legacyHashPath = hash.startsWith('#/') ? hash.slice(1) : ''
+	return /^\/read(?:\/|$)/u.test(legacyHashPath)
+}
+
 async function createApplication(): Promise<ReactNode> {
 	if (isTourPathname(window.location.pathname)) {
 		const { TourPage } = await import('./pages/tour/TourPage')
@@ -130,20 +138,26 @@ async function createApplication(): Promise<ReactNode> {
 		)
 	}
 
+	// Preload the active route component in parallel with the core providers so
+	// React swaps directly from the SSR shell to the live UI in one frame with
+	// zero intermediate "Opening the map" splash screen.
+	const initialIsReadRoute = isReadPathname(window.location.pathname, window.location.hash)
 	const [
 		{ AccountsProvider, EventStoreProvider },
 		{ RouterProvider },
 		{ createEarthlyRouter },
 		{ upgradeLegacyHashRoute },
-		{ accounts, eventStore, initializeAccountPersistence, startPublishOutbox },
-		{ startNativeDeepLinks },
+		{ accounts, eventStore, startPublishOutbox },
+		preloadedRoute,
 	] = await Promise.all([
 		import('applesauce-react/providers'),
 		import('@tanstack/react-router'),
 		import('./router/router'),
 		import('./features/geo-editor/hooks/useRouting'),
 		import('./lib/nostr'),
-		import('./platform/registry'),
+		initialIsReadRoute
+			? import('./pages/read/ReadRoute').then((m) => ({ readComponent: m.ReadRoute }))
+			: import('./App').then((m) => ({ appComponent: m.App })),
 	])
 
 	// Rewrite legacy `#/…` routes before the editor mounts so its first location
@@ -153,13 +167,12 @@ async function createApplication(): Promise<ReactNode> {
 	// TanStack is the sole owner of top-level route matching and browser history.
 	// The editor's remaining route adapter derives domain state; it never writes
 	// history directly.
-	const router = createEarthlyRouter()
+	const router = createEarthlyRouter(preloadedRoute)
 	installEarthlyNavigator((href, options) =>
 		router.navigate({ href, replace: options?.replace, resetScroll: false }),
 	)
-	await initializeAccountPersistence()
-	await startNativeDeepLinks()
 	void startPublishOutbox()
+	await router.load()
 
 	return (
 		<StrictMode>

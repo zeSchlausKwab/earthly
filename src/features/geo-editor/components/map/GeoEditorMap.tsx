@@ -52,6 +52,10 @@ export interface GeoEditorMapProps {
 	controlsPosition?: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
 	/** Composition-specific clearance around the shared map controls. */
 	controlsClassName?: string
+	/** Include the fullscreen toggle. Default: true when showControls is true. */
+	showFullscreen?: boolean
+	/** Render the standalone top-left MapBackgroundControl. Default: true. */
+	showBackgroundControl?: boolean
 	/** Include the pitch (3D) toggle. Default: true when showControls is true. */
 	showPitch?: boolean
 	/** Include the mercator/globe projection toggle. Default: true when showControls is true. */
@@ -107,6 +111,8 @@ export function GeoEditorMap({
 	showControls = true,
 	controlsPosition = 'bottom-right',
 	controlsClassName,
+	showFullscreen = true,
+	showBackgroundControl = true,
 	showPitch = true,
 	showGlobe = true,
 	showLocate = true,
@@ -198,7 +204,9 @@ export function GeoEditorMap({
 			canvasContextAttributes={{ preserveDrawingBuffer: true }}
 		>
 			<MapInternals mapSource={mapSource} onLoad={onLoad} attributionCompact={attributionCompact} />
-			{showControls && mapSource.type === 'default' && <MapBackgroundControl />}
+			{showControls && showBackgroundControl && mapSource.type === 'default' && (
+				<MapBackgroundControl />
+			)}
 			{showControls ? (
 				<MapControls
 					position={controlsPosition}
@@ -206,7 +214,7 @@ export function GeoEditorMap({
 					showZoom
 					showCompass
 					showLocate={showLocate}
-					showFullscreen
+					showFullscreen={showFullscreen}
 					showPitch={showPitch}
 					showProjection={showGlobe}
 					// Preserves the pre-swap LocateButton behavior: continuous

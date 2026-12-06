@@ -374,14 +374,8 @@ function configuredMobileDockHeightPx(): number {
 	return Number.isFinite(configured) && configured >= 0 ? configured : MOBILE_DOCK_PX
 }
 const SNAP_ORDER: MobilePanelSnap[] = ['peek', 'half', 'full']
-/** Viewport fractions resolve to pixels in mobileSheetDetentHeight. */
 const viewportHeightPx = () => (typeof window !== 'undefined' ? window.innerHeight : 812)
-export const mobilePanelHeightPx = (
-	snap: MobilePanelSnap,
-	viewportHeight = viewportHeightPx(),
-	editingMap = false,
-): number =>
-	mobileSheetDetentHeight(snap, viewportHeight, editingMap, configuredMobileDockHeightPx())
+export { mobilePanelHeightPx } from './mobileSheetPresentation'
 
 export function MobilePanel(props: MobilePanelProps) {
 	const {

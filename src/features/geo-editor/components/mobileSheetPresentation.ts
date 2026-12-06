@@ -10,17 +10,35 @@ export const MOBILE_BROWSE_PANEL_TABS = {
 	people: 'profile',
 } as const satisfies Record<EarthlyBrowseKind, string>
 
+const DEFAULT_MOBILE_DOCK_PX = 52
+
+function configuredMobileDockHeightPx(): number {
+	if (typeof window === 'undefined') return DEFAULT_MOBILE_DOCK_PX
+	const configured = Number.parseFloat(
+		window.getComputedStyle(document.documentElement).getPropertyValue('--mobile-dock-height'),
+	)
+	return Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_MOBILE_DOCK_PX
+}
+
 export function mobileSheetDetentHeight(
 	snap: 'peek' | 'half' | 'full',
 	viewportHeight: number,
 	editingMap = false,
-	dockHeight = 52,
+	dockHeight = DEFAULT_MOBILE_DOCK_PX,
 ): number {
 	const peek = editingMap ? 62 : 96
 	const full = Math.max(peek, viewportHeight - dockHeight - 12)
 	if (snap === 'peek') return peek
 	if (snap === 'half') return Math.min(full, Math.max(peek, viewportHeight * 0.5))
 	return full
+}
+
+export function mobilePanelHeightPx(
+	snap: 'peek' | 'half' | 'full',
+	viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 812,
+	editingMap = false,
+): number {
+	return mobileSheetDetentHeight(snap, viewportHeight, editingMap, configuredMobileDockHeightPx())
 }
 
 export const MOBILE_WORKSPACE_RAIL_CONTROL_PX = 44

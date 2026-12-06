@@ -287,6 +287,7 @@ export function createEarthlyRouter(options: CreateEarthlyRouterOptions = {}) {
 		routeTree,
 		history: options.history,
 		defaultPendingComponent: RoutePending,
+		defaultPendingMs: 350,
 		defaultPreload: 'intent',
 	})
 }

@@ -318,7 +318,7 @@ async function serveNoindexAppShell(req: Request, title = 'Earthly'): Promise<Re
 
 async function handleHomeRoute(req: BunRouteRequest): Promise<Response> {
 	const baseUrl = getBaseUrl(req)
-	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 1200 })
+	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 500 })
 	return serveEntityAppShell(
 		{
 			title: 'Earthly — Collaborative Maps on Nostr',
@@ -369,7 +369,7 @@ async function handleBrowseRoute(req: BunRouteRequest): Promise<Response> {
 	const baseUrl = getBaseUrl(req)
 	const url = new URL(req.url)
 	const hasFilterQuery = url.searchParams.has('q') || url.searchParams.has('in')
-	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 1200 })
+	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 500 })
 	const copy = getBrowseMeta(rawKind)
 	const items =
 		rawKind === 'people'
@@ -421,7 +421,7 @@ async function handlePersonRoute(req: BunRouteRequest): Promise<Response> {
 	const baseUrl = getBaseUrl(req)
 	const npub = nip19.npubEncode(pubkey)
 	const canonicalUrl = `${baseUrl}/person/${npub}`
-	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 1200 })
+	const catalog = await getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 500 })
 	const profile =
 		catalog.profiles[pubkey] ??
 		(await fetchSingleProfileFromRelay(serverConfig.relayUrl, pubkey, 1500)) ??
@@ -651,7 +651,12 @@ async function handleStoryRoute(req: BunRouteRequest): Promise<Response> {
 		},
 		{
 			cacheStatus,
-			ssrHtml: renderStorySsrHtml(data, catalog, meta.image ?? `${baseUrl}/static/og-default.png`),
+			ssrHtml: renderStorySsrHtml(
+				data,
+				catalog,
+				meta.image ?? `${baseUrl}/static/og-default.png`,
+				'studio',
+			),
 		},
 	)
 }

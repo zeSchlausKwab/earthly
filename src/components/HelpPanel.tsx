@@ -4,7 +4,7 @@ import textLogoRose from '../assets/text_logo_rose.svg'
 import { Kbd } from './ui/kbd'
 import { ScrollArea } from './ui/scroll-area'
 import { Button } from './ui/button'
-import { useTourStore } from '../features/tour'
+import { useTourStore } from '../features/tour/store'
 
 interface HelpPanelProps {
 	multiSelectModifier?: string

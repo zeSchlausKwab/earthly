@@ -569,12 +569,18 @@ export async function getSeoCatalog(
 		return dropExpiredCatalogItems(cached)
 	}
 
-	if (cached && now - cached.fetchedAt < FRESH_TTL_MS + STALE_WHILE_REVALIDATE_MS) {
+	// Non-blocking SWR: whenever a persisted snapshot has catalog items (or is
+	// within the SWR window), return immediately with 0ms TTFB block and refresh
+	// in the background. Only wait briefly on a completely cold empty cache.
+	if (
+		cached &&
+		(cached.items.length > 0 || now - cached.fetchedAt < FRESH_TTL_MS + STALE_WHILE_REVALIDATE_MS)
+	) {
 		void refreshCatalog(relayUrl)
 		return dropExpiredCatalogItems(cached)
 	}
 
-	const refreshed = await withTimeout(refreshCatalog(relayUrl), options.waitForFreshMs ?? 2500)
+	const refreshed = await withTimeout(refreshCatalog(relayUrl), options.waitForFreshMs ?? 500)
 	if (refreshed !== CACHE_TIMEOUT && refreshed) {
 		return dropExpiredCatalogItems(refreshed)
 	}

@@ -1,14 +1,20 @@
+import { lazy, Suspense } from 'react'
 import { Toaster } from './components/ui/sonner'
 import { TooltipProvider } from './components/ui/tooltip'
 import { ChatRuntimeHost } from './features/chat/ChatRuntimeHost.tsx'
 import { GeoEditorView } from './features/geo-editor/GeoEditorView'
 import { ZapDialogHost } from './features/social/comments/GeoSocialActions'
 import { CurrentUserReactionSync } from './features/social/reactions/CurrentUserReactionSync'
-import { TourManager } from './features/tour'
+import { useTourStore } from './features/tour/store'
 import { useIsMobile } from './lib/hooks/useIsMobile'
+
+const LazyTourManager = lazy(() =>
+	import('./features/tour/TourManager').then((m) => ({ default: m.TourManager })),
+)
 
 export function App() {
 	const isMobile = useIsMobile()
+	const tourActive = useTourStore((state) => state.isActive)
 
 	return (
 		<TooltipProvider>
@@ -25,7 +31,11 @@ export function App() {
 					left: 8,
 				}}
 			/>
-			<TourManager />
+			{tourActive ? (
+				<Suspense fallback={null}>
+					<LazyTourManager />
+				</Suspense>
+			) : null}
 		</TooltipProvider>
 	)
 }

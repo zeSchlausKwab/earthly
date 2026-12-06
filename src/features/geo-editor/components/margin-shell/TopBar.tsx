@@ -17,6 +17,8 @@ export interface TopBarAction {
 }
 
 export interface TopBarProps {
+	/** Optional leading control (e.g. desktop sidebar collapse toggle). */
+	leadingControl?: ReactNode
 	/** Existing search UI is passed through, so its results and keyboard behavior remain intact. */
 	search: ReactNode
 	activityItems?: readonly ActivityTickerItem[]
@@ -87,6 +89,7 @@ export function TopBarActionControl({ action }: { action: TopBarAction }) {
 
 /** The 46px global bar. Its first grid track always shares the Margin width. */
 export function TopBar({
+	leadingControl,
 	search,
 	activityItems = [],
 	activity,
@@ -100,6 +103,7 @@ export function TopBar({
 	return (
 		<header className={cn('earthly-topbar', className)} data-tour="global-topbar">
 			<div className="earthly-topbar__lead">
+				{leadingControl}
 				<a
 					href={brandHref}
 					onClick={(event) => activateLink(event, onBrandActivate)}

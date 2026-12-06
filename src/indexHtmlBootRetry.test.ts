@@ -224,4 +224,61 @@ describe('index.html entry-module retry guard', () => {
 		expect(harness.coordinator.reloadOnce()).toBe(true)
 		expect(harness.getReloadCount()).toBe(1)
 	})
+
+	test('keeps an out-of-band boot template and never overwrites SSR content during captureTemplate()', () => {
+		const template = parsed.querySelector<HTMLTemplateElement>('template[data-earthly-boot-template]')
+		expect(template).not.toBeNull()
+		const ssrStart = indexHtml.indexOf('<!-- earthly:ssr:start -->')
+		const ssrEnd = indexHtml.indexOf('<!-- earthly:ssr:end -->')
+		const templatePos = indexHtml.indexOf('<template data-earthly-boot-template>')
+		expect(templatePos).toBeGreaterThan(ssrEnd)
+		expect(ssrStart).toBeGreaterThan(0)
+		expect(indexHtml).toContain('https://tiles.openfreemap.org')
+
+		// Simulate an SSR-injected page where #root has no [data-earthly-boot] node
+		// and only template[data-earthly-boot-template] exists.
+		let replaceCalls = 0
+		const clonedBoot = {
+			state: null as string | null,
+			cloneNode() {
+				return this
+			},
+			querySelector() {
+				return null
+			},
+			setAttribute(name: string, value: string) {
+				if (name === 'data-state') this.state = value
+			},
+		}
+		const ssrDoc = {
+			readyState: 'complete',
+			addEventListener() {},
+			getElementById() {
+				return {
+					replaceChildren() {
+						replaceCalls += 1
+					},
+				}
+			},
+			querySelector(selector: string) {
+				if (selector === 'template[data-earthly-boot-template]') {
+					return { content: { firstElementChild: clonedBoot } }
+				}
+				return null
+			},
+		}
+		const ssrWin = {
+			addEventListener() {},
+			removeEventListener() {},
+			location: { reload() {} },
+			sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+			__earthlyBoot: undefined as BootCoordinator | undefined,
+		}
+		new Function('window', 'document', guardSource!)(ssrWin, ssrDoc)
+		ssrWin.__earthlyBoot?.captureTemplate()
+		expect(replaceCalls).toBe(0)
+		ssrWin.__earthlyBoot?.showFailure('Startup error', 'Details')
+		expect(replaceCalls).toBe(1)
+		expect(clonedBoot.state).toBe('error')
+	})
 })

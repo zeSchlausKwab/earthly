@@ -54,7 +54,17 @@ function formatDate(epochSeconds: number | undefined): string {
 }
 
 function renderTopNav(): string {
-	return `<nav class="earthly-ssr__nav" aria-label="Primary navigation">
+	return `<nav class="earthly-ssr__nav" aria-label="Primary">
+  <a href="/browse/stories">Stories</a>
+  <a href="/browse/maps">Maps</a>
+  <a href="/browse/atlases">Atlases</a>
+  <a href="/browse/people">People</a>
+  <a href="/tour">Tour</a>
+</nav>`
+}
+
+function renderDocumentNav(): string {
+	return `<nav class="earthly-ssr__nav" aria-label="Primary">
   <a href="/">Earthly</a>
   <a href="/browse/stories">Stories</a>
   <a href="/browse/maps">Maps</a>
@@ -62,6 +72,36 @@ function renderTopNav(): string {
   <a href="/browse/people">People</a>
   <a href="/tour">Tour</a>
 </nav>`
+}
+
+/**
+ * Wrap interactive map routes in a layout-matched StudioShell frame: 46px top
+ * bar + 30vw left margin carrying the real semantic content + subtle map-canvas
+ * backdrop. Humans and crawlers see identical visible content with zero layout
+ * flash when the interactive canvas hydrates.
+ */
+function renderStudioShell(contentHtml: string): string {
+	return `<div class="earthly-ssr earthly-ssr--studio">
+  <header class="earthly-ssr-topbar">
+    <a class="earthly-ssr-brand" href="/">Earthly</a>
+    ${renderTopNav()}
+  </header>
+  <div class="earthly-ssr-stage">
+    <main class="earthly-ssr-margin">
+      ${contentHtml}
+    </main>
+    <div class="earthly-ssr-canvas" aria-hidden="true"></div>
+  </div>
+</div>`
+}
+
+function renderDocumentShell(contentHtml: string): string {
+	return `<main class="earthly-ssr earthly-ssr--document">
+  <div class="earthly-ssr__inner">
+    ${renderDocumentNav()}
+    ${contentHtml}
+  </div>
+</main>`
 }
 
 function renderAuthorLink(
@@ -125,10 +165,7 @@ export function renderHomeSsrHtml(catalog: SeoCatalogSnapshot): string {
 	const maps = catalog.items.filter((item) => item.type === 'map').slice(0, 12)
 	const atlases = catalog.items.filter((item) => item.type === 'atlas').slice(0, 6)
 
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <p class="earthly-ssr__kicker">Earthly · Collaborative Maps on Nostr</p>
+	return renderStudioShell(`<p class="earthly-ssr__kicker">Earthly · Collaborative Maps on Nostr</p>
     <h1>Maps become shared places.</h1>
     <p class="earthly-ssr__lead">Create collaborative GeoJSON maps, publish illustrated map stories, and organize shared atlases over the open Nostr protocol.</p>
     ${
@@ -156,17 +193,12 @@ export function renderHomeSsrHtml(catalog: SeoCatalogSnapshot): string {
       <ul class="earthly-ssr__list">${atlases.map((item) => renderItemCard(item, catalog.profiles[item.pubkey])).join('')}</ul>
     </section>`
 				: ''
-		}
-  </div>
-</main>`
+		}`)
 }
 
 export function renderTourSsrHtml(catalog: SeoCatalogSnapshot): string {
 	const featuredStories = catalog.items.filter((item) => item.type === 'story').slice(0, 4)
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <p class="earthly-ssr__kicker">Tour Earthly</p>
+	return renderDocumentShell(`<p class="earthly-ssr__kicker">Tour Earthly</p>
     <h1>Maps become shared places.</h1>
     <p class="earthly-ssr__lead">See how Earthly turns local knowledge into collaborative GeoJSON maps on Nostr—from drawing a place to writing illustrated stories, commenting on geometry, and collaborating offline on Android.</p>
     <section>
@@ -186,9 +218,7 @@ export function renderTourSsrHtml(catalog: SeoCatalogSnapshot): string {
     </section>`
 				: ''
 		}
-    <p><a href="/browse/maps">Open the interactive map catalog →</a></p>
-  </div>
-</main>`
+    <p><a href="/browse/maps">Open the interactive map catalog →</a></p>`)
 }
 
 export function renderBrowseSsrHtml(
@@ -204,10 +234,7 @@ export function renderBrowseSsrHtml(
 		const authors = Array.from(counts.entries())
 			.sort((a, b) => b[1] - a[1])
 			.slice(0, 100)
-		return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <p class="earthly-ssr__kicker">Earthly Directory</p>
+		return renderStudioShell(`<p class="earthly-ssr__kicker">Earthly Directory</p>
     <h1>${escapeHtml(copy.title)}</h1>
     <p class="earthly-ssr__lead">${escapeHtml(copy.lead)}</p>
     <ul class="earthly-ssr__list">${authors
@@ -219,9 +246,7 @@ export function renderBrowseSsrHtml(
 					profile?.about ? `<p>${escapeHtml(profile.about.slice(0, 200))}</p>` : ''
 				}<p class="earthly-ssr__meta">${count} published item${count === 1 ? '' : 's'}</p></li>`
 			})
-			.join('')}</ul>
-  </div>
-</main>`
+			.join('')}</ul>`)
 	}
 
 	const typeByBrowseKind: Partial<Record<EarthlyBrowseKind, SeoCatalogItem['type']>> = {
@@ -233,25 +258,21 @@ export function renderBrowseSsrHtml(
 	const targetType = typeByBrowseKind[browseKind]
 	const items = targetType ? catalog.items.filter((item) => item.type === targetType) : []
 
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <p class="earthly-ssr__kicker">Earthly Directory</p>
+	return renderStudioShell(`<p class="earthly-ssr__kicker">Earthly Directory</p>
     <h1>${escapeHtml(copy.title)}</h1>
     <p class="earthly-ssr__lead">${escapeHtml(copy.lead)}</p>
     ${
 			items.length > 0
 				? `<ul class="earthly-ssr__list">${items.map((item) => renderItemCard(item, catalog.profiles[item.pubkey])).join('')}</ul>`
 				: '<p>Interactive catalog loading…</p>'
-		}
-  </div>
-</main>`
+		}`)
 }
 
 export function renderStorySsrHtml(
 	story: StoryOGData,
 	catalog: SeoCatalogSnapshot,
 	ogImageUrl: string,
+	layout: 'document' | 'studio' = 'document',
 ): string {
 	const profile = story.authorPubkey ? catalog.profiles[story.authorPubkey] : undefined
 	const date = formatDate(story.publishedAt ?? story.createdAt)
@@ -270,17 +291,14 @@ export function renderStorySsrHtml(
 		})
 		.filter((value): value is string => value !== null)
 
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <article>
+	const articleHtml = `<article>
       <header>
         <p class="earthly-ssr__kicker">Story${date ? ` · ${escapeHtml(date)}` : ''}</p>
         <h1>${escapeHtml(story.title)}</h1>
         ${story.description ? `<p class="earthly-ssr__lead">${escapeHtml(story.description)}</p>` : ''}
         ${story.authorPubkey ? `<p class="earthly-ssr__meta">By ${renderAuthorLink(story.authorPubkey, profile)}</p>` : ''}
       </header>
-      ${coverUrl ? `<img class="earthly-ssr__cover" src="${escapeHtml(coverUrl)}" alt="${escapeHtml(story.title)}">` : ''}
+      ${coverUrl ? `<img class="earthly-ssr__cover" src="${escapeHtml(coverUrl)}" alt="${escapeHtml(story.title)}" width="1200" height="630">` : ''}
       <div class="earthly-ssr__prose">
         ${bodyHtml}
       </div>
@@ -292,9 +310,8 @@ export function renderStorySsrHtml(
       </section>`
 					: ''
 			}
-    </article>
-  </div>
-</main>`
+    </article>`
+	return layout === 'studio' ? renderStudioShell(articleHtml) : renderDocumentShell(articleHtml)
 }
 
 export function renderMapSsrHtml(
@@ -310,10 +327,7 @@ export function renderMapSsrHtml(
 		: ''
 	const features = map.featureSummaries ?? []
 
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <article>
+	return renderStudioShell(`<article>
       <header>
         <p class="earthly-ssr__kicker">GeoJSON Map${date ? ` · ${escapeHtml(date)}` : ''}</p>
         <h1>${escapeHtml(map.title)}</h1>
@@ -346,9 +360,7 @@ export function renderMapSsrHtml(
       </section>`
 					: ''
 			}
-    </article>
-  </div>
-</main>`
+    </article>`)
 }
 
 export function renderAtlasSsrHtml(
@@ -369,10 +381,7 @@ export function renderAtlasSsrHtml(
 		})
 		.filter((value): value is string => value !== null)
 
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <article>
+	return renderStudioShell(`<article>
       <header>
         <p class="earthly-ssr__kicker">Atlas${date ? ` · ${escapeHtml(date)}` : ''}</p>
         <h1>${escapeHtml(atlas.title)}</h1>
@@ -388,41 +397,29 @@ export function renderAtlasSsrHtml(
       </section>`
 					: ''
 			}
-    </article>
-  </div>
-</main>`
+    </article>`)
 }
 
 export function renderSightingSsrHtml(sighting: SightingOGData, ogImageUrl: string): string {
 	const date = formatDate(sighting.createdAt)
 	const previewUrl = sanitizeSafeUrl(ogImageUrl)
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <article>
+	return renderStudioShell(`<article>
       <p class="earthly-ssr__kicker">Sighting${date ? ` · ${escapeHtml(date)}` : ''}</p>
       <h1>${escapeHtml(sighting.title)}</h1>
       <p class="earthly-ssr__lead">${escapeHtml(sighting.description)}</p>
       ${previewUrl ? `<img class="earthly-ssr__cover" src="${escapeHtml(previewUrl)}" alt="${escapeHtml(sighting.title)}" width="1200" height="630">` : ''}
-    </article>
-  </div>
-</main>`
+    </article>`)
 }
 
 export function renderLiveSsrHtml(beacon: BeaconOGData, ogImageUrl: string): string {
 	const date = formatDate(beacon.createdAt)
 	const previewUrl = sanitizeSafeUrl(ogImageUrl)
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <article>
+	return renderStudioShell(`<article>
       <p class="earthly-ssr__kicker">Live Location${date ? ` · ${escapeHtml(date)}` : ''}</p>
       <h1>${escapeHtml(beacon.title)}</h1>
       <p class="earthly-ssr__lead">${escapeHtml(beacon.description)}</p>
       ${previewUrl ? `<img class="earthly-ssr__cover" src="${escapeHtml(previewUrl)}" alt="${escapeHtml(beacon.title)}" width="1200" height="630">` : ''}
-    </article>
-  </div>
-</main>`
+    </article>`)
 }
 
 export function renderPersonSsrHtml(
@@ -433,10 +430,7 @@ export function renderPersonSsrHtml(
 	const npub = profile?.npub ?? nip19.npubEncode(pubkey)
 	const name = profile?.name ?? `${npub.slice(0, 14)}…`
 	const website = sanitizeSafeUrl(profile?.website)
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <header>
+	return renderStudioShell(`<header>
       <p class="earthly-ssr__kicker">Contributor on Earthly</p>
       <h1>${escapeHtml(name)}</h1>
       ${profile?.about ? `<p class="earthly-ssr__lead">${escapeHtml(profile.about)}</p>` : ''}
@@ -453,19 +447,12 @@ export function renderPersonSsrHtml(
       <ul class="earthly-ssr__list">${items.map((item) => renderItemCard(item, profile)).join('')}</ul>
     </section>`
 				: '<p>No indexed public maps or stories yet.</p>'
-		}
-  </div>
-</main>`
+		}`)
 }
 
 export function renderNotFoundSsrHtml(): string {
-	return `<main class="earthly-ssr">
-  <div class="earthly-ssr__inner">
-    ${renderTopNav()}
-    <p class="earthly-ssr__kicker">404 · Not on the map</p>
+	return renderDocumentShell(`<p class="earthly-ssr__kicker">404 · Not on the map</p>
     <h1>This path is not on the map</h1>
     <p class="earthly-ssr__lead">The page or Nostr address could not be found, or may have expired.</p>
-    <p><a href="/">Open Earthly →</a></p>
-  </div>
-</main>`
+    <p><a href="/">Open Earthly →</a></p>`)
 }
