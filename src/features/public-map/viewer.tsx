@@ -15,7 +15,16 @@ import {
 	registerDisplayIconImages,
 } from '@/features/geo-editor/icons/registerDisplayIconImages'
 import { collectLineArrowFeatures } from '@/features/geo-editor/utils/lineArrows'
+import type {
+	MapDisplayCalloutMode,
+	MapDisplayTheme,
+} from '@/features/geo-editor/components/map/MapDisplayPopover'
 import { connectMapHost } from './bridge'
+import {
+	formatPublicMapCalloutContent,
+	PublicMapDisplayControls,
+	publicMapBasemapStyleUrl,
+} from './displayControls'
 import { parseViewOptions, validateMapData, viewOptionsSchema, type MapSnapshot } from './model'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './viewer.css'
@@ -49,16 +58,21 @@ function MapViewer() {
 	const [mapReady, setMapReady] = useState(false)
 	const [selected, setSelected] = useState<Feature | null>(null)
 	const [notice, setNotice] = useState('')
+	const [displayTheme, setDisplayTheme] = useState<MapDisplayTheme>('light')
+	const [calloutsEnabled, setCalloutsEnabled] = useState(true)
+	const [calloutDisplayMode, setCalloutDisplayMode] = useState<MapDisplayCalloutMode>('full')
 	const container = useRef<HTMLElement>(null)
 	const mapRef = useRef<maplibregl.Map | null>(null)
+	const appliedThemeRef = useRef<MapDisplayTheme | null>(null)
 	const bridge = useRef<ReturnType<typeof connectMapHost> | null>(null)
 
 	useEffect(() => {
 		if (isChat) {
 			bridge.current = connectMapHost((result) => {
 				try {
-					const next = (result as { _meta?: { map?: unknown } })?._meta?.map
-					setSnapshot(checkedSnapshot(next))
+					const next = checkedSnapshot((result as { _meta?: { map?: unknown } })?._meta?.map)
+					setSnapshot(next)
+					setDisplayTheme(next.view.theme)
 					setError('')
 					setSelected(null)
 				} catch (failure) {
@@ -81,6 +95,7 @@ function MapViewer() {
 				const next = checkedSnapshot(result)
 				next.view = parseViewOptions(new URLSearchParams(window.location.search))
 				setSnapshot(next)
+				setDisplayTheme(next.view.theme)
 			} catch (failure) {
 				if (!controller.signal.aborted)
 					setError(failure instanceof Error ? failure.message : 'Map could not be loaded')
@@ -117,7 +132,8 @@ function MapViewer() {
 		setMapReady(false)
 		setSelected(null)
 		const { view, data } = snapshot
-		const style = `https://tiles.openfreemap.org/styles/${view.theme === 'dark' ? 'dark' : 'liberty'}`
+		const initialTheme: MapDisplayTheme = view.theme
+		const style = publicMapBasemapStyleUrl(initialTheme)
 		let map: maplibregl.Map
 		try {
 			map = new maplibregl.Map({
@@ -133,6 +149,7 @@ function MapViewer() {
 			return
 		}
 		mapRef.current = map
+		appliedThemeRef.current = initialTheme
 		if (view.controls)
 			map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
 		map.on('styleimagemissing', (event) => {
@@ -141,20 +158,27 @@ function MapViewer() {
 		map.on('error', () =>
 			setNotice('Some basemap resources could not load. Your map data is still available.'),
 		)
-		map.on('load', () => {
+		const rendered: FeatureCollection = {
+			...data,
+			features: [...data.features, ...collectLineArrowFeatures(data.features)],
+		}
+		const ids = presentationLayerBundleIds('public-map', 'dataset')
+		const syncDataLayers = () => {
 			registerDisplayIconImages(map)
-			const rendered: FeatureCollection = {
-				...data,
-				features: [...data.features, ...collectLineArrowFeatures(data.features)],
+			if (!map.getSource('public-map')) {
+				map.addSource('public-map', { type: 'geojson', data: rendered })
 			}
-			map.addSource('public-map', { type: 'geojson', data: rendered })
-			const ids = presentationLayerBundleIds('public-map', 'dataset')
 			for (const layer of buildEarthlyFeatureLayerBundle({
 				sourceId: 'public-map',
 				ids,
 				textFont: getMapStyleTextFont(map.getStyle()),
-			}))
-				map.addLayer(layer)
+			})) {
+				if (!map.getLayer(layer.id)) map.addLayer(layer)
+			}
+		}
+		map.on('style.load', syncDataLayers)
+		map.on('load', () => {
+			syncDataLayers()
 			const bounds = computeBboxFor(data)
 			if (!view.center && bounds)
 				map.fitBounds(
@@ -165,38 +189,21 @@ function MapViewer() {
 					{ padding: 65, maxZoom: view.zoom ?? 13, duration: 0 },
 				)
 			map.on('click', (event) => {
+				const interactiveLayers = [
+					ids.point,
+					ids.fill,
+					ids.line,
+					ids['line-dashed'],
+					ids['line-dotted'],
+				].filter((layerId) => Boolean(map.getLayer(layerId)))
+				if (interactiveLayers.length === 0) return
 				const hit = map.queryRenderedFeatures(event.point, {
-					layers: [ids.point, ids.fill, ids.line, ids['line-dashed'], ids['line-dotted']],
+					layers: interactiveLayers,
 				})[0]
 				const feature =
 					hit && data.features.find((candidate) => String(candidate.id) === String(hit.id))
 				if (feature) select(feature)
 			})
-			// Callout text is rendered as text, never as untrusted HTML.
-			for (const feature of data.features) {
-				for (const callout of getFeatureCallouts(feature).slice(0, 3)) {
-					const content = document.createElement('div')
-					content.className = 'map-callout'
-					if (callout.title) {
-						const heading = document.createElement('strong')
-						heading.textContent = callout.title
-						content.append(heading)
-					}
-					const text = document.createElement('p')
-					text.textContent = callout.text
-					content.append(text)
-					const coords = pointOnFeature(feature).geometry.coordinates
-					new maplibregl.Popup({
-						closeButton: false,
-						closeOnClick: false,
-						maxWidth: '230px',
-						offset: 12,
-					})
-						.setLngLat([coords[0]!, coords[1]!])
-						.setDOMContent(content)
-						.addTo(map)
-				}
-			}
 			setMapReady(true)
 		})
 		const observer = new ResizeObserver(() => map.resize())
@@ -205,14 +212,58 @@ function MapViewer() {
 			observer.disconnect()
 			map.remove()
 			mapRef.current = null
+			appliedThemeRef.current = null
 		}
 	}, [snapshot, select])
 
+	useEffect(() => {
+		const map = mapRef.current
+		if (!mapReady || !map) return
+		if (appliedThemeRef.current === displayTheme) return
+		appliedThemeRef.current = displayTheme
+		map.setStyle(publicMapBasemapStyleUrl(displayTheme))
+	}, [displayTheme, mapReady])
+
+	useEffect(() => {
+		const map = mapRef.current
+		if (!mapReady || !snapshot || !map || !calloutsEnabled) return
+		const popups: maplibregl.Popup[] = []
+		// Callout text is rendered as text, never as untrusted HTML.
+		for (const feature of snapshot.data.features) {
+			for (const callout of getFeatureCallouts(feature).slice(0, 3)) {
+				const formatted = formatPublicMapCalloutContent(callout, calloutDisplayMode)
+				const content = document.createElement('div')
+				content.className = `map-callout map-callout--${calloutDisplayMode}`
+				if (formatted.title) {
+					const heading = document.createElement('strong')
+					heading.textContent = formatted.title
+					content.append(heading)
+				}
+				if (formatted.text) {
+					const text = document.createElement('p')
+					text.textContent = formatted.text
+					content.append(text)
+				}
+				const coords = pointOnFeature(feature).geometry.coordinates
+				const popup = new maplibregl.Popup({
+					closeButton: false,
+					closeOnClick: false,
+					maxWidth: calloutDisplayMode === 'collapsed' ? '160px' : '230px',
+					offset: 12,
+				})
+					.setLngLat([coords[0]!, coords[1]!])
+					.setDOMContent(content)
+					.addTo(map)
+				popups.push(popup)
+			}
+		}
+		return () => {
+			for (const popup of popups) popup.remove()
+		}
+	}, [mapReady, snapshot, calloutsEnabled, calloutDisplayMode])
+
 	return (
-		<main
-			className={`public-map ${isEmbed ? 'embed' : ''}`}
-			data-theme={snapshot?.view.theme ?? 'light'}
-		>
+		<main className={`public-map ${isEmbed ? 'embed' : ''}`} data-theme={displayTheme}>
 			{(!snapshot || snapshot.view.title) && (
 				<header>
 					<div>
@@ -244,6 +295,16 @@ function MapViewer() {
 			)}
 			<div className="map-stage">
 				<section className="map-canvas" ref={container} aria-label="Interactive map" />
+				{snapshot?.view.controls && mapReady && (
+					<PublicMapDisplayControls
+						theme={displayTheme}
+						onThemeChange={setDisplayTheme}
+						calloutsEnabled={calloutsEnabled}
+						calloutDisplayMode={calloutDisplayMode}
+						onToggleCallouts={() => setCalloutsEnabled((current) => !current)}
+						onCalloutDisplayModeChange={setCalloutDisplayMode}
+					/>
+				)}
 				{!mapReady && !error && (
 					<div className="map-message" role="status">
 						{snapshot ? 'Drawing your map…' : 'Waiting for map data…'}

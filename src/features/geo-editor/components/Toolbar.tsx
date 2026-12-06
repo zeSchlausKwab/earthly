@@ -55,7 +55,7 @@ import {
 	XCircle,
 } from 'lucide-react'
 import type React from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
 import { createPortal } from 'react-dom'
 import { useChatActivity } from '@/features/chat/activity.ts'
@@ -157,12 +157,18 @@ interface DatasetActionsProps {
 	publishMode?: 'public' | 'private' | 'field'
 }
 
-interface ToolbarProps {
+export interface ToolbarProps {
 	datasetActions?: DatasetActionsProps
 	/** The Margin shell has no collapsible legacy sidebar to toggle. */
 	showSidebarTrigger?: boolean
 	/** Unified search lives in TopBar; omit the duplicate toolbar location search by default. */
 	showLocationSearch?: boolean
+	/**
+	 * Optional host-provided trailing cluster rendered in place of the default
+	 * Earthly `PublishDropdown` + `Thread` toggle cluster. When omitted, the
+	 * default Earthly cluster renders unchanged.
+	 */
+	trailingSlot?: ReactNode
 	onSearchResultSelect?: (result: GeoSearchResult) => void
 	onInspectorDeactivate?: () => void
 	onStartNewDataset?: () => void
@@ -349,6 +355,7 @@ export function Toolbar({
 	datasetActions,
 	showSidebarTrigger = true,
 	showLocationSearch = false,
+	trailingSlot,
 	onSearchResultSelect,
 	onInspectorDeactivate,
 	onStartNewDataset,
@@ -1592,56 +1599,62 @@ export function Toolbar({
 						</div>
 					) : null}
 					{moreTools}
-					{/* Workflow audit P2: publishing is the completion of the core
-					    workflow, so the primary Publish action stays persistently
-					    visible beside the editing controls whenever a publish verb is
-					    available — the File menu keeps the full verb list alongside
-					    import/export. */}
-					{datasetActions && (canPublishFromMenu || destination) ? (
-						<PublishDropdown
-							small={compactLabels}
-							authoringIntent={datasetActions.authoringIntent}
-							canPublishNew={datasetActions.canPublishNew}
-							canPublishUpdate={datasetActions.canPublishUpdate}
-							canPublishCopy={datasetActions.canPublishCopy}
-							canProposeEdit={datasetActions.canProposeEdit}
-							isPublishing={datasetActions.isPublishing}
-							onPublishNew={datasetActions.onPublishNew}
-							onPublishUpdate={datasetActions.onPublishUpdate}
-							onPublishCopy={datasetActions.onPublishCopy}
-							onProposeEdit={datasetActions.onProposeEdit}
-							publishMode={datasetActions.publishMode}
-							publishingScope={destination}
-							audienceOptions={audienceOptions}
-							selectedAudienceId={selectedAudienceId}
-							onAudienceChange={onAudienceChange}
-							onOpenPublishingScope={onActivateDestination}
-							onLeavePublishingScope={onLeaveDestination}
-						/>
-					) : null}
-					{/* Thread and publishing stay pinned; neither is put in overflow. */}
-					<Divider />
-					<Button
-						type="button"
-						variant="ghost"
-						size="icon-sm"
-						onClick={() => (onToggleChat ? onToggleChat() : toggleChatAtDock('right'))}
-						data-tour="sidebar-chat"
-						aria-label={threadToggleLabel}
-						title={threadToggleLabel}
-						className={cn(
-							'h-8 w-8 shrink-0 rounded-md border border-transparent shadow-none',
-							chatOpen &&
-								(chatDock === 'right' || compactThreadLayout) &&
-								'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground',
-						)}
-					>
-						{chatWorking ? (
-							<LoaderCircle className="h-4 w-4 animate-spin" />
-						) : (
-							<MessageCircle className="h-4 w-4" />
-						)}
-					</Button>
+					{trailingSlot !== undefined ? (
+						trailingSlot
+					) : (
+						<>
+							{/* Workflow audit P2: publishing is the completion of the core
+							    workflow, so the primary Publish action stays persistently
+							    visible beside the editing controls whenever a publish verb is
+							    available — the File menu keeps the full verb list alongside
+							    import/export. */}
+							{datasetActions && (canPublishFromMenu || destination) ? (
+								<PublishDropdown
+									small={compactLabels}
+									authoringIntent={datasetActions.authoringIntent}
+									canPublishNew={datasetActions.canPublishNew}
+									canPublishUpdate={datasetActions.canPublishUpdate}
+									canPublishCopy={datasetActions.canPublishCopy}
+									canProposeEdit={datasetActions.canProposeEdit}
+									isPublishing={datasetActions.isPublishing}
+									onPublishNew={datasetActions.onPublishNew}
+									onPublishUpdate={datasetActions.onPublishUpdate}
+									onPublishCopy={datasetActions.onPublishCopy}
+									onProposeEdit={datasetActions.onProposeEdit}
+									publishMode={datasetActions.publishMode}
+									publishingScope={destination}
+									audienceOptions={audienceOptions}
+									selectedAudienceId={selectedAudienceId}
+									onAudienceChange={onAudienceChange}
+									onOpenPublishingScope={onActivateDestination}
+									onLeavePublishingScope={onLeaveDestination}
+								/>
+							) : null}
+							{/* Thread and publishing stay pinned; neither is put in overflow. */}
+							<Divider />
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon-sm"
+								onClick={() => (onToggleChat ? onToggleChat() : toggleChatAtDock('right'))}
+								data-tour="sidebar-chat"
+								aria-label={threadToggleLabel}
+								title={threadToggleLabel}
+								className={cn(
+									'h-8 w-8 shrink-0 rounded-md border border-transparent shadow-none',
+									chatOpen &&
+										(chatDock === 'right' || compactThreadLayout) &&
+										'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground',
+								)}
+							>
+								{chatWorking ? (
+									<LoaderCircle className="h-4 w-4 animate-spin" />
+								) : (
+									<MessageCircle className="h-4 w-4" />
+								)}
+							</Button>
+						</>
+					)}
 				</div>
 				{/* Inert sizing probes use the same rem-based dimensions as the real
 				    shortcuts/search; no duplicate controls or popovers are mounted. */}

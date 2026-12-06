@@ -1,11 +1,20 @@
+import { AccountManager } from 'applesauce-accounts'
+import { EventStore } from 'applesauce-core'
+import { AccountsProvider, EventStoreProvider } from 'applesauce-react/providers'
 import { describe, expect, test } from 'bun:test'
 import type { Feature, Geometry } from 'geojson'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import {
 	materializePresentationLayers,
 	type PresentationLayerMaterializationInput,
 } from '@/features/geo-editor/map-presentation/materialize'
 import {
+	collectPresentationCalloutDatasets,
 	collectPresentationCanvasGeometryChoices,
+	PresentationCanvas,
+	PresentationMapDisplayControls,
 	presentationFitCollection,
 } from './PresentationCanvas'
 
@@ -117,5 +126,79 @@ describe('Reader presentation geometry choices', () => {
 		expect(choices).toHaveLength(2)
 		expect(choices.map((choice) => choice.provenance.layerId)).toEqual(['first', 'second'])
 		expect(new Set(choices.map((choice) => choice.id)).size).toBe(2)
+	})
+})
+
+describe('Reader presentation display controls', () => {
+	function renderCanvas(compact: boolean) {
+		return renderToStaticMarkup(
+			createElement(
+				TooltipProvider,
+				null,
+				createElement(
+					EventStoreProvider,
+					{ eventStore: new EventStore() },
+					createElement(
+						AccountsProvider,
+						{ manager: new AccountManager() },
+						createElement(PresentationCanvas, {
+							carrierId: 'story-reader',
+							mapRef: { current: null },
+							layers: [layer('shown', true)],
+							cameraIntentId: 'opening',
+							compact,
+						}),
+					),
+				),
+			),
+		)
+	}
+
+	test('renders MapDisplayPopover controls with Background, Callouts, and Theme options', () => {
+		const html = renderToStaticMarkup(
+			createElement(PresentationMapDisplayControls, {
+				backgroundMode: 'combined',
+				onBackgroundModeChange: () => {},
+				calloutsEnabled: true,
+				calloutDisplayMode: 'compact',
+				onToggleCallouts: () => {},
+				onCalloutDisplayModeChange: () => {},
+				theme: 'dark',
+				onThemeChange: () => {},
+			}),
+		)
+
+		expect(html).toContain('data-testid="map-display-trigger"')
+		expect(html).toContain('data-testid="map-display-popover"')
+		expect(html).toContain('popover="auto"')
+		expect(html).toContain('Background')
+		expect(html).toContain('Map')
+		expect(html).toContain('Satellite')
+		expect(html).toContain('Hybrid')
+		expect(html).toContain('Callouts')
+		expect(html).toContain('Compact')
+		expect(html).toContain('Theme')
+		expect(html).toContain('Dark')
+		expect(html).not.toContain('Map background:')
+		expect(html).not.toContain('Toggle fullscreen')
+	})
+
+	test('wires GeoEditorMap with showBackgroundControl={false}, showFullscreen={false}, and MapDisplayPopover', async () => {
+		const source = await Bun.file(new URL('./PresentationCanvas.tsx', import.meta.url)).text()
+		expect(source).toContain('showBackgroundControl={false}')
+		expect(source).toContain('showFullscreen={false}')
+		expect(source).toContain('<PresentationMapDisplayControls')
+		expect(renderCanvas(false)).toContain('aria-label="Story map"')
+		expect(renderCanvas(true)).toContain('aria-label="Story figure map"')
+	})
+
+	test('collectPresentationCalloutDatasets includes only visible layers', () => {
+		const materialized = materializePresentationLayers([
+			layer('shown', true),
+			layer('hidden', false),
+		])
+		const datasets = collectPresentationCalloutDatasets(materialized)
+		expect(datasets).toHaveLength(1)
+		expect(datasets[0]?.collection.features).toHaveLength(1)
 	})
 })

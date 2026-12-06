@@ -1,12 +1,29 @@
 import type { Feature, FeatureCollection, Geometry } from 'geojson'
 import type * as maplibregl from 'maplibre-gl'
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import {
+	lazy,
+	Suspense,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+	type RefObject,
+} from 'react'
+import { ControlGroup } from '@/components/ui/map'
 import { FeaturePopup, type FeaturePopupData } from '@/features/geo-editor/components/FeaturePopup'
 import {
 	GeometryChoiceMenu,
 	type GeometryChoiceItem,
 } from '@/features/geo-editor/components/GeometryChoiceMenu'
-import { GeoEditorMap } from '@/features/geo-editor/components/map'
+import {
+	GeoEditorMap,
+	MapDisplayPopover,
+	type MapDisplayBackground,
+	type MapDisplayCalloutMode,
+	type MapDisplayTheme,
+} from '@/features/geo-editor/components/map'
+import type { EditorFeature } from '@/features/geo-editor/core/types'
 import { usePresentationCamera } from '@/features/geo-editor/hooks/usePresentationCamera'
 import { usePresentationMapLayers } from '@/features/geo-editor/hooks/usePresentationMapLayers'
 import {
@@ -16,8 +33,77 @@ import {
 } from '@/features/geo-editor/map-presentation/ids'
 import {
 	materializePresentationLayers,
+	type MaterializedPresentationLayer,
 	type PresentationLayerMaterializationInput,
 } from '@/features/geo-editor/map-presentation/materialize'
+import { getFeatureCallouts } from '@/lib/geo/callouts'
+import { getMapBackground, setMapBackground, useSatelliteSettings } from '@/lib/satellite'
+import { useTheme } from '@/lib/theme'
+
+const LazyMapCallouts = lazy(() =>
+	import('@/features/geo-editor/callouts/MapCallouts').then((m) => ({ default: m.MapCallouts })),
+)
+
+const EMPTY_DRAFT_FEATURES: EditorFeature[] = []
+const EMPTY_SELECTED_FEATURE_IDS: string[] = []
+const NOOP_CALLOUTS_CHANGE = () => {}
+
+export interface PresentationCalloutDataset {
+	readonly key: string
+	readonly collection: FeatureCollection
+}
+
+/** Collect visible authored features (excluding derived line arrowheads) for Reader callouts. */
+export function collectPresentationCalloutDatasets(
+	materializedLayers: readonly MaterializedPresentationLayer[],
+): PresentationCalloutDataset[] {
+	return materializedLayers
+		.filter((entry) => entry.layer.visible)
+		.map((entry) => ({
+			key: entry.instanceId,
+			collection: {
+				...entry.featureCollection,
+				features: entry.featureCollection.features.slice(0, entry.sourceFeatureCount),
+			},
+		}))
+}
+
+export interface PresentationMapDisplayControlsProps {
+	readonly backgroundMode: MapDisplayBackground
+	readonly onBackgroundModeChange: (mode: MapDisplayBackground) => void
+	readonly calloutsEnabled: boolean
+	readonly calloutDisplayMode: MapDisplayCalloutMode
+	readonly onToggleCallouts: () => void
+	readonly onCalloutDisplayModeChange: (mode: MapDisplayCalloutMode) => void
+	readonly theme: MapDisplayTheme
+	readonly onThemeChange: (theme: MapDisplayTheme) => void
+}
+
+export function PresentationMapDisplayControls({
+	backgroundMode,
+	onBackgroundModeChange,
+	calloutsEnabled,
+	calloutDisplayMode,
+	onToggleCallouts,
+	onCalloutDisplayModeChange,
+	theme,
+	onThemeChange,
+}: PresentationMapDisplayControlsProps) {
+	return (
+		<ControlGroup>
+			<MapDisplayPopover
+				backgroundMode={backgroundMode}
+				onBackgroundModeChange={onBackgroundModeChange}
+				calloutsEnabled={calloutsEnabled}
+				calloutDisplayMode={calloutDisplayMode}
+				onToggleCallouts={onToggleCallouts}
+				onCalloutDisplayModeChange={onCalloutDisplayModeChange}
+				theme={theme}
+				onThemeChange={onThemeChange}
+			/>
+		</ControlGroup>
+	)
+}
 
 export interface PresentationCanvasGeometryChoice {
 	readonly id: string
@@ -131,11 +217,27 @@ export function PresentationCanvas({
 	const [featurePopup, setFeaturePopup] = useState<FeaturePopupData | null>(null)
 	const [geometryChoice, setGeometryChoice] =
 		useState<PresentationCanvasGeometryChoiceRequest | null>(null)
-	const { ready, interactiveLayerIds } = usePresentationMapLayers({
+	const [satelliteSettings] = useSatelliteSettings()
+	const backgroundMode = getMapBackground(satelliteSettings)
+	const [theme, setTheme] = useTheme()
+	const [calloutsEnabled, setCalloutsEnabled] = useState(true)
+	const [calloutDisplayMode, setCalloutDisplayMode] = useState<MapDisplayCalloutMode>('full')
+	const { ready, materializedLayers, interactiveLayerIds } = usePresentationMapLayers({
 		mapRef,
 		mounted,
 		layers,
 	})
+	const visibleCalloutDatasets = useMemo(
+		() => collectPresentationCalloutDatasets(materializedLayers),
+		[materializedLayers],
+	)
+	const hasCallouts = useMemo(
+		() =>
+			visibleCalloutDatasets.some((dataset) =>
+				dataset.collection.features.some((feature) => getFeatureCallouts(feature).length > 0),
+			),
+		[visibleCalloutDatasets],
+	)
 	const fitFeatureCollection = useMemo(() => presentationFitCollection(layers), [layers])
 	usePresentationCamera({
 		mapRef,
@@ -244,10 +346,26 @@ export function PresentationCanvas({
 			<GeoEditorMap
 				className="h-full w-full"
 				showControls={!compact}
+				showBackgroundControl={false}
+				showFullscreen={false}
 				showLocate={!compact}
 				showPitch={!compact}
 				showGlobe={!compact}
 				controlsPosition="bottom-right"
+				controlsChildren={
+					!compact ? (
+						<PresentationMapDisplayControls
+							backgroundMode={backgroundMode}
+							onBackgroundModeChange={setMapBackground}
+							calloutsEnabled={calloutsEnabled}
+							calloutDisplayMode={calloutDisplayMode}
+							onToggleCallouts={() => setCalloutsEnabled((current) => !current)}
+							onCalloutDisplayModeChange={setCalloutDisplayMode}
+							theme={theme}
+							onThemeChange={setTheme}
+						/>
+					) : undefined
+				}
 				onLoad={(map) => {
 					mapRef.current = map
 					setMounted(true)
@@ -255,6 +373,23 @@ export function PresentationCanvas({
 			/>
 			{interactive ? (
 				<>
+					{!compact && calloutsEnabled && hasCallouts ? (
+						<Suspense fallback={null}>
+							<LazyMapCallouts
+								mapRef={mapRef}
+								mounted={mounted}
+								enabled={calloutsEnabled}
+								displayMode={calloutDisplayMode}
+								draftFeatures={EMPTY_DRAFT_FEATURES}
+								draftVisible={false}
+								selectedFeatureIds={EMPTY_SELECTED_FEATURE_IDS}
+								authoringFeatureId={null}
+								canAuthor={false}
+								visibleDatasets={visibleCalloutDatasets}
+								onCalloutsChange={NOOP_CALLOUTS_CHANGE}
+							/>
+						</Suspense>
+					) : null}
 					<FeaturePopup
 						data={featurePopup}
 						containerRef={popupContainerRef}
