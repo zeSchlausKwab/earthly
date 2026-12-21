@@ -1116,12 +1116,41 @@ function registerRemoteMcpTools(): void {
 					throw new Error('limit must be a positive integer')
 				}
 			}
+			let maxPointsPerRing: number | undefined
+			if (has('maxPointsPerRing')) {
+				maxPointsPerRing = toFiniteNumber(args.maxPointsPerRing)
+				if (
+					maxPointsPerRing === undefined ||
+					!Number.isSafeInteger(maxPointsPerRing) ||
+					maxPointsPerRing < 50 ||
+					maxPointsPerRing > 20_000
+				) {
+					throw new Error('maxPointsPerRing must be an integer between 50 and 20000')
+				}
+			}
+			let coordinatePrecision: number | undefined
+			if (has('coordinatePrecision')) {
+				coordinatePrecision = toFiniteNumber(args.coordinatePrecision)
+				if (
+					coordinatePrecision === undefined ||
+					!Number.isSafeInteger(coordinatePrecision) ||
+					coordinatePrecision < 3 ||
+					coordinatePrecision > 7
+				) {
+					throw new Error('coordinatePrecision must be an integer between 3 and 7')
+				}
+			}
 			const toEditor = optionalBoolean('toEditor') ?? false
 			optionalBoolean('replaceExisting')
 			if (has('includeGeometry')) {
 				throw new Error(
 					'includeGeometry is not an Earthly chat option; set toEditor=true to fetch and import catalog geometry with its source manifest',
 				)
+			}
+
+			const geometryOptions: Record<string, unknown> = {
+				...(maxPointsPerRing !== undefined ? { maxPointsPerRing } : {}),
+				...(coordinatePrecision !== undefined ? { coordinatePrecision } : {}),
 			}
 
 			const transportArguments: Record<string, unknown> = {
@@ -1151,6 +1180,7 @@ function registerRemoteMcpTools(): void {
 					: {}),
 				...(radiusMeters !== undefined ? { radiusMeters } : {}),
 				...(limit !== undefined ? { limit } : {}),
+				...geometryOptions,
 			}
 			const discoveryBeforeImport = toEditor && !ids?.length
 			let response = await client.callRemoteTool<Record<string, unknown>>('query_geography', {
@@ -1196,6 +1226,7 @@ function registerRemoteMcpTools(): void {
 					response = await client.callRemoteTool<Record<string, unknown>>('query_geography', {
 						ids: [autoSelectedCatalogId],
 						includeGeometry: true,
+						...geometryOptions,
 					})
 					result = extractMcpToolResult('query_geography', response)
 					if (!Array.isArray(result.items)) {
@@ -1305,7 +1336,7 @@ function registerRemoteMcpTools(): void {
 										candidateIds,
 										nextCall: {
 											name: 'query_geography',
-											arguments: { ids: candidateIds, toEditor: true },
+											arguments: { ids: candidateIds, toEditor: true, ...geometryOptions },
 										},
 									},
 								}

@@ -166,6 +166,22 @@ export const queryGeographyInputSchema = {
 		.boolean()
 		.optional()
 		.describe("Include GeoJSON geometry. Leave false for lightweight discovery."),
+	coordinatePrecision: z
+		.number()
+		.int()
+		.min(3)
+		.max(7)
+		.optional()
+		.describe("Optional coordinate decimal precision (3-7) for returned GeoJSON geometry."),
+	maxPointsPerRing: z
+		.number()
+		.int()
+		.min(50)
+		.max(20000)
+		.optional()
+		.describe(
+			"Optional maximum vertices per ring or path (50-20000) for returned GeoJSON geometry.",
+		),
 };
 
 const geoCatalogSourceSchema = z.object({

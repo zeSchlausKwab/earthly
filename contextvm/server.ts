@@ -366,6 +366,8 @@ async function main() {
       radiusMeters,
       limit,
       includeGeometry,
+      coordinatePrecision,
+      maxPointsPerRing,
     }) => {
       try {
         console.log(
@@ -385,6 +387,8 @@ async function main() {
           ...(radiusMeters !== undefined ? { radiusMeters } : {}),
           ...(limit !== undefined ? { limit } : {}),
           ...(includeGeometry !== undefined ? { includeGeometry } : {}),
+          ...(coordinatePrecision !== undefined ? { coordinatePrecision } : {}),
+          ...(maxPointsPerRing !== undefined ? { maxPointsPerRing } : {}),
         });
         console.log(
           `📦 GeoCatalog returned ${result.metadata.query.returned} result(s) from ${result.metadata.snapshot.id}`,

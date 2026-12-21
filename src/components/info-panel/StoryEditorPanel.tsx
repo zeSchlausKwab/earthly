@@ -84,6 +84,7 @@ import {
 	subscribeDraftReview,
 	registerStoryDraftDiscard,
 	removeDraftEditingAccess,
+	type StoryPreviewScrollTarget,
 } from '@/features/geo-editor/draftActions'
 import { resolveLocalStoryDependencies } from '@/features/chat/referencePublishing/localStoryDependencies'
 import { flushSync } from 'react-dom'
@@ -232,6 +233,84 @@ function storyDraftSnapshot(values: {
 		bodyTab: values.bodyTab,
 		presentation: values.presentation,
 	}
+}
+
+/**
+ * Editable content signature for dirty detection and form-flush gating.
+ * Excludes `bodyTab` so switching Write/Preview (including programmatic
+ * `earthly_preview_story_draft`) never mutates storage or invalidates draft tokens.
+ */
+export function storyContentSignature(values: {
+	title: string
+	summary: string
+	image: string
+	body: string
+	presentation?: unknown
+}): string {
+	return JSON.stringify({
+		title: values.title,
+		summary: values.summary,
+		image: values.image,
+		content: values.body,
+		presentation: values.presentation,
+	})
+}
+
+function findVerticalScrollContainer(element: HTMLElement): HTMLElement | null {
+	let fallback: HTMLElement | null = null
+	let current = element.parentElement
+	while (current) {
+		const style =
+			typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+				? window.getComputedStyle(current)
+				: null
+		const overflowY = style?.overflowY || current.style?.overflowY || ''
+		const hasOverflowClass =
+			typeof current.className === 'string' &&
+			/\boverflow-y-(?:auto|scroll)\b/.test(current.className)
+		const scrollableStyle =
+			overflowY === 'auto' ||
+			overflowY === 'scroll' ||
+			overflowY === 'overlay' ||
+			(!overflowY && hasOverflowClass)
+		if (scrollableStyle) {
+			if (current.scrollHeight > current.clientHeight) return current
+			fallback ??= current
+		}
+		current = current.parentElement
+	}
+	return fallback
+}
+
+/**
+ * Scroll the Story sidebar container past Cover details directly to the rendered
+ * Preview content (or back to the top when `scrollTo === 'top'`).
+ */
+export function scrollStoryPreviewContainer(
+	targetElement: HTMLElement,
+	scrollTo: StoryPreviewScrollTarget = 'preview',
+): boolean {
+	const container = findVerticalScrollContainer(targetElement)
+	if (container) {
+		const nextTop =
+			scrollTo === 'top'
+				? 0
+				: Math.max(
+						0,
+						container.scrollTop +
+							(targetElement.getBoundingClientRect().top - container.getBoundingClientRect().top),
+					)
+		if (typeof container.scrollTo === 'function') {
+			container.scrollTo({ top: nextTop, behavior: 'instant' })
+		}
+		container.scrollTop = nextTop
+		return true
+	}
+	if (scrollTo === 'preview' && typeof targetElement.scrollIntoView === 'function') {
+		targetElement.scrollIntoView({ behavior: 'instant', block: 'start' })
+		return true
+	}
+	return false
 }
 
 function persistStoryEditorDraft(identity: string, snapshot: StoryEditorDraftSnapshot): void {
@@ -458,8 +537,24 @@ export function StoryEditorPanel({
 	const [summary, setSummary] = useState(initial.summary)
 	const [image, setImage] = useState(initial.image)
 	const [body, setBody] = useState(initial.body)
-	const [bodyTab, setBodyTab] = useState<'write' | 'preview'>(initial.bodyTab)
+	const [bodyTab, setBodyTab] = useState<'write' | 'preview'>(() => {
+		const pending = getDraftReviewRequest()
+		if (
+			pending?.key === `story:${initial.draftKey}` &&
+			pending.action === 'preview' &&
+			pending.owner === accounts.active?.pubkey
+		)
+			return 'preview'
+		return initial.bodyTab
+	})
 	const [presentation, setPresentation] = useState<unknown>(initial.presentation)
+	const previewContentRef = useRef<HTMLDivElement>(null)
+	const [pendingPreviewScroll, setPendingPreviewScroll] = useState<{
+		scrollTo: StoryPreviewScrollTarget
+		nonce: number
+	} | null>(null)
+	const previewScrollNonceRef = useRef(0)
+	const lastScrolledNonceRef = useRef(0)
 	const localWorkspaces = useEditorStore((state) => state.workspaces)
 	const localDrafts = useEditorStore((state) => state.geoEditDrafts)
 	const previewFeatures = useMemo(() => {
@@ -552,10 +647,11 @@ export function StoryEditorPanel({
 		() => storyDraftSnapshot({ title, summary, image, body, bodyTab, presentation }),
 		[title, summary, image, body, bodyTab, presentation],
 	)
-	const draftSignature = useMemo(() => JSON.stringify(draftSnapshot), [draftSnapshot])
-	const cleanDraftSignatureRef = useRef(
-		JSON.stringify(storyDraftSnapshot({ ...initial, bodyTab: initial.bodyTab })),
+	const draftContentSignature = useMemo(
+		() => storyContentSignature({ title, summary, image, body, presentation }),
+		[title, summary, image, body, presentation],
 	)
+	const cleanDraftSignatureRef = useRef(storyContentSignature(initial))
 	const {
 		setDirty,
 		persistNow,
@@ -579,32 +675,29 @@ export function StoryEditorPanel({
 		const stored = readStoryDraft(draftKey, currentUser?.pubkey ?? null)
 		return (
 			stored &&
-			JSON.stringify(
-				storyDraftSnapshot({
-					title: stored.title ?? '',
-					summary: stored.summary ?? '',
-					image: stored.image ?? '',
-					body: stored.content ?? '',
-					bodyTab: stored.bodyTab ?? 'write',
-					presentation: stored.presentation,
-				}),
-			)
+			storyContentSignature({
+				title: stored.title ?? '',
+				summary: stored.summary ?? '',
+				image: stored.image ?? '',
+				body: stored.content ?? '',
+				presentation: stored.presentation,
+			})
 		)
 	}
 	const flushPendingForm = () => {
-		if (draftSignature === cleanDraftSignatureRef.current) return
-		if (storedFormSignature() === draftSignature) {
-			cleanDraftSignatureRef.current = draftSignature
+		if (draftContentSignature === cleanDraftSignatureRef.current) return
+		if (storedFormSignature() === draftContentSignature) {
+			cleanDraftSignatureRef.current = draftContentSignature
 			setDirty(false)
 			return
 		}
 		setDirty(true)
 		flushRetainedDraft()
-		if (storedFormSignature() !== draftSignature) {
+		if (storedFormSignature() !== draftContentSignature) {
 			setDirty(true)
 			throw new Error('Pending Story input could not be saved. The AI edit was cancelled.')
 		}
-		cleanDraftSignatureRef.current = draftSignature
+		cleanDraftSignatureRef.current = draftContentSignature
 	}
 	useEffect(
 		() =>
@@ -630,13 +723,20 @@ export function StoryEditorPanel({
 		loadedStoryRef.current = { draftKey, eventId }
 		onStoryViewPreviewReset?.(previous.draftKey)
 		const next = readInitialContent(initialStory)
-		cleanDraftSignatureRef.current = JSON.stringify(storyDraftSnapshot(next))
+		cleanDraftSignatureRef.current = storyContentSignature(next)
 		setTitle(next.title)
 		setSummary(next.summary)
 		setImage(next.image)
 		setBody(next.body)
 		bodyEditorRef.current?.setContent(next.body)
-		setBodyTab(next.bodyTab)
+		const pending = getDraftReviewRequest()
+		setBodyTab(
+			pending?.key === `story:${next.draftKey}` &&
+				pending.action === 'preview' &&
+				pending.owner === accounts.active?.pubkey
+				? 'preview'
+				: next.bodyTab,
+		)
 		setPresentation(next.presentation)
 		setSaveError(null)
 	}, [draftKey, initialStory, onStoryViewPreviewReset])
@@ -658,24 +758,25 @@ export function StoryEditorPanel({
 				return
 			}
 			const next = readInitialContent(initialStory)
+			const sameDraft = loadedStoryRef.current.draftKey === next.draftKey
 			onStoryViewPreviewReset?.(next.draftKey)
-			cleanDraftSignatureRef.current = JSON.stringify(storyDraftSnapshot(next))
+			cleanDraftSignatureRef.current = storyContentSignature(next)
 			setTitle(next.title)
 			setSummary(next.summary)
 			setImage(next.image)
 			setBody(next.body)
 			bodyEditorRef.current?.setContent(next.body)
-			setBodyTab(next.bodyTab)
+			if (!sameDraft || readStoryDraft(next.draftKey)?.bodyTab) setBodyTab(next.bodyTab)
 			setPresentation(next.presentation)
 			setSaveError(null)
 		})
 	}, [initialStory, onStoryViewPreviewReset])
 
 	useEffect(() => {
-		setDirty(draftSignature !== cleanDraftSignatureRef.current)
-	}, [draftSignature, setDirty])
+		setDirty(draftContentSignature !== cleanDraftSignatureRef.current)
+	}, [draftContentSignature, setDirty])
 	useEffect(() => {
-		if (draftSignature === cleanDraftSignatureRef.current) return
+		if (draftContentSignature === cleanDraftSignatureRef.current) return
 		// Keep the chat's publication status in sync while this form is mounted.
 		const timer = setTimeout(() => {
 			try {
@@ -685,13 +786,13 @@ export function StoryEditorPanel({
 			}
 		}, 250)
 		return () => clearTimeout(timer)
-	}, [draftKey, draftSignature, flushPendingForm])
+	}, [draftKey, draftContentSignature, flushPendingForm])
 
 	const handleSaveDraft = () => {
 		setSaveError(null)
 		try {
 			persistNow()
-			cleanDraftSignatureRef.current = draftSignature
+			cleanDraftSignatureRef.current = draftContentSignature
 		} catch {
 			setSaveError("Couldn't save your draft locally. Your text is still here — try again.")
 		}
@@ -706,7 +807,13 @@ export function StoryEditorPanel({
 			bodyTab: 'write',
 			presentation: isProposal ? publishedContent?.presentation : undefined,
 		})
-		cleanDraftSignatureRef.current = JSON.stringify(discarded)
+		cleanDraftSignatureRef.current = storyContentSignature({
+			title: discarded.title,
+			summary: discarded.summary,
+			image: discarded.image,
+			body: discarded.content,
+			presentation: discarded.presentation,
+		})
 		clearRetainedDraft()
 		onStoryViewPreviewReset?.(draftKey)
 		void removeDraftEditingAccess({ kind: 'story', draftKey, title }, accounts.active?.pubkey)
@@ -755,10 +862,35 @@ export function StoryEditorPanel({
 				return
 			clearDraftReview(request)
 			setBodyTab('preview')
+			previewScrollNonceRef.current += 1
+			setPendingPreviewScroll({
+				scrollTo: request.scrollTo ?? 'preview',
+				nonce: previewScrollNonceRef.current,
+			})
 		}
 		preview()
 		return subscribeDraftReview(preview)
 	}, [draftKey])
+	useEffect(() => {
+		if (!pendingPreviewScroll || bodyTab !== 'preview') return
+		if (lastScrolledNonceRef.current === pendingPreviewScroll.nonce) return
+		const target = previewContentRef.current
+		if (!target) return
+		lastScrolledNonceRef.current = pendingPreviewScroll.nonce
+		const { scrollTo } = pendingPreviewScroll
+		scrollStoryPreviewContainer(target, scrollTo)
+		let rafId: number | null = null
+		if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+			rafId = window.requestAnimationFrame(() => {
+				rafId = null
+				if (previewContentRef.current)
+					scrollStoryPreviewContainer(previewContentRef.current, scrollTo)
+			})
+		}
+		return () => {
+			if (rafId !== null && typeof window !== 'undefined') window.cancelAnimationFrame(rafId)
+		}
+	}, [bodyTab, pendingPreviewScroll])
 	const restoreProposalMetadata = () => {
 		setTitle(publishedContent?.title ?? '')
 		setSummary(publishedContent?.summary ?? '')
@@ -1098,23 +1230,25 @@ Type $ to reference a Map, feature, OSM element, or coordinate.`}
 						<TabsContent value="preview" className="mt-0">
 							{/* Preview renders ONLY through the sanitized RichContentRenderer,
 						    exactly as readers see it — never raw HTML (T-10-04). */}
-							<RichContentRenderer
-								content={body}
-								availableFeatures={previewFeatures}
-								emptyState="Nothing to preview yet — switch to Write and add some narrative."
-								className="min-h-[160px]"
-								onStoryViewActivate={(view, index) => activateStoryView(view, index)}
-								renderStoryViewFigure={
-									renderStoryViewFigure
-										? (_view, index) => {
-												const snapshot = viewReduction.snapshots[index]
-												return snapshot
-													? renderStoryViewFigure(snapshot, index, { body, draftKey })
-													: null
-											}
-										: undefined
-								}
-							/>
+							<div ref={previewContentRef} data-story-preview-content="true">
+								<RichContentRenderer
+									content={body}
+									availableFeatures={previewFeatures}
+									emptyState="Nothing to preview yet — switch to Write and add some narrative."
+									className="min-h-[160px]"
+									onStoryViewActivate={(view, index) => activateStoryView(view, index)}
+									renderStoryViewFigure={
+										renderStoryViewFigure
+											? (_view, index) => {
+													const snapshot = viewReduction.snapshots[index]
+													return snapshot
+														? renderStoryViewFigure(snapshot, index, { body, draftKey })
+														: null
+												}
+											: undefined
+									}
+								/>
+							</div>
 						</TabsContent>
 					</Tabs>
 				</EntityPanelSurface>

@@ -77,9 +77,9 @@ export function WebMcpRuntimeHost() {
 	)
 }
 
-function DesktopAgentActivity() {
+export function DesktopAgentActivity() {
 	const drafts = useEditorStore((state) => state.geoEditDrafts)
-	const { enabled, status, panelOpen, activities } = useWebMcpStore()
+	const { enabled, status, panelOpen, setPanelOpen, activities } = useWebMcpStore()
 	const diffs = useSyncExternalStore(subscribePendingDiffs, getAllPendingDiffs, getAllPendingDiffs)
 	const documents = useSyncExternalStore(
 		subscribeDocumentReviews,
@@ -92,8 +92,8 @@ function DesktopAgentActivity() {
 			diffs.some((entry) => entry.chatId === DESKTOP_AGENT_SCOPE && entry.status === 'pending') ||
 			documents.some((entry) => entry.status === 'pending')
 		)
-			useWebMcpStore.setState({ panelOpen: true })
-	}, [diffs, documents])
+			setPanelOpen(true)
+	}, [diffs, documents, setPanelOpen])
 	const running = activities.find((item) => item.status === 'running')
 	if ((!enabled || status === 'unsupported') && !panelOpen && !activities.length) return null
 	return (
@@ -112,7 +112,7 @@ function DesktopAgentActivity() {
 							size="icon"
 							variant="ghost"
 							aria-label="Close desktop agent activity"
-							onClick={() => useWebMcpStore.setState({ panelOpen: false })}
+							onClick={() => setPanelOpen(false)}
 						>
 							<X className="size-4" />
 						</Button>
@@ -243,7 +243,7 @@ function DesktopAgentActivity() {
 					className="size-11 bg-background md:h-7 md:w-auto"
 					aria-label={running ? 'Desktop agent · Working' : 'Desktop agent'}
 					title={running ? 'Desktop agent · Working' : 'Desktop agent activity'}
-					onClick={() => useWebMcpStore.setState({ panelOpen: true })}
+					onClick={() => setPanelOpen(true)}
 				>
 					<Bot className="size-4" />
 					<span className="hidden md:inline">Desktop agent{running ? ' · Working' : ''}</span>

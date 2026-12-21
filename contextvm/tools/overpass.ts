@@ -200,21 +200,36 @@ function normalizeFilterGroups(
   return filterSets.map((filterSet) => mergeFilters(filterSet, filters) ?? {});
 }
 
+function hasNonEmptyFilterGroup(filterGroups: OsmFilters[]): boolean {
+  return filterGroups.some((group) => buildFilterString(group).length > 0);
+}
+
+function isUntaggedNode(element: OverpassElement): boolean {
+  if (element.type !== "node") return false;
+  return !element.tags || Object.keys(element.tags).length === 0;
+}
+
 function buildQueryBody(
   areaSelector: string,
   filterGroups: OsmFilters[],
   includeRelations: boolean,
+  options?: { requireTaggedNodesWhenUnfiltered?: boolean },
 ): string {
   const elementTypes: OsmElementType[] = includeRelations
     ? ["node", "way", "relation"]
     : ["node", "way"];
+  const requireTaggedNodes = Boolean(options?.requireTaggedNodesWhenUnfiltered);
 
   return filterGroups
     .flatMap((filters) => {
       const filterStr = buildFilterString(filters);
-      return elementTypes.map(
-        (elementType) => `  ${elementType}${filterStr}${areaSelector};`,
-      );
+      return elementTypes.map((elementType) => {
+        const effectiveFilter =
+          requireTaggedNodes && elementType === "node" && filterStr.length === 0
+            ? '[~"."~"."]'
+            : filterStr;
+        return `  ${elementType}${effectiveFilter}${areaSelector};`;
+      });
     })
     .join("\n");
 }
@@ -650,7 +665,10 @@ export async function queryBbox(
 
   const bbox = `(${south},${west},${north},${east})`;
   const filterGroups = normalizeFilterGroups(filters, filterSets);
-  const queryBody = buildQueryBody(bbox, filterGroups, includeRelations);
+  const isUnfiltered = !hasNonEmptyFilterGroup(filterGroups);
+  const queryBody = buildQueryBody(bbox, filterGroups, includeRelations, {
+    requireTaggedNodesWhenUnfiltered: isUnfiltered,
+  });
 
   const query = `[out:json][timeout:15];
 (
@@ -666,7 +684,11 @@ out geom;`;
     }
   }
 
-  let features = response.elements
+  const candidateElements = isUnfiltered
+    ? response.elements.filter((element) => !isUntaggedNode(element))
+    : response.elements;
+
+  let features = candidateElements
     .map((element) => elementToFeature(element, waysById))
     .filter((f): f is Feature => f !== null);
 

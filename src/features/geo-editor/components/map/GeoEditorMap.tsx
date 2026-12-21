@@ -25,12 +25,14 @@ export { useEarthlyMapStyle }
 
 const DEFAULT_MAP_SOURCE: MapSource = { type: 'default', location: 'remote' }
 
-export interface GeoEditorMapProps extends Omit<PureGeoMapProps, 'styles' | 'persistViewport'> {
+export interface GeoEditorMapProps extends Omit<PureGeoMapProps, 'styles'> {
 	/** Initial style for the `default` map source. Ignored for pmtiles/blossom. */
 	style?: string | maplibregl.StyleSpecification
 	mapSource?: MapSource
 	/** Render the standalone top-left MapBackgroundControl. Default: true. */
 	showBackgroundControl?: boolean
+	/** Persist and restore viewport via localStorage. Default: true for the main editor map. */
+	persistViewport?: boolean
 }
 
 /**
@@ -51,13 +53,19 @@ export function GeoEditorMap({
 	mapSource = DEFAULT_MAP_SOURCE,
 	showControls = true,
 	showBackgroundControl = true,
+	persistViewport = true,
 	children,
 	...pureProps
 }: GeoEditorMapProps) {
 	const styles = useEarthlyMapStyle(mapSource, initialStyle)
 
 	return (
-		<PureGeoMap {...pureProps} styles={styles} showControls={showControls} persistViewport>
+		<PureGeoMap
+			{...pureProps}
+			styles={styles}
+			showControls={showControls}
+			persistViewport={persistViewport}
+		>
 			<EarthlyMapInternals mapSource={mapSource} />
 			{showControls && showBackgroundControl && mapSource.type === 'default' && (
 				<MapBackgroundControl />

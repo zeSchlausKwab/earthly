@@ -15,7 +15,7 @@
  * silent no-op.
  */
 
-import type { PrimitiveUnits } from '@/features/geo-editor/api'
+import { makeCircle, type PrimitiveUnits } from '@/features/geo-editor/api'
 import { createExecutionAuthoring, getExecutionEditor } from './executionTarget'
 import type { ToolEntry } from './registry'
 import type { Tool } from './types'
@@ -47,7 +47,7 @@ const drawCircleSchema: Tool = {
 	function: {
 		name: 'draw_circle',
 		description:
-			'Draw a parametric circle on the map around a center point with an explicit radius. Always state the units. The radius is required — there is no default. Returns the created feature id.',
+			'Draw a parametric circle on the map around a center point with an explicit radius. Always state the units. The radius is required — there is no default. Optionally supply `id` and `properties` (such as name, category, description, or style keys) to name and tag the circle atomically at creation time. Returns the created feature id.',
 		parameters: {
 			type: 'object',
 			properties: {
@@ -64,6 +64,17 @@ const drawCircleSchema: Tool = {
 					type: 'string',
 					description: "Distance units for the radius. Default 'meters'.",
 					enum: UNITS_ENUM,
+				},
+				id: {
+					type: 'string',
+					minLength: 1,
+					description: 'Optional unique feature id. When omitted, the editor generates an id.',
+				},
+				properties: {
+					type: 'object',
+					description:
+						'Optional GeoJSON feature properties to attach at creation time (e.g. name, category, description, or style keys).',
+					additionalProperties: true,
 				},
 			},
 			required: ['center', 'radius', 'units'],
@@ -136,20 +147,59 @@ export function registerPrimitiveTools(register: (entry: ToolEntry) => void): vo
 			if (typeof radius !== 'number') {
 				throw new Error('radius must be a number.')
 			}
-			const authoring = resolveAuthoring()
-			// authoring.circle validates radius (V5) and throws on a bad value, which
-			// the registry wraps into a structured ToolError (D-16).
-			let result: MutationResult | undefined
+			let customId: string | undefined
+			if (args.id !== undefined) {
+				if (typeof args.id !== 'string' || args.id.trim().length === 0) {
+					throw new Error('id must be a non-empty string.')
+				}
+				customId = args.id.trim()
+			}
+			let customProperties: Record<string, unknown> | undefined
+			if (args.properties !== undefined) {
+				if (
+					typeof args.properties !== 'object' ||
+					args.properties === null ||
+					Array.isArray(args.properties)
+				) {
+					throw new Error('properties must be a plain object.')
+				}
+				customProperties = args.properties as Record<string, unknown>
+			}
 			const editor = getExecutionEditor()
-			if (!editor) throw new Error('Map editor is not ready.')
+			if (!editor) {
+				throw new Error('Map editor is not ready. Open the map editor first, then try again.')
+			}
+			// makeCircle validates radius (V5) and throws on a bad value, which
+			// the registry wraps into a structured ToolError (D-16).
+			const circleFeature = makeCircle([center[0], center[1]], radius, {
+				units: parseUnits(args.units),
+			})
+			if (customId !== undefined) {
+				if (editor.getFeature(customId) !== undefined) {
+					throw new Error(
+						`Feature id '${customId}' already exists in the editor. Choose a unique id or omit id to auto-generate one.`,
+					)
+				}
+				circleFeature.id = customId
+			}
+			if (customProperties !== undefined) {
+				circleFeature.properties = {
+					...(circleFeature.properties ?? {}),
+					...customProperties,
+				}
+			}
+			let result: MutationResult | undefined
 			const gate = await gateBulkApply(
 				editor,
 				{ getSafetyLevel, label: 'Draw circle' },
 				'add',
 				() => {
-					result = authoring.circle([center[0], center[1]], radius, {
-						units: parseUnits(args.units),
-					})
+					if (customId !== undefined && editor.getFeature(customId) !== undefined) {
+						throw new Error(
+							`Feature id '${customId}' already exists in the editor. Choose a unique id or omit id to auto-generate one.`,
+						)
+					}
+					result = createExecutionAuthoring(editor).addFeature(circleFeature)
 					if (!result.ok) throw new Error('Failed to draw circle (invalid input).')
 				},
 			)

@@ -356,3 +356,189 @@ describe('draft Map reference rendering', () => {
 		expect(html).not.toContain('earthly-draft:unknown')
 	})
 })
+
+describe('RichContentRenderer thematic breaks', () => {
+	function renderMarkdown(content: string) {
+		return renderToStaticMarkup(createElement(RichContentRenderer, { content, availableFeatures }))
+	}
+
+	test('renders standard Markdown thematic breaks as <hr /> dividers', () => {
+		for (const divider of ['---', '***', '___', '----', '- - -', '* * *', '_ _ _']) {
+			const html = renderMarkdown(['First section.', '', divider, '', 'Second section.'].join('\n'))
+			expect(html).toContain('<hr')
+			expect(html).toContain('First section.')
+			expect(html).toContain('Second section.')
+			expect(html).not.toContain(divider)
+			expect(html).not.toContain('<ul')
+		}
+	})
+
+	test('flushes preceding paragraphs and lists cleanly around thematic breaks and mentions', () => {
+		const html = renderMarkdown(
+			[`- Inspect nostr:${NADDR}#feat-12`, '---', `Continue along nostr:${NADDR}.`].join('\n'),
+		)
+		expect(html).toContain('<ul')
+		expect(html).toContain('Lane Three')
+		expect(html).toContain('<hr')
+		expect(html).toContain('Anchorage Lanes')
+		expect(html).not.toContain('---')
+	})
+
+	test('keeps thematic-break syntax literal inside fenced code blocks', () => {
+		const html = renderMarkdown(['```markdown', '---', '***', '___', '```'].join('\n'))
+		expect(html).not.toContain('<hr')
+		expect(html).toContain('<pre')
+		expect(html).toContain('---')
+		expect(html).toContain('***')
+		expect(html).toContain('___')
+	})
+
+	test('does not treat short dashes, mixed markers, or bold-italic words as thematic breaks', () => {
+		const html = renderMarkdown(['--', '-*-', '***Zarya***'].join('\n\n'))
+		expect(html).not.toContain('<hr')
+		expect(html).toContain('--')
+		expect(html).toContain('-*-')
+		expect(html).toContain('<strong')
+		expect(html).toContain('<em')
+		expect(html).toContain('Zarya')
+	})
+})
+
+describe('RichContentRenderer nested bold and italic emphasis', () => {
+	function renderMarkdown(content: string) {
+		return renderToStaticMarkup(createElement(RichContentRenderer, { content, availableFeatures }))
+	}
+
+	test('renders **R/V *Southern Surveyor*** cleanly without leaking emphasis into following text', () => {
+		const input =
+			'**R/V *Southern Surveyor*** mapped the Kermadec ridge, and later **R/V *Investigator*** returned.'
+		const tokens = parseInlineTokens(input, availableFeatures)
+		expect(tokens.map((token) => token.type)).toEqual(['strong', 'text', 'strong', 'text'])
+		expect(tokens[0]?.children?.map((child) => child.type)).toEqual(['text', 'emphasis'])
+		expect(tokens[1]).toEqual({
+			type: 'text',
+			value: ' mapped the Kermadec ridge, and later ',
+		})
+		expect(tokens[2]?.children?.map((child) => child.type)).toEqual(['text', 'emphasis'])
+		expect(tokens[3]).toEqual({ type: 'text', value: ' returned.' })
+
+		const html = renderMarkdown(input)
+		expect(html).toContain(
+			'<strong class="font-semibold text-foreground"><span class="whitespace-pre-wrap break-words">R/V </span><em class="italic"><span class="whitespace-pre-wrap break-words">Southern Surveyor</span></em></strong>',
+		)
+		expect(html).toContain(
+			'<span class="whitespace-pre-wrap break-words"> mapped the Kermadec ridge, and later </span>',
+		)
+		expect(html).not.toContain('*')
+	})
+
+	test('renders ***Zarya*** cleanly without leaking bold or italic into following text', () => {
+		const input = '***Zarya*** sailed north, and *another vessel* followed.'
+		const tokens = parseInlineTokens(input, availableFeatures)
+		expect(tokens.map((token) => token.type)).toEqual(['emphasis', 'text', 'emphasis', 'text'])
+		expect(tokens[0]?.children?.[0]?.type).toBe('strong')
+		expect(tokens[0]?.children?.[0]?.value).toBe('Zarya')
+		expect(tokens[1]).toEqual({ type: 'text', value: ' sailed north, and ' })
+		expect(tokens[2]?.value).toBe('another vessel')
+		expect(tokens[3]).toEqual({ type: 'text', value: ' followed.' })
+
+		const html = renderMarkdown(input)
+		expect(html).toContain('<strong')
+		expect(html).toContain('<em')
+		expect(html).not.toContain('*')
+	})
+
+	test('supports italic at the start, middle, or multiple spans inside bold, and bold inside italic', () => {
+		const startItalic = parseInlineTokens('***Southern Surveyor* expedition**', availableFeatures)
+		expect(startItalic).toHaveLength(1)
+		expect(startItalic[0]?.type).toBe('strong')
+		expect(startItalic[0]?.children?.map((child) => child.type)).toEqual(['emphasis', 'text'])
+
+		const middleItalic = parseInlineTokens('**bold with *italic* inside** tail', availableFeatures)
+		expect(middleItalic.map((token) => token.type)).toEqual(['strong', 'text'])
+		expect(middleItalic[0]?.children?.map((child) => child.type)).toEqual([
+			'text',
+			'emphasis',
+			'text',
+		])
+		expect(middleItalic[1]).toEqual({ type: 'text', value: ' tail' })
+
+		const multiItalic = parseInlineTokens(
+			'***Southern Surveyor* and *Investigator***',
+			availableFeatures,
+		)
+		expect(multiItalic).toHaveLength(1)
+		expect(multiItalic[0]?.type).toBe('strong')
+		expect(multiItalic[0]?.children?.map((child) => child.type)).toEqual([
+			'emphasis',
+			'text',
+			'emphasis',
+		])
+
+		const boldInsideItalic = parseInlineTokens(
+			'*italic with **bold** inside* end',
+			availableFeatures,
+		)
+		expect(boldInsideItalic.map((token) => token.type)).toEqual(['emphasis', 'text'])
+		expect(boldInsideItalic[0]?.children?.map((child) => child.type)).toEqual([
+			'text',
+			'strong',
+			'text',
+		])
+		expect(boldInsideItalic[1]).toEqual({ type: 'text', value: ' end' })
+	})
+
+	test('handles punctuation, mentions, code spans, and bare urls inside nested emphasis', () => {
+		const quoted = parseInlineTokens('“**R/V *Southern Surveyor***,” she noted.', availableFeatures)
+		expect(quoted.map((token) => token.type)).toEqual(['text', 'strong', 'text'])
+		expect(quoted[0]).toEqual({ type: 'text', value: '“' })
+		expect(quoted[2]).toEqual({ type: 'text', value: ',” she noted.' })
+
+		const withMention = parseInlineTokens(
+			`**Survey *nostr:${NADDR}#feat-12*** complete`,
+			availableFeatures,
+		)
+		expect(withMention.map((token) => token.type)).toEqual(['strong', 'text'])
+		const nestedEm = withMention[0]?.children?.find((child) => child.type === 'emphasis')
+		expect(mentions(nestedEm?.children ?? [])[0]?.displayName).toBe('Lane Three')
+
+		const withCode = parseInlineTokens('**bold `a*b*c` still bold**', availableFeatures)
+		expect(withCode).toHaveLength(1)
+		expect(withCode[0]?.type).toBe('strong')
+		expect(
+			withCode[0]?.children?.some((child) => child.type === 'code' && child.value === 'a*b*c'),
+		).toBe(true)
+
+		const withUrl = parseInlineTokens('See **https://example.com/x**.', availableFeatures)
+		expect(withUrl.map((token) => token.type)).toEqual(['text', 'strong', 'text'])
+		expect(withUrl[1]?.children?.[0]).toMatchObject({
+			type: 'link',
+			url: 'https://example.com/x',
+		})
+		expect(withUrl[2]).toEqual({ type: 'text', value: '.' })
+	})
+
+	test('leaves multiplication, unclosed markers, escaped asterisks, and intraword underscores intact', () => {
+		expect(parseInlineTokens('2 * 3 * 4', availableFeatures)).toEqual([
+			{ type: 'text', value: '2 * 3 * 4' },
+		])
+
+		const unclosed = parseInlineTokens('**unclosed bold and *valid italic*', availableFeatures)
+		expect(unclosed.map((token) => token.type)).toEqual(['text', 'emphasis'])
+		expect(unclosed[0]).toEqual({ type: 'text', value: '**unclosed bold and ' })
+		expect(unclosed[1]?.value).toBe('valid italic')
+
+		expect(parseInlineTokens('\\*not italic\\*', availableFeatures)).toEqual([
+			{ type: 'text', value: '*not italic*' },
+		])
+
+		expect(
+			parseInlineTokens('earthly_write_story_draft and foo_bar_baz', availableFeatures),
+		).toEqual([{ type: 'text', value: 'earthly_write_story_draft and foo_bar_baz' }])
+
+		const underscoreNested = parseInlineTokens('**R/V _Southern Surveyor_**', availableFeatures)
+		expect(underscoreNested).toHaveLength(1)
+		expect(underscoreNested[0]?.type).toBe('strong')
+		expect(underscoreNested[0]?.children?.map((child) => child.type)).toEqual(['text', 'emphasis'])
+	})
+})

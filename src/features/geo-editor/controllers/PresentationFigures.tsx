@@ -12,9 +12,16 @@ import {
 import type { DeletionTarget } from '@/lib/nostr/deletionCache'
 import { DeferredMapFigure } from '@/pages/read/DeferredMapFigure'
 import { PresentationCanvas } from '@/pages/read/PresentationCanvas'
+import type { MapSource } from '../components/map/types'
 import { usePresentationSources } from '../hooks'
+import { useEditorStore } from '../store'
 import { NO_SAVED_REGION_EVENTS } from './catalogHelpers'
 import { presentationInputsForStorySnapshot } from './presentationHelpers'
+
+/** Share the workspace's active basemap without letting PMTiles bounds override figure cameras. */
+export function resolveFigureMapSource(mapSource: MapSource): MapSource {
+	return mapSource.type === 'pmtiles' ? { ...mapSource, boundsLocked: false } : mapSource
+}
 
 export function StoryPresentationFigure({
 	carrierId,
@@ -28,6 +35,11 @@ export function StoryPresentationFigure({
 	resolved: readonly PresentationLayerResolution[]
 }) {
 	const figureMapRef = useRef<maplibregl.Map | null>(null)
+	const workspaceMapSource = useEditorStore((state) => state.mapSource)
+	const figureMapSource = useMemo(
+		() => resolveFigureMapSource(workspaceMapSource),
+		[workspaceMapSource],
+	)
 	const layers = useMemo(
 		() =>
 			presentationInputsForStorySnapshot(
@@ -46,6 +58,8 @@ export function StoryPresentationFigure({
 				layers={layers}
 				camera={snapshot.state.camera}
 				cameraIntentId={`figure:${JSON.stringify(snapshot.state)}`}
+				mapSource={figureMapSource}
+				persistViewport={false}
 				compact
 				interactive={false}
 				className="h-full w-full border border-border"

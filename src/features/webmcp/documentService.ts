@@ -1,9 +1,10 @@
 import { getCurrentPubkey } from '@/lib/wallet/currentUser'
 import { coordinateToNaddrReference } from '@/lib/nostr/references'
 import { readStoryDraft } from '@/lib/nostr/story'
+import type { StoryDraft } from '@/lib/nostr/story/draft'
 import { readGroupEditorDraft } from '@/features/groups/editorDraft'
 import { useEditorStore } from '@/features/geo-editor/store'
-import { viewSavedDraft } from '@/features/geo-editor/draftActions'
+import { viewSavedDraft, type StoryPreviewScrollTarget } from '@/features/geo-editor/draftActions'
 import {
 	getStoryEditorTarget,
 	requestOpenStoryEditor,
@@ -53,6 +54,22 @@ interface Lease {
 	kind: AuthoringDocumentKind
 	draftKey: string
 	revision: string | null
+	/** Editable Story content at preview time when a newly mounted form was not flushed yet. */
+	previewContentRevision?: string | null
+}
+
+/** Compare editable Story content while ignoring view-only tab state and autosave timestamps. */
+function storyEditableContentRevision(draft: StoryDraft | null): string | null {
+	if (!draft) return null
+	return documentDraftRevision({
+		title: draft.title ?? '',
+		summary: draft.summary ?? '',
+		image: draft.image ?? '',
+		content: draft.content ?? '',
+		...(Object.hasOwn(draft, 'presentation') ? { presentation: draft.presentation } : {}),
+		...(draft.publication ? { publication: draft.publication } : {}),
+		updatedAt: 0,
+	})
 }
 interface BrowserDocumentSource extends DocumentAuthoringSource {
 	citeReference?: string
@@ -90,10 +107,22 @@ export function createDocumentTools(options: {
 	function draft(kind: AuthoringDocumentKind, key: string) {
 		return kind === 'story' ? readStoryDraft(key, owner) : readGroupEditorDraft(key, owner)
 	}
-	function issue(kind: AuthoringDocumentKind, draftKey: string) {
+	function issue(
+		kind: AuthoringDocumentKind,
+		draftKey: string,
+		options?: { allowPreviewHydration?: boolean },
+	) {
 		const token = crypto.randomUUID()
 		if (leases.size >= 128) leases.delete(leases.keys().next().value!)
-		leases.set(token, { kind, draftKey, revision: documentDraftRevision(draft(kind, draftKey)) })
+		const current = draft(kind, draftKey)
+		leases.set(token, {
+			kind,
+			draftKey,
+			revision: documentDraftRevision(current),
+			...(options?.allowPreviewHydration && kind === 'story'
+				? { previewContentRevision: storyEditableContentRevision(current as StoryDraft | null) }
+				: {}),
+		})
 		return token
 	}
 	function sources(): BrowserDocumentSource[] {
@@ -299,16 +328,39 @@ export function createDocumentTools(options: {
 								)
 						}
 					}
+					let expectedRevision = lease?.revision
+					let previewHydrationChecked = false
 					const check = () => {
 						assertActive(signal)
 						assertToolAllowed(name, args)
 						flushDocumentDraftForm(kind, key, owner)
 						assertActive(signal)
-						if (lease && lease.revision !== documentDraftRevision(draft(kind, key)))
-							throw new BrowserToolError(
-								'stale_draft',
-								'The document changed. Read it again before editing; no content was overwritten.',
-							)
+						if (!lease) return
+						const current = draft(kind, key)
+						const currentRevision = documentDraftRevision(current)
+						if (currentRevision === expectedRevision) {
+							previewHydrationChecked = true
+							return
+						}
+						if (
+							!previewHydrationChecked &&
+							kind === 'story' &&
+							lease.previewContentRevision !== undefined &&
+							current &&
+							storyEditableContentRevision(current as StoryDraft) === lease.previewContentRevision
+						) {
+							// Preview intentionally avoids flushing a newly mounted Story form. If that
+							// form's first flush normalized only view/hydration metadata (bodyTab, empty
+							// optional strings, or updatedAt) with zero editable content changes, adopt
+							// the post-flush revision as the exact CAS baseline for this commit.
+							expectedRevision = currentRevision
+							previewHydrationChecked = true
+							return
+						}
+						throw new BrowserToolError(
+							'stale_draft',
+							'The document changed. Read it again before editing; no content was overwritten.',
+						)
 					}
 					check()
 					const context: DocumentAuthoringContext = {
@@ -326,7 +378,7 @@ export function createDocumentTools(options: {
 							return {
 								draftKey: key,
 								created,
-								...(lease ? { expectedRevision: lease.revision } : {}),
+								...(lease ? { expectedRevision } : {}),
 							}
 						},
 						review: (change) => reviewDocumentChange(id, change, signal),
@@ -394,12 +446,18 @@ export function createDocumentTools(options: {
 	tools.push(
 		tool(
 			'earthly_preview_story_draft',
-			'Open the rendered preview of an exact current-account retained Story. Echo draftTarget and draftToken from its most recent read/write. This reversible view action reveals the Story preview and its map presentation without editing content, approving changes, signing or publishing.',
+			'Open the rendered preview of an exact current-account retained Story and scroll past Cover details directly to the rendered preview (or pass scrollTo:"top"). Echo draftTarget and draftToken from its most recent read/write. This reversible view action reveals the Story preview and its map presentation without editing content, approving changes, signing or publishing.',
 			{
 				type: 'object',
 				properties: {
 					draftTarget: { type: 'string', minLength: 1, maxLength: 500 },
 					draftToken: { type: 'string', minLength: 1, maxLength: 100 },
+					scrollTo: {
+						type: 'string',
+						enum: ['preview', 'top'],
+						description:
+							'Where to scroll the Story sidebar after opening Preview: "preview" (default) scrolls past Cover details directly to rendered preview content; "top" scrolls to the top.',
+					},
 				},
 				required: ['draftTarget', 'draftToken'],
 				additionalProperties: false,
@@ -407,6 +465,7 @@ export function createDocumentTools(options: {
 			true,
 			async (args, signal) => {
 				const key = String(args.draftTarget)
+				const scrollTo: StoryPreviewScrollTarget = args.scrollTo === 'top' ? 'top' : 'preview'
 				const lease = typeof args.draftToken === 'string' ? leases.get(args.draftToken) : undefined
 				const checkAccount = () => {
 					assertActive(signal)
@@ -431,7 +490,12 @@ export function createDocumentTools(options: {
 					flushDocumentDraftForm('story', key, owner)
 					checkAccount()
 					const current = readStoryDraft(key, owner)
-					if (!current || lease.revision !== documentDraftRevision(current))
+					const revisionMatches = current && lease.revision === documentDraftRevision(current)
+					const previewHydrationMatches =
+						current &&
+						lease.previewContentRevision !== undefined &&
+						storyEditableContentRevision(current) === lease.previewContentRevision
+					if (!current || (!revisionMatches && !previewHydrationMatches))
 						throw new BrowserToolError(
 							'stale_draft',
 							'The Story changed or was removed. Read it again before previewing.',
@@ -439,19 +503,23 @@ export function createDocumentTools(options: {
 					return current
 				}
 				const current = check()
-				await viewSavedDraft({
-					kind: 'story',
-					draftKey: key,
-					title: current.title || 'Untitled Story',
-				})
+				await viewSavedDraft(
+					{
+						kind: 'story',
+						draftKey: key,
+						title: current.title || 'Untitled Story',
+					},
+					{ scrollTo },
+				)
 				// Opening the normal editor can mount its form. Do not flush that new form
 				// merely to report a view action: it is not a document write or compare-and-swap.
 				checkAccount()
 				return {
 					ok: true,
 					draftTarget: key,
-					draftToken: issue('story', key),
+					draftToken: issue('story', key, { allowPreviewHydration: true }),
 					view: 'story-preview',
+					scrollTo,
 					sideEffectsApplied: false,
 				}
 			},

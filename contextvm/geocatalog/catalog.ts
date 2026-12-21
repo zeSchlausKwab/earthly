@@ -1,3 +1,4 @@
+import { applyCatalogGeometryLimits } from './geometry'
 import {
 	bboxContains,
 	bboxIntersects,
@@ -540,15 +541,22 @@ function diagnoseCategoryFilter(
 		.slice(0, 8)
 		.map(([category]) => category)
 
+	const nearMatchGeometries = request.includeGeometry
+		? applyCatalogGeometryLimits(diagnosticResult.entries, {
+				maxPointsPerRing: request.maxPointsPerRing,
+				coordinatePrecision: request.coordinatePrecision,
+			})
+		: []
+
 	return {
 		...(categorySuggestions.length > 0 ? { categorySuggestions } : {}),
-		nearMatches: diagnosticResult.entries.map((entry) => ({
+		nearMatches: diagnosticResult.entries.map((entry, index) => ({
 			id: entry.id,
 			name: entry.name,
 			kind: entry.kind,
 			categories: [...entry.categories],
-			...(request.includeGeometry && entry.geometry
-				? { geometry: structuredClone(entry.geometry) }
+			...(request.includeGeometry && nearMatchGeometries[index]
+				? { geometry: nearMatchGeometries[index] }
 				: {}),
 		})),
 	}
@@ -789,10 +797,18 @@ export function createGeoCatalog(adapter: GeoCatalogAdapter): GeoCatalog {
 						diagnostics = { ...diagnostics, ...categoryDiagnostics }
 					}
 				}
+				const boundedGeometries = prepared.includeGeometry
+					? applyCatalogGeometryLimits(result.entries, {
+							maxPointsPerRing: prepared.maxPointsPerRing,
+							coordinatePrecision: prepared.coordinatePrecision,
+						})
+					: []
 				return {
-					items: result.entries.map((entry) =>
-						cloneEntry(entry, prepared.includeGeometry),
-					),
+					items: result.entries.map((entry, index) => {
+						const cloned = cloneEntry(entry, false)
+						const geometry = prepared.includeGeometry ? boundedGeometries[index] : undefined
+						return geometry ? { ...cloned, geometry } : cloned
+					}),
 					metadata: {
 						snapshot: cloneSnapshot(adapter.snapshot, prepared.includeGeometry),
 						coverage: queryCoverage(adapter.snapshot, prepared, result.entries.length),

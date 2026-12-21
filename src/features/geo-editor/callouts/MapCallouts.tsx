@@ -146,13 +146,13 @@ function screenAnchorForFeature(
 	return null
 }
 
-function estimatedFullHeight(
+export function estimatedFullHeight(
 	callout: MapCallout | null,
 	editing: boolean,
 	expanded: boolean,
 ): number {
-	if (editing) return callout ? 268 : 196
-	if (!expanded) return 82 + (callout?.media?.length ? 16 : 0)
+	if (editing) return callout ? 296 : 196
+	if (!expanded) return callout?.media?.length ? 104 : 94
 	const text = callout?.text ?? ''
 	const lines = Math.min(16, Math.max(1, text.split('\n').length + Math.ceil(text.length / 44)))
 	return Math.min(340, 44 + lines * 15 + (callout?.media?.length ? 112 : 0))
@@ -378,9 +378,10 @@ export function MapCallouts({
 	if (!enabled || !mounted || !map) return null
 	void revision
 	const container = map.getContainer()
-	const bottomInset = Number.parseFloat(
-		getComputedStyle(container).getPropertyValue('--mobile-sheet-height'),
-	)
+	const bottomInset =
+		typeof getComputedStyle === 'function'
+			? Number.parseFloat(getComputedStyle(container).getPropertyValue('--mobile-sheet-height'))
+			: Number.NaN
 	const viewport = {
 		width: container.clientWidth,
 		height: Math.max(80, container.clientHeight - (Number.isFinite(bottomInset) ? bottomInset : 0)),
@@ -586,7 +587,7 @@ export function MapCallouts({
 											<Trash2 className="h-3.5 w-3.5" />
 										</Button>
 									</div>
-									<div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
+									<div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain p-2">
 										<Input
 											value={callout.title ?? ''}
 											placeholder="Optional title"
@@ -606,7 +607,7 @@ export function MapCallouts({
 											onChange={(text) => updateCallout(entry, (item) => ({ ...item, text }))}
 											rows={2}
 											showToolbar={false}
-											className="min-h-[66px]"
+											className="min-h-[64px] [&_.ProseMirror]:!min-h-[62px] [&_.ProseMirror]:!px-2.5 [&_.ProseMirror]:!py-1.5"
 										/>
 										<div className="flex items-center gap-1.5">
 											<select
@@ -681,29 +682,40 @@ export function MapCallouts({
 												}))
 											}
 										/>
-										{callout.media?.length ? <CalloutMediaPreview media={callout.media} /> : null}
 										{callout.media?.length ? (
-											<div className="flex flex-wrap gap-1">
-												{callout.media.map((media, mediaIndex) => (
-													<span
-														key={media.sha256 ?? media.url}
-														className="flex max-w-full items-center gap-1 rounded bg-muted px-1.5 py-1 text-[10px]"
-													>
-														<span className="max-w-[150px] truncate">{media.alt || media.url}</span>
-														<button
-															type="button"
-															onClick={() =>
-																updateCallout(entry, (item) => ({
-																	...item,
-																	media: item.media?.filter((_, index) => index !== mediaIndex),
-																}))
-															}
-															aria-label="Remove media"
+											<div
+												data-callout-edit-media=""
+												className="flex items-start gap-2 rounded-[4px] border border-border/70 bg-muted/30 p-1.5"
+											>
+												<CalloutMediaPreview
+													media={callout.media}
+													thumbnail
+													className="size-12 shrink-0"
+												/>
+												<div className="flex min-w-0 flex-1 flex-wrap gap-1">
+													{callout.media.map((media, mediaIndex) => (
+														<span
+															key={media.sha256 ?? media.url}
+															className="flex max-w-full items-center gap-1 rounded bg-muted px-1.5 py-1 text-[10px]"
 														>
-															<X className="h-3 w-3" />
-														</button>
-													</span>
-												))}
+															<span className="max-w-[140px] truncate">
+																{media.alt || media.url}
+															</span>
+															<button
+																type="button"
+																onClick={() =>
+																	updateCallout(entry, (item) => ({
+																		...item,
+																		media: item.media?.filter((_, index) => index !== mediaIndex),
+																	}))
+																}
+																aria-label="Remove media"
+															>
+																<X className="h-3 w-3" />
+															</button>
+														</span>
+													))}
+												</div>
 											</div>
 										) : null}
 									</div>
@@ -722,7 +734,7 @@ export function MapCallouts({
 							)
 						) : (
 							<div className="flex h-full flex-col p-2">
-								<div className="mb-0.5 flex items-start gap-1.5">
+								<div className="mb-0.5 flex shrink-0 items-start gap-1.5">
 									<MapPin className="mt-px h-3 w-3 shrink-0 text-primary" />
 									<div className="min-w-0 flex-1">
 										{callout?.title ? (
@@ -750,15 +762,16 @@ export function MapCallouts({
 								<div
 									className={cn(
 										'min-h-0 flex-1 text-[11px] leading-[1.35]',
-										explicitlyExpanded ? 'overflow-y-auto' : 'overflow-hidden',
-										!explicitlyExpanded && 'flex gap-2',
+										explicitlyExpanded
+											? 'overflow-y-auto overscroll-contain'
+											: 'flex items-start gap-2 overflow-clip',
 									)}
 								>
 									{!explicitlyExpanded && callout?.media?.length ? (
 										<CalloutMediaPreview
 											media={callout.media}
 											thumbnail
-											className="h-full max-h-12"
+											className="size-11 shrink-0"
 										/>
 									) : null}
 									<RichContentRenderer
@@ -767,8 +780,9 @@ export function MapCallouts({
 										onMentionVisibilityToggle={onMentionVisibilityToggle}
 										onMentionZoomTo={onMentionZoomTo}
 										className={cn(
-											'min-w-0 flex-1 pointer-events-none !space-y-1 !text-[11px] !leading-[1.35] [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_h1]:!text-xs [&_h2]:!text-xs [&_h3]:!text-xs [&_h4]:!text-xs [&_img]:max-h-24 [&_img]:object-contain',
-											!explicitlyExpanded && 'line-clamp-3',
+											'min-w-0 flex-1 pointer-events-none !space-y-1 !text-[11px] !leading-[1.35] [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_h1]:!text-xs [&_h2]:!text-xs [&_h3]:!text-xs [&_h4]:!text-xs [&_hr]:!my-1 [&_img]:max-h-24 [&_img]:object-contain',
+											!explicitlyExpanded &&
+												(callout?.media?.length ? 'line-clamp-2' : 'line-clamp-3'),
 										)}
 									/>
 									{explicitlyExpanded && callout?.media?.length ? (
@@ -780,7 +794,7 @@ export function MapCallouts({
 										href={callout.media[0].url}
 										target="_blank"
 										rel="noreferrer"
-										className="pointer-events-auto mt-1 inline-flex items-center gap-1 self-end text-[10px] text-muted-foreground hover:text-foreground"
+										className="pointer-events-auto mt-1 inline-flex shrink-0 items-center gap-1 self-end text-[10px] leading-tight text-muted-foreground hover:text-foreground"
 									>
 										Open media <ExternalLink className="h-3 w-3" />
 									</a>

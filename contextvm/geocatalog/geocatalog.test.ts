@@ -4,6 +4,11 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createGeoCatalog } from './catalog'
+import {
+	AUTO_ADMIN_MAX_POINTS_PER_RING,
+	AUTO_MAX_RESPONSE_GEOMETRY_BYTES,
+	maxRingOrPathPoints,
+} from './geometry'
 import { createInMemoryGeoCatalog } from './in-memory'
 import type { GeoCatalogAdapter } from './internal'
 import {
@@ -1085,6 +1090,12 @@ for (const harnessDefinition of harnesses) {
 					{ adminLevels: [] },
 					{ adminLevels: [-1] },
 					{ adminLevels: [1.5] },
+					{ maxPointsPerRing: 49 },
+					{ maxPointsPerRing: 20_001 },
+					{ maxPointsPerRing: 100.5 },
+					{ coordinatePrecision: 2 },
+					{ coordinatePrecision: 8 },
+					{ coordinatePrecision: 4.5 },
 				]
 				for (const request of invalidRequests) {
 					try {
@@ -1324,4 +1335,211 @@ test('the snapshot writer refuses an existing output without changing it', async
 	} finally {
 		rmSync(directory, { recursive: true })
 	}
+})
+
+function buildDenseRing(
+	centerLon: number,
+	centerLat: number,
+	radiusLon: number,
+	radiusLat: number,
+	vertexCount: number,
+): [number, number][] {
+	const ring: [number, number][] = []
+	for (let index = 0; index < vertexCount; index += 1) {
+		const angle = (2 * Math.PI * index) / vertexCount
+		const wobble = 1 + 0.08 * Math.sin(angle * 7) + 0.03 * Math.cos(angle * 19)
+		ring.push([
+			centerLon + Math.cos(angle) * radiusLon * wobble,
+			centerLat + Math.sin(angle) * radiusLat * wobble,
+		])
+	}
+	ring.push([...ring[0]!])
+	return ring
+}
+
+describe('GeoCatalog geometry simplification and safety caps', () => {
+	test('applies explicit maxPointsPerRing and coordinatePrecision independently and together', async () => {
+		const denseRing = buildDenseRing(66.5, 28.5, 3.2, 2.4, 2_500)
+		const denseEntry: GeoCatalogEntry = {
+			id: 'admin:pk-balochistan-fixture',
+			kind: 'admin',
+			name: 'Balochistan',
+			aliases: ['Balochistan Province'],
+			categories: ['administrative-boundary', 'region'],
+			countryCode: 'PK',
+			adminLevel: 1,
+			bbox: [60.8, 24.8, 70.3, 32.1],
+			center: { longitude: 66.5, latitude: 28.5 },
+			importance: 85,
+			source: { name: 'Overture Maps', release: '2026-08-19.0' },
+			properties: { subtype: 'region', isLand: true },
+			geometry: {
+				type: 'Polygon',
+				coordinates: [denseRing],
+			},
+		}
+		const precisePoint: GeoCatalogEntry = {
+			id: 'locality:precise-point',
+			kind: 'locality',
+			name: 'Quetta',
+			aliases: [],
+			categories: ['locality'],
+			countryCode: 'PK',
+			bbox: [66.99654321, 30.18345678, 66.99654321, 30.18345678],
+			center: { longitude: 66.99654321, latitude: 30.18345678 },
+			importance: 60,
+			source: { name: 'Overture Maps', release: '2026-08-19.0' },
+			properties: {},
+			geometry: { type: 'Point', coordinates: [66.99654321, 30.18345678] },
+		}
+
+		const catalog = createInMemoryGeoCatalog({
+			snapshot,
+			entries: [denseEntry, precisePoint],
+		})
+
+		const capped = await catalog.query({
+			ids: [denseEntry.id],
+			includeGeometry: true,
+			maxPointsPerRing: 120,
+			coordinatePrecision: 4,
+		})
+		const cappedGeometry = capped.items[0]?.geometry
+		expect(cappedGeometry?.type).toBe('Polygon')
+		if (!cappedGeometry || cappedGeometry.type !== 'Polygon') {
+			throw new Error('Expected Polygon geometry')
+		}
+		const ring = cappedGeometry.coordinates[0]!
+		expect(ring.length).toBeLessThanOrEqual(120)
+		expect(ring.length).toBeGreaterThanOrEqual(4)
+		expect(ring[0]).toEqual(ring[ring.length - 1])
+		for (const [lon, lat] of ring) {
+			expect(Math.round(lon! * 1e4) / 1e4).toBe(lon!)
+			expect(Math.round(lat! * 1e4) / 1e4).toBe(lat!)
+		}
+
+		const precisionOnly = await catalog.query({
+			ids: [precisePoint.id],
+			includeGeometry: true,
+			coordinatePrecision: 3,
+		})
+		expect(precisionOnly.items[0]?.geometry).toEqual({
+			type: 'Point',
+			coordinates: [66.997, 30.183],
+		})
+
+		const untouchedSmall = await catalog.query({
+			ids: [precisePoint.id],
+			includeGeometry: true,
+		})
+		expect(untouchedSmall.items[0]?.geometry).toEqual({
+			type: 'Point',
+			coordinates: [66.99654321, 30.18345678],
+		})
+	})
+
+	test('automatically caps huge admin polygons (e.g. Balochistan) well within the 1 MiB inline dataset limit', async () => {
+		const hugeRing = buildDenseRing(66.5, 28.5, 4.5, 3.5, 45_000)
+		const hugeAdminEntry: GeoCatalogEntry = {
+			id: 'admin:pk-balochistan-huge',
+			kind: 'admin',
+			name: 'Balochistan',
+			aliases: [],
+			categories: ['administrative-boundary', 'region'],
+			countryCode: 'PK',
+			adminLevel: 1,
+			bbox: [60.8, 24.8, 70.3, 32.1],
+			center: { longitude: 66.5, latitude: 28.5 },
+			importance: 85,
+			source: { name: 'Overture Maps', release: '2026-08-19.0' },
+			properties: { subtype: 'region', isLand: true },
+			geometry: {
+				type: 'Polygon',
+				coordinates: [hugeRing],
+			},
+		}
+
+		const rawBytes = Buffer.byteLength(JSON.stringify(hugeAdminEntry.geometry), 'utf8')
+		expect(rawBytes).toBeGreaterThan(1024 * 1024)
+
+		const database = new Database(':memory:', { strict: true })
+		try {
+			initializeSqliteGeoCatalogForTests(database, snapshot, [hugeAdminEntry])
+			const catalog = createSqliteGeoCatalogForDatabase(database)
+			const startedAt = performance.now()
+			const result = await catalog.query({
+				ids: [hugeAdminEntry.id],
+				includeGeometry: true,
+			})
+			const elapsedMs = performance.now() - startedAt
+
+			const geometry = result.items[0]?.geometry
+			expect(geometry?.type).toBe('Polygon')
+			if (!geometry || geometry.type !== 'Polygon') {
+				throw new Error('Expected Polygon geometry')
+			}
+			expect(maxRingOrPathPoints(geometry)).toBeLessThanOrEqual(AUTO_ADMIN_MAX_POINTS_PER_RING)
+			expect(geometry.coordinates[0]![0]).toEqual(
+				geometry.coordinates[0]![geometry.coordinates[0]!.length - 1],
+			)
+			const returnedBytes = Buffer.byteLength(JSON.stringify(geometry), 'utf8')
+			expect(returnedBytes).toBeLessThan(AUTO_MAX_RESPONSE_GEOMETRY_BYTES)
+			expect(returnedBytes).toBeLessThan(1024 * 1024)
+			expect(elapsedMs).toBeLessThan(5_000)
+		} finally {
+			database.close()
+		}
+	})
+
+	test('enforces total byte safety budget on archipelago MultiPolygons with thousands of islands', async () => {
+		const mainland = [buildDenseRing(10, 62, 4, 3, 6_000)]
+		const tinyIslands = Array.from({ length: 1_800 }, (_, index) => [
+			buildDenseRing(
+				5 + (index % 60) * 0.05,
+				58 + Math.floor(index / 60) * 0.05,
+				0.008,
+				0.008,
+				30,
+			),
+		])
+		const archipelagoEntry: GeoCatalogEntry = {
+			id: 'admin:no-archipelago',
+			kind: 'admin',
+			name: 'Coastal Region',
+			aliases: [],
+			categories: ['administrative-boundary', 'region'],
+			countryCode: 'NO',
+			adminLevel: 1,
+			bbox: [4, 57, 15, 66],
+			center: { longitude: 10, latitude: 62 },
+			importance: 85,
+			source: { name: 'Overture Maps', release: '2026-08-19.0' },
+			properties: { subtype: 'region' },
+			geometry: {
+				type: 'MultiPolygon',
+				coordinates: [mainland, ...tinyIslands],
+			},
+		}
+
+		expect(Buffer.byteLength(JSON.stringify(archipelagoEntry.geometry), 'utf8')).toBeGreaterThan(
+			1024 * 1024,
+		)
+
+		const catalog = createInMemoryGeoCatalog({ snapshot, entries: [archipelagoEntry] })
+		const result = await catalog.query({
+			ids: [archipelagoEntry.id],
+			includeGeometry: true,
+		})
+		const geometry = result.items[0]?.geometry
+		expect(geometry?.type).toBe('MultiPolygon')
+		if (!geometry || geometry.type !== 'MultiPolygon') {
+			throw new Error('Expected MultiPolygon geometry')
+		}
+		const returnedBytes = Buffer.byteLength(JSON.stringify(geometry), 'utf8')
+		expect(returnedBytes).toBeLessThanOrEqual(AUTO_MAX_RESPONSE_GEOMETRY_BYTES)
+		expect(returnedBytes).toBeLessThan(1024 * 1024)
+		// Mainland polygon is always preserved with solid detail.
+		expect(geometry.coordinates.length).toBeGreaterThan(0)
+		expect(geometry.coordinates[0]![0]!.length).toBeGreaterThanOrEqual(50)
+	})
 })

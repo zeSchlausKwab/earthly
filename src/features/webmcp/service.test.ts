@@ -42,6 +42,7 @@ const changedEntries = new Map<string, ToolEntry>()
 const nativeOnlyNames = [
 	'get_map',
 	'read_features',
+	'set_activity_panel',
 	...BROWSER_ENTITY_TOOLS,
 	...BROWSER_DOCUMENT_TOOLS,
 	...BROWSER_PUBLICATION_TOOLS,
@@ -374,6 +375,25 @@ describe('desktop agent editor bridge', () => {
 			tools.find((tool) => tool.name === 'earthly_publish_publication')?.annotations
 				.consequentialHint,
 		).toBe(true)
+		expect(
+			tools.find((tool) => tool.name === 'earthly_set_activity_panel')?.annotations,
+		).toMatchObject({ readOnlyHint: true, consequentialHint: false })
+	})
+	test('earthly_set_activity_panel toggles the Desktop agent activity drawer without requiring a Map or mapToken', async () => {
+		useEditorStore.setState({ editor: null })
+		useWebMcpStore.setState({ panelOpen: true })
+		const collapsed = await call('earthly_set_activity_panel', { open: false })
+		expect(collapsed).toEqual({ ok: true, open: false, sideEffectsApplied: false })
+		expect(useWebMcpStore.getState().panelOpen).toBe(false)
+
+		const reopened = await call('earthly_set_activity_panel', { open: true })
+		expect(reopened).toEqual({ ok: true, open: true, sideEffectsApplied: false })
+		expect(useWebMcpStore.getState().panelOpen).toBe(true)
+
+		expect((await call('earthly_set_activity_panel', {})).code).toBe('invalid_arguments')
+		expect((await call('earthly_set_activity_panel', { open: 'false' })).code).toBe(
+			'invalid_arguments',
+		)
 	})
 	test('advertised contracts use native tools and supported document targets', () => {
 		const sharedStorySchema = JSON.stringify(registry.get('write_story_draft')?.schema)

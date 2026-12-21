@@ -76,13 +76,17 @@ export async function openSavedDraft(target: DraftActionTarget): Promise<void> {
 	}
 }
 
-export async function viewSavedDraft(target: DraftActionTarget): Promise<void> {
+export async function viewSavedDraft(
+	target: DraftActionTarget,
+	options?: { scrollTo?: StoryPreviewScrollTarget },
+): Promise<void> {
 	if (target.kind === 'dataset') {
 		if (!mapActions) throw new Error('The map editor is not ready yet.')
 		await mapActions.view(target.workspaceId)
 	} else {
 		await openSavedDraft(target)
-		if (target.kind === 'story') requestDraftReview(target, 'preview')
+		if (target.kind === 'story')
+			requestDraftReview(target, 'preview', options?.scrollTo ?? 'preview')
 	}
 }
 
@@ -145,10 +149,13 @@ export async function removeDraftEditingAccess(
 	}
 }
 
+export type StoryPreviewScrollTarget = 'preview' | 'top'
+
 export type DraftReviewRequest = {
 	key: string
 	owner: string | undefined
 	action: 'publish' | 'preview'
+	scrollTo?: StoryPreviewScrollTarget
 }
 let reviewRequest: DraftReviewRequest | null = null
 const reviewSubscribers = new Set<() => void>()
@@ -162,8 +169,14 @@ export function subscribeDraftReview(subscriber: () => void) {
 export function requestDraftReview(
 	target: DraftActionTarget,
 	action: DraftReviewRequest['action'],
+	scrollTo?: StoryPreviewScrollTarget,
 ) {
-	reviewRequest = { key: draftActionKey(target), action, owner: accounts.active?.pubkey }
+	reviewRequest = {
+		key: draftActionKey(target),
+		action,
+		owner: accounts.active?.pubkey,
+		...(action === 'preview' ? { scrollTo: scrollTo ?? 'preview' } : {}),
+	}
 	for (const subscriber of reviewSubscribers) subscriber()
 }
 export function clearDraftReview(request: DraftReviewRequest) {

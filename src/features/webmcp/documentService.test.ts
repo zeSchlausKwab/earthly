@@ -146,6 +146,7 @@ test('rendered Story preview is a token-bound view action without content change
 	expect(result).toMatchObject({
 		ok: true,
 		view: 'story-preview',
+		scrollTo: 'preview',
 		draftTarget: created.draftKey,
 		sideEffectsApplied: false,
 	})
@@ -153,6 +154,7 @@ test('rendered Story preview is a token-bound view action without content change
 	expect(getDraftReviewRequest()).toMatchObject({
 		key: `story:${created.draftKey}`,
 		action: 'preview',
+		scrollTo: 'preview',
 	})
 	expect(readStoryDraft(created.draftKey, null)).toEqual(before)
 	expect(getDocumentReviews()).toHaveLength(reviewsBefore)
@@ -204,8 +206,142 @@ test('preview does not flush a form newly mounted by its view request', async ()
 				draftTarget: created.draftKey,
 				draftToken: created.draftToken,
 			}),
-		).toMatchObject({ ok: true, view: 'story-preview' })
+		).toMatchObject({ ok: true, view: 'story-preview', scrollTo: 'preview' })
 		expect(newFormFlushes).toBe(0)
+	} finally {
+		unsubscribe()
+		unregisterForm?.()
+	}
+})
+
+test('preview supports explicit scrollTo:"top" and rejects invalid scroll targets', async () => {
+	mountEditor()
+	const created = await createStory('Scrollable Story')
+	const topPreview = await call('preview_story_draft', {
+		draftTarget: created.draftKey,
+		draftToken: created.draftToken,
+		scrollTo: 'top',
+	})
+	expect(topPreview).toMatchObject({
+		ok: true,
+		view: 'story-preview',
+		scrollTo: 'top',
+		sideEffectsApplied: false,
+	})
+	expect(getDraftReviewRequest()).toMatchObject({
+		key: `story:${created.draftKey}`,
+		action: 'preview',
+		scrollTo: 'top',
+	})
+	expect(
+		await call('preview_story_draft', {
+			draftTarget: created.draftKey,
+			draftToken: topPreview.draftToken,
+			scrollTo: 'bottom',
+		}),
+	).toMatchObject({ ok: false, code: 'invalid_arguments' })
+})
+
+test('preview-then-write succeeds with the preview draftToken even when a newly mounted form normalizes view metadata, while still rejecting real edits', async () => {
+	mountEditor()
+	const created = await createStory('Story before preview')
+	let flushes = 0
+	let needsHydrationFlush = false
+	let pendingHumanTitle: string | null = null
+	let unregisterForm: (() => void) | undefined
+	const unsubscribe = subscribeStoryEditorOpenRequests(() => {
+		if (!getStoryEditorOpenRequest()?.reveal) return
+		unregisterForm?.()
+		needsHydrationFlush = true
+		unregisterForm = registerDocumentDraftForm({
+			kind: 'story',
+			draftKey: created.draftKey,
+			ownerPubkey: null,
+			flush: () => {
+				flushes++
+				if (!needsHydrationFlush && pendingHumanTitle === null) return
+				const stored = readStoryDraft(created.draftKey, null)
+				if (!stored) return
+				// Reproduce a mounted Story form normalizing optional empty strings,
+				// switching bodyTab to 'preview', and bumping updatedAt on first flush
+				// (clean afterwards until a real human edit occurs).
+				writeStoryDraft(
+					created.draftKey,
+					{
+						title: pendingHumanTitle ?? stored.title ?? '',
+						summary: stored.summary ?? '',
+						image: stored.image ?? '',
+						content: stored.content ?? '',
+						presentation: stored.presentation,
+						bodyTab: 'preview',
+						updatedAt: stored.updatedAt + 50,
+					},
+					null,
+				)
+				needsHydrationFlush = false
+				pendingHumanTitle = null
+			},
+			suppress: () => {},
+		})
+	})
+	try {
+		const preview = await call('preview_story_draft', {
+			draftTarget: created.draftKey,
+			draftToken: created.draftToken,
+		})
+		expect(preview).toMatchObject({ ok: true, view: 'story-preview', scrollTo: 'preview' })
+		expect(flushes).toBe(0)
+
+		const updated = await call('write_story_draft', {
+			draftTarget: created.draftKey,
+			draftToken: preview.draftToken,
+			markdown: 'Updated narrative right after preview.',
+		})
+		expect(updated).toMatchObject({ ok: true, draftKey: created.draftKey })
+		expect(flushes).toBeGreaterThanOrEqual(1)
+		expect(readStoryDraft(created.draftKey, null)?.content).toBe(
+			'Updated narrative right after preview.',
+		)
+
+		// A real human edit after preview must STILL fail with stale_draft and never be overwritten.
+		const preview2 = await call('preview_story_draft', {
+			draftTarget: created.draftKey,
+			draftToken: updated.draftToken,
+		})
+		expect(preview2.ok).toBe(true)
+		pendingHumanTitle = 'Human title after preview'
+		expect(
+			await call('write_story_draft', {
+				draftTarget: created.draftKey,
+				draftToken: preview2.draftToken,
+				markdown: 'Should not overwrite human title.',
+			}),
+		).toMatchObject({ ok: false, code: 'stale_draft' })
+		expect(readStoryDraft(created.draftKey, null)?.title).toBe('Human title after preview')
+
+		// A human edit during review after preview hydration must ALSO fail CAS.
+		const freshRead = await call('read_story_draft', { draftTarget: created.draftKey })
+		const preview3 = await call('preview_story_draft', {
+			draftTarget: created.draftKey,
+			draftToken: freshRead.draftToken,
+		})
+		expect(preview3.ok).toBe(true)
+		useChatStore.setState({ safetyLevel: 2 })
+		const ready = pending()
+		const inReview = call('write_story_draft', {
+			draftTarget: created.draftKey,
+			draftToken: preview3.draftToken,
+			title: 'AI replacement during review',
+		})
+		const reviewId = await ready
+		writeStoryDraft(
+			created.draftKey,
+			{ ...readStoryDraft(created.draftKey, null)!, title: 'Concurrent human edit' },
+			null,
+		)
+		resolveDocumentReview(reviewId, true)
+		expect((await inReview).code).toBe('stale_draft')
+		expect(readStoryDraft(created.draftKey, null)?.title).toBe('Concurrent human edit')
 	} finally {
 		unsubscribe()
 		unregisterForm?.()

@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto'
 import type { Geometry, Position } from 'geojson'
 import {
+	MAX_COORDINATE_PRECISION,
+	MAX_POINTS_PER_RING,
+	MIN_COORDINATE_PRECISION,
+	MIN_POINTS_PER_RING,
+} from './geometry'
+import {
 	GEO_CATALOG_ADMIN_LABEL_CATEGORY,
 	GEO_CATALOG_KINDS,
 	GeoCatalogError,
@@ -114,6 +120,8 @@ export interface PreparedGeoCatalogQuery {
 	radiusMeters: number | null
 	limit: number
 	includeGeometry: boolean
+	maxPointsPerRing: number | null
+	coordinatePrecision: number | null
 }
 
 export interface AdapterQueryResult {
@@ -676,6 +684,36 @@ export function prepareQuery(request: GeoCatalogQueryRequest): PreparedGeoCatalo
 		}
 		includeGeometry = request.includeGeometry
 	}
+	let maxPointsPerRing: number | null = null
+	if (request.maxPointsPerRing !== undefined) {
+		if (
+			!isFiniteNumber(request.maxPointsPerRing) ||
+			!Number.isSafeInteger(request.maxPointsPerRing) ||
+			request.maxPointsPerRing < MIN_POINTS_PER_RING ||
+			request.maxPointsPerRing > MAX_POINTS_PER_RING
+		) {
+			throw new GeoCatalogError(
+				'invalid_request',
+				`maxPointsPerRing must be an integer between ${MIN_POINTS_PER_RING} and ${MAX_POINTS_PER_RING}`,
+			)
+		}
+		maxPointsPerRing = request.maxPointsPerRing
+	}
+	let coordinatePrecision: number | null = null
+	if (request.coordinatePrecision !== undefined) {
+		if (
+			!isFiniteNumber(request.coordinatePrecision) ||
+			!Number.isSafeInteger(request.coordinatePrecision) ||
+			request.coordinatePrecision < MIN_COORDINATE_PRECISION ||
+			request.coordinatePrecision > MAX_COORDINATE_PRECISION
+		) {
+			throw new GeoCatalogError(
+				'invalid_request',
+				`coordinatePrecision must be an integer between ${MIN_COORDINATE_PRECISION} and ${MAX_COORDINATE_PRECISION}`,
+			)
+		}
+		coordinatePrecision = request.coordinatePrecision
+	}
 
 	return {
 		text,
@@ -690,6 +728,8 @@ export function prepareQuery(request: GeoCatalogQueryRequest): PreparedGeoCatalo
 		radiusMeters,
 		limit,
 		includeGeometry,
+		maxPointsPerRing,
+		coordinatePrecision,
 	}
 }
 

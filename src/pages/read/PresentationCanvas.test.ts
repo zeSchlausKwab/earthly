@@ -16,6 +16,7 @@ import {
 	PresentationCanvas,
 	PresentationMapDisplayControls,
 	presentationFitCollection,
+	resolvePresentationInitialViewport,
 } from './PresentationCanvas'
 
 const source = `37515:${'11'.repeat(32)}:map` as const
@@ -183,13 +184,60 @@ describe('Reader presentation display controls', () => {
 		expect(html).not.toContain('Toggle fullscreen')
 	})
 
-	test('wires GeoEditorMap with showBackgroundControl={false}, showFullscreen={false}, and MapDisplayPopover', async () => {
+	test('wires GeoEditorMap with initial viewport, mapSource, persistViewport={false}, and ResizeObserver', async () => {
 		const source = await Bun.file(new URL('./PresentationCanvas.tsx', import.meta.url)).text()
 		expect(source).toContain('showBackgroundControl={false}')
 		expect(source).toContain('showFullscreen={false}')
+		expect(source).toContain('persistViewport={persistViewport}')
+		expect(source).toContain('mapSource={mapSource}')
+		expect(source).toContain('center={initialViewport.center}')
+		expect(source).toContain('zoom={initialViewport.zoom}')
+		expect(source).toContain('new ResizeObserver')
 		expect(source).toContain('<PresentationMapDisplayControls')
 		expect(renderCanvas(false)).toContain('aria-label="Story map"')
 		expect(renderCanvas(true)).toContain('aria-label="Story figure map"')
+	})
+
+	test('resolvePresentationInitialViewport seeds figure camera immediately and falls back to fit midpoint', () => {
+		expect(
+			resolvePresentationInitialViewport(
+				{ center: [147.3, -42.9], zoom: 6.5 },
+				presentationFitCollection([layer('shown', true)]),
+			),
+		).toEqual({
+			center: [147.3, -42.9],
+			zoom: 6.5,
+			bearing: 0,
+			pitch: 0,
+		})
+
+		expect(
+			resolvePresentationInitialViewport(
+				{ center: [10, 50], zoom: 8, bearing: 15, pitch: 30 },
+				undefined,
+			),
+		).toEqual({
+			center: [10, 50],
+			zoom: 8,
+			bearing: 15,
+			pitch: 30,
+		})
+
+		expect(
+			resolvePresentationInitialViewport(undefined, {
+				type: 'FeatureCollection',
+				features: [
+					{ type: 'Feature', geometry: { type: 'Point', coordinates: [10, 20] }, properties: {} },
+					{ type: 'Feature', geometry: { type: 'Point', coordinates: [30, 40] }, properties: {} },
+				],
+			}),
+		).toEqual({
+			center: [20, 30],
+		})
+
+		expect(
+			resolvePresentationInitialViewport(undefined, { type: 'FeatureCollection', features: [] }),
+		).toEqual({})
 	})
 
 	test('collectPresentationCalloutDatasets includes only visible layers', () => {

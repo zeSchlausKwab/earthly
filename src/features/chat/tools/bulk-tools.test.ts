@@ -208,6 +208,56 @@ describe('batch_edit_features declarative (D-04a / SAFE-05 host-over-all-ids)', 
 		expect(a?.properties?.oldName).toBe('Berlin')
 		expect(a?.properties?.tag).toBe('was Berlin')
 	})
+
+	it('Gap #7: reports pre-edit matched count when ops mutate the predicate-tested field (missing → set)', async () => {
+		seedFeatures([
+			pointFeature('m1', [0, 0], { name: 'One' }),
+			pointFeature('m2', [1, 0], { name: 'Two' }),
+			pointFeature('m3', [2, 0], { name: 'Three', role: '' }),
+			pointFeature('m4', [3, 0], { name: 'Four', role: null }),
+			pointFeature('k1', [4, 0], { name: 'Keep 1', role: 'port' }),
+			pointFeature('k2', [5, 0], { name: 'Keep 2', role: 'hub' }),
+		])
+
+		const result = await dispatch('batch_edit_features', {
+			mode: 'declarative',
+			predicate: { all: [{ field: 'role', op: 'missing' }] },
+			ops: [{ kind: 'set', field: 'role', value: 'city' }],
+		})
+		expect(isToolError(result)).toBe(false)
+		expect(result).toEqual({
+			mode: 'declarative',
+			cancelled: false,
+			edited: 4,
+			matched: 4,
+		})
+		for (const id of ['m1', 'm2', 'm3', 'm4']) {
+			expect(allFeatures().find((f) => f.id === id)?.properties?.role).toBe('city')
+		}
+		expect(allFeatures().find((f) => f.id === 'k1')?.properties?.role).toBe('port')
+		expect(allFeatures().find((f) => f.id === 'k2')?.properties?.role).toBe('hub')
+	})
+
+	it('distinguishes matched from edited when fillIfMissing only changes a subset of matches', async () => {
+		seedFeatures([
+			pointFeature('a', [0, 0], { category: 'port', role: 'existing' }),
+			pointFeature('b', [1, 0], { category: 'port' }),
+			pointFeature('c', [2, 0], { category: 'port' }),
+		])
+
+		const result = await dispatch('batch_edit_features', {
+			mode: 'declarative',
+			predicate: { all: [{ field: 'category', op: 'eq', value: 'port' }] },
+			ops: [{ kind: 'fillIfMissing', field: 'role', value: 'harbor' }],
+		})
+		expect(isToolError(result)).toBe(false)
+		expect(result).toEqual({
+			mode: 'declarative',
+			cancelled: false,
+			edited: 2,
+			matched: 3,
+		})
+	})
 })
 
 // ---------------------------------------------------------------------------
@@ -253,6 +303,145 @@ describe('batch_edit_features intelligence (D-04b/D-05 cap + skip-and-report)', 
 		expect(typed.edited).toBe(1)
 		expect(allFeatures().find((f) => f.id === 'a')?.properties?.note).toBe('x')
 	})
+
+	it('Gap #3: merges multiple properties per feature in one call via propertiesById', async () => {
+		seedFeatures([
+			pointFeature('a', [0, 0], { untouched: 'keep-a', name: 'Old A' }),
+			pointFeature('b', [1, 1], { untouched: 'keep-b' }),
+			pointFeature('c', [2, 2], { name: 'Untouched C' }),
+		])
+
+		const result = await dispatch('batch_edit_features', {
+			mode: 'intelligence',
+			propertiesById: {
+				a: { name: 'Port Alpha', category: 'port', description: 'Main terminal', rank: 1 },
+				b: { name: 'Base Bravo', category: 'station', active: true },
+				'missing-id': { name: 'Ghost' },
+			},
+		})
+		expect(isToolError(result)).toBe(false)
+		expect(result).toMatchObject({
+			mode: 'intelligence',
+			cancelled: false,
+			edited: 2,
+			total: 3,
+			skippedUnknown: 1,
+			skippedOverCap: 0,
+			appliedIds: ['a', 'b'],
+			remainingIds: [],
+		})
+
+		const a = allFeatures().find((f) => f.id === 'a')
+		const b = allFeatures().find((f) => f.id === 'b')
+		const c = allFeatures().find((f) => f.id === 'c')
+		expect(a?.properties).toMatchObject({
+			untouched: 'keep-a',
+			name: 'Port Alpha',
+			category: 'port',
+			description: 'Main terminal',
+			rank: 1,
+		})
+		expect(b?.properties).toMatchObject({
+			untouched: 'keep-b',
+			name: 'Base Bravo',
+			category: 'station',
+			active: true,
+		})
+		expect(c?.properties?.name).toBe('Untouched C')
+	})
+
+	it('infers intelligence mode when mode is omitted and propertiesById is supplied', async () => {
+		seedFeatures([pointFeature('a', [0, 0], {})])
+		const result = await dispatch('batch_edit_features', {
+			propertiesById: {
+				a: { name: 'Inferred', category: 'landmark' },
+			},
+		})
+		expect(isToolError(result)).toBe(false)
+		expect(result).toMatchObject({ mode: 'intelligence', edited: 1 })
+		expect(allFeatures().find((f) => f.id === 'a')?.properties).toMatchObject({
+			name: 'Inferred',
+			category: 'landmark',
+		})
+	})
+
+	it('enforces BULK_EDIT_MAX_FEATURES cap and deterministic rerun ids for propertiesById', async () => {
+		const total = BULK_EDIT_MAX_FEATURES + 7
+		seedFeatures(Array.from({ length: total }, (_, i) => pointFeature(`f-${i}`, [0, i], {})))
+		const propertiesById: Record<string, Record<string, unknown>> = {}
+		for (let i = 0; i < total; i++) {
+			propertiesById[`f-${i}`] = { name: `Place ${i}`, category: 'site' }
+		}
+
+		const result = await dispatch('batch_edit_features', {
+			mode: 'intelligence',
+			propertiesById,
+		})
+		expect(isToolError(result)).toBe(false)
+		const typed = result as {
+			edited: number
+			total: number
+			skippedOverCap: number
+			appliedIds: string[]
+			remainingIds: string[]
+			message: string
+		}
+		expect(typed.edited).toBe(BULK_EDIT_MAX_FEATURES)
+		expect(typed.total).toBe(total)
+		expect(typed.skippedOverCap).toBe(7)
+		expect(typed.appliedIds).toHaveLength(BULK_EDIT_MAX_FEATURES)
+		expect(typed.remainingIds).toHaveLength(7)
+		expect(typed.message.toLowerCase()).toContain('rerun')
+		expect(allFeatures().filter((f) => f.properties?.category === 'site')).toHaveLength(
+			BULK_EDIT_MAX_FEATURES,
+		)
+	})
+
+	it('rejects mixing propertiesById with field/valuesById and rejects non-object patches with zero mutation', async () => {
+		seedFeatures([pointFeature('a', [0, 0], { name: 'Orig' }), pointFeature('b', [1, 1], {})])
+		const before = JSON.stringify(allFeatures())
+
+		const mixed = await dispatch('batch_edit_features', {
+			mode: 'intelligence',
+			field: 'name',
+			valuesById: { a: 'New' },
+			propertiesById: { a: { name: 'Other' } },
+		})
+		expect(isToolError(mixed)).toBe(true)
+
+		const malformed = await dispatch('batch_edit_features', {
+			mode: 'intelligence',
+			propertiesById: { a: { name: 'Valid' }, b: 'not-an-object' },
+		})
+		expect(isToolError(malformed)).toBe(true)
+		expect(JSON.stringify(allFeatures())).toBe(before)
+		expect(useEditorStore.getState().editor?.undoLastDatasetSnapshot()).toBe(false)
+	})
+
+	it('Level 2: propertiesById awaits confirm and Cancel rolls back cleanly', async () => {
+		setLevel(2)
+		seedFeatures([pointFeature('a', [0, 0], { name: 'Orig A' })])
+		const before = JSON.stringify(allFeatures())
+
+		const pending = dispatch('batch_edit_features', {
+			mode: 'intelligence',
+			propertiesById: { a: { name: 'New A', category: 'port' } },
+		})
+		const entry = await waitForPendingDiff()
+		expect(entry.diff.modified).toHaveLength(1)
+		resolvePendingDiff(entry.id, 'cancelled')
+		const result = await pending
+
+		expect(isToolError(result)).toBe(false)
+		expect(result).toMatchObject({
+			mode: 'intelligence',
+			cancelled: true,
+			edited: 0,
+			appliedIds: [],
+			remainingIds: ['a'],
+		})
+		expect(JSON.stringify(allFeatures())).toBe(before)
+	})
 })
 
 // ---------------------------------------------------------------------------
@@ -283,9 +472,15 @@ describe('batch_edit_features gate flow (TOOLS-02 gate)', () => {
 
 		// User cancels.
 		resolvePendingDiff(entry.id, 'cancelled')
-		await pending
+		const result = await pending
 
 		// Zero net editor mutation (T-05-24 analog).
+		expect(result).toEqual({
+			mode: 'declarative',
+			cancelled: true,
+			edited: 0,
+			matched: 2,
+		})
 		expect(JSON.stringify(allFeatures())).toBe(beforeSnapshot)
 	})
 })

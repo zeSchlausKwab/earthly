@@ -250,6 +250,28 @@ export function createBrowserToolService(
 				return { ok: true, mapToken: map.mapToken, ...featurePage(map.features, args) }
 			},
 		),
+		tool(
+			'earthly_set_activity_panel',
+			'Open or collapse the Desktop agent activity drawer in the page UI (pass open:false before taking a visual review screenshot). Reversible UI-only view action; requires no open Map or mapToken and does not edit data or approve pending reviews.',
+			{
+				type: 'object',
+				additionalProperties: false,
+				properties: {
+					open: {
+						type: 'boolean',
+						description:
+							'Whether the Desktop agent activity drawer should be open (true) or collapsed (false).',
+					},
+				},
+				required: ['open'],
+			},
+			true,
+			async (args) => {
+				const open = args.open === true
+				useWebMcpStore.getState().setPanelOpen(open)
+				return { ok: true, open, sideEffectsApplied: false }
+			},
+		),
 	]
 
 	tools.push(

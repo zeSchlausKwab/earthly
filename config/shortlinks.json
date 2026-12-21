@@ -24,6 +24,22 @@
     {
       "slug": "belt-and-road",
       "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:DN8FNjmBPdGE7FsBXN2In"
+    },
+    {
+      "slug": "phantoms",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:MlW-Ygj4tKRnO0AUGthIc"
+    },
+    {
+      "slug": "phantom-islands",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:MlW-Ygj4tKRnO0AUGthIc"
+    },
+    {
+      "slug": "speaker",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:-nlYIzVex28ovDlpS_SHd"
+    },
+    {
+      "slug": "i-speaker",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:-nlYIzVex28ovDlpS_SHd"
     }
   ]
 }

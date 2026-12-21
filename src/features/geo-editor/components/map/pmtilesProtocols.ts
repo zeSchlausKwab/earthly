@@ -153,3 +153,7 @@ export function setPmworldState(next: {
 export function getPmworldMaxZoom(): number {
 	return pmworldState.maxZoom
 }
+
+export function hasPmworldAnnouncement(): boolean {
+	return pmworldState.announcement !== null
+}

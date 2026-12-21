@@ -81,4 +81,15 @@ describe('WebMCP browser preferences', () => {
 		expect(store.getState().enabled).toBe(false)
 		expect(store.getState().externalQueriesEnabled).toBe(false)
 	})
+
+	test('setPanelOpen toggles runtime drawer visibility without persisting to preferences', () => {
+		const storage = memoryStorage()
+		const store = createWebMcpStore(storage)
+		expect(store.getState().panelOpen).toBe(false)
+		store.getState().setPanelOpen(true)
+		expect(store.getState().panelOpen).toBe(true)
+		store.getState().setPanelOpen(false)
+		expect(store.getState().panelOpen).toBe(false)
+		expect(storage.getItem(WEBMCP_PREFERENCES_KEY)).toBeNull()
+	})
 })

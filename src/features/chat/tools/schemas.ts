@@ -7,6 +7,7 @@
  * circular import between `registry.ts` and `definitions.ts`.
  */
 
+import { BUNDLED_DISPLAY_ICON_IDS } from '@/features/geo-editor/icons/displayIcon'
 import type { Tool, ToolJsonSchema } from './types'
 
 const PREDICATE_FIELD_DESCRIPTION =
@@ -28,6 +29,68 @@ const CALLOUT_MEDIA_SCHEMA: ToolJsonSchema = {
 			thumbnailUrl: { type: 'string' },
 		},
 		required: ['url'],
+	},
+}
+
+const STYLE_BAG_PROPERTIES: Record<string, ToolJsonSchema> = {
+	color: {
+		type: 'string',
+		description:
+			'Hex/CSS color. On Points, sets the backing-disc fill color; on lines/polygons, default color.',
+	},
+	fillColor: {
+		type: 'string',
+		description: 'Polygon fill color (also accepted on Points as an alias for backing-disc color).',
+	},
+	strokeColor: {
+		type: 'string',
+		description: 'Line/polygon stroke color or Point outer ring color.',
+	},
+	fillOpacity: {
+		type: 'number',
+		minimum: 0,
+		maximum: 1,
+		description: 'Polygon fill opacity (0 to 1).',
+	},
+	strokeOpacity: {
+		type: 'number',
+		minimum: 0,
+		maximum: 1,
+		description: 'Line stroke opacity (0 to 1).',
+	},
+	strokeWidth: {
+		type: 'number',
+		exclusiveMinimum: 0,
+		description: 'Line or Point ring stroke width (> 0).',
+	},
+	lineDash: {
+		type: 'string',
+		enum: ['solid', 'dashed', 'dotted'],
+		description: 'Line pattern (`solid`, `dashed`, or `dotted` only).',
+	},
+	arrowStart: {
+		type: 'boolean',
+		description: 'Render an outward-facing arrowhead at the start of a LineString.',
+	},
+	arrowEnd: {
+		type: 'boolean',
+		description: 'Render an arrowhead at the end of a LineString.',
+	},
+	radius: {
+		type: 'number',
+		exclusiveMinimum: 0,
+		description: 'Point radius in pixels (> 0).',
+	},
+	label: {
+		type: 'string',
+		description:
+			'Literal display text only — never pass `{name}` or another template; omit on dense bulk results.',
+	},
+	displayIcon: {
+		type: 'string',
+		enum: [...BUNDLED_DISPLAY_ICON_IDS],
+		description:
+			'Bundled Lucide Point icon id (`lucide:<name>`, never a URL). Choose strictly from this enum.',
 	},
 }
 
@@ -326,6 +389,20 @@ export const geoStaticToolSchemas: Tool[] = [
 					limit: {
 						type: 'number',
 						description: 'Maximum results to return.',
+					},
+					coordinatePrecision: {
+						type: 'integer',
+						minimum: 3,
+						maximum: 7,
+						description:
+							'Optional coordinate decimal precision (3-7) for returned or imported geometry.',
+					},
+					maxPointsPerRing: {
+						type: 'integer',
+						minimum: 50,
+						maximum: 20000,
+						description:
+							'Optional maximum vertices per polygon ring or line path (50-20000) to simplify large geometries.',
 					},
 					toEditor: {
 						type: 'boolean',
@@ -1274,8 +1351,10 @@ export const geoStaticToolSchemas: Tool[] = [
 				'dataset (including features you never saw); you NEVER pass a feature/id list. Use this for ' +
 				'rule-shaped edits ("set reviewed=true on all ports", "fill missing labels"). ' +
 				'INTELLIGENCE mode (mode:"intelligence") is for per-feature values only YOU can compute ' +
-				'(e.g. translating each name): supply `field` + a `valuesById` map of { featureId: value }. ' +
-				'It is CAPPED at 100 edits per call — extra ids are reported and you rerun with the rest; ' +
+				'(e.g. translating names or tagging multiple fields per feature): supply EITHER single-field ' +
+				'`field` + `valuesById` ({ featureId: value }) OR multi-field `propertiesById` ' +
+				'({ featureId: { name, category, description, ... } }) to merge multiple properties per feature in ONE call. ' +
+				'It is CAPPED at 100 features per call — extra ids are reported and you rerun with the rest; ' +
 				'unknown ids are skipped and counted. Every edit passes through the diff/preview safety gate.',
 			parameters: {
 				type: 'object',
@@ -1284,7 +1363,7 @@ export const geoStaticToolSchemas: Tool[] = [
 						type: 'string',
 						enum: ['declarative', 'intelligence'],
 						description:
-							'declarative = predicate + ops over ALL matching features (unbounded); intelligence = explicit id→value map (capped at 100).',
+							'declarative = predicate + ops over ALL matching features (unbounded); intelligence = explicit per-feature map via { field, valuesById } or multi-field { propertiesById } (capped at 100 features).',
 					},
 					predicate: {
 						type: 'object',
@@ -1350,13 +1429,22 @@ export const geoStaticToolSchemas: Tool[] = [
 					field: {
 						type: 'string',
 						description:
-							'INTELLIGENCE only. The single property key each value in `valuesById` is written to.',
+							'INTELLIGENCE only (single-field). The single property key each value in `valuesById` is written to. Omit when using `propertiesById`.',
 					},
 					valuesById: {
 						type: 'object',
 						description:
-							'INTELLIGENCE only. A map of { featureId: value }. Capped at 100 per call; unknown ids are skipped and counted; the remainder is reported so you can rerun.',
+							'INTELLIGENCE only (single-field). A map of { featureId: value } paired with `field`. Capped at 100 features per call; unknown ids are skipped and counted; the remainder is reported so you can rerun.',
 						additionalProperties: true,
+					},
+					propertiesById: {
+						type: 'object',
+						description:
+							'INTELLIGENCE only (multi-field). A map of { featureId: { propertyKey: value, ... } } merging multiple properties (e.g. name, category, description) per feature in one call. Alternative to `field` + `valuesById`; capped at 100 features per call; unknown ids are skipped and counted; the remainder is reported so you can rerun.',
+						additionalProperties: {
+							type: 'object',
+							additionalProperties: true,
+						},
 					},
 				},
 			},
@@ -1439,7 +1527,8 @@ export const geoStaticToolSchemas: Tool[] = [
 				'Style keys MUST be canonical: color, fillColor, strokeColor, fillOpacity, strokeOpacity, ' +
 				'strokeWidth, lineDash (`solid`, `dashed`, or `dotted` only), radius, label, displayIcon. `label` is literal display text only: never pass ' +
 				'`{name}` or another template, and omit labels on dense bulk results. For Point icons, displayIcon must be a bundled ' +
-				'Lucide id such as `lucide:tree-pine` or `lucide:anchor` (never a URL). On Points, `color` is the backing-disc fill (`fillColor` is accepted as an alias), `strokeColor` is the outer ring, and the glyph color is chosen automatically for contrast. ' +
+				`Lucide id such as \`lucide:tree-pine\` or \`lucide:anchor\` (never a URL). Allowed bundled displayIcon ids: ${BUNDLED_DISPLAY_ICON_IDS.join(', ')}. ` +
+				'On Points, `color` is the backing-disc fill (`fillColor` is accepted as an alias), `strokeColor` is the outer ring, and the glyph color is chosen automatically for contrast. ' +
 				'For semantic POI maps, use displayIcon on every Point category rather than leaving plain dots. ' +
 				'Aliases fill/stroke/width/opacity are accepted. An unknown key ' +
 				'is rejected so you can correct it. Styles persist as plain properties and survive save/reload. ' +
@@ -1494,7 +1583,8 @@ export const geoStaticToolSchemas: Tool[] = [
 								style: {
 									type: 'object',
 									description:
-										'Canonical style keys: color, fillColor, strokeColor, fillOpacity, strokeOpacity, strokeWidth, lineDash (`solid`, `dashed`, or `dotted` only), radius, label, displayIcon (`lucide:<name>` for Point features). For Points, color is the backing-disc fill and fillColor is accepted as its alias; glyph contrast is automatic. `label` is literal text, not a `{name}` template; omit it for dense results.',
+										'Canonical style keys: color, fillColor, strokeColor, fillOpacity, strokeOpacity, strokeWidth, lineDash (`solid`, `dashed`, or `dotted` only), arrowStart, arrowEnd, radius, label, displayIcon (`lucide:<name>` from the enumerated allowlist for Point features). For Points, color is the backing-disc fill and fillColor is accepted as its alias; glyph contrast is automatic. `label` is literal text, not a `{name}` template; omit it for dense results.',
+									properties: STYLE_BAG_PROPERTIES,
 									additionalProperties: true,
 								},
 							},
@@ -1509,7 +1599,8 @@ export const geoStaticToolSchemas: Tool[] = [
 							style: {
 								type: 'object',
 								description:
-									'Canonical style keys (same set as a bucket style, including lineDash as `solid`, `dashed`, or `dotted`, and displayIcon as `lucide:<name>`). Labels are literal text only and should be omitted for dense results.',
+									'Canonical style keys (same set as a bucket style, including lineDash as `solid`, `dashed`, or `dotted`, and displayIcon as a bundled `lucide:<name>` id). Labels are literal text only and should be omitted for dense results.',
+								properties: STYLE_BAG_PROPERTIES,
 								additionalProperties: true,
 							},
 						},

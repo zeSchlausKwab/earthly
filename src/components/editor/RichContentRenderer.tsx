@@ -105,6 +105,10 @@ interface TableBlock {
 	rows: InlineToken[][][]
 }
 
+interface ThematicBreakBlock {
+	type: 'thematic-break'
+}
+
 type ContentBlock =
 	| ParagraphBlock
 	| HeadingBlock
@@ -114,6 +118,7 @@ type ContentBlock =
 	| StoryViewContentBlock
 	| MediaBlock
 	| TableBlock
+	| ThematicBreakBlock
 
 const IMAGE_EXTENSIONS = /\.(jpg|jpeg|png|gif|webp|svg|avif)(\?.*)?$/i
 const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|m4v)(\?.*)?$/i
@@ -132,8 +137,205 @@ const MEDIA_LINE_PATTERN = /^(https?:\/\/[^\s<>"{}|\\^`[\]]+)$/i
 const LABELED_MEDIA_PATTERN = /^(image|video|media)\s*:\s*(https?:\/\/[^\s<>"{}|\\^`[\]]+)\s*$/i
 const MEDIA_LABEL_ONLY_PATTERN = /^(image|video|media)\s*:\s*$/i
 const MARKDOWN_IMAGE_PATTERN = /^!\[([^\]]*)\]\((https?:\/\/[^\s<>"{}|\\^`()[\]]+)\)\s*$/i
-const TOKEN_PATTERN =
-	/(?<localLink>\[(?<localLabel>[^\]]+)\]\((?<localLinkAddress>earthly-draft:[a-zA-Z0-9_%~-]+)(?:#(?<localLinkFeatureId>[a-zA-Z0-9_%~-]+))?\))|(?<localMention>(?<localAddress>earthly-draft:[a-zA-Z0-9_%~-]+)(?:#(?<localFeatureId>[a-zA-Z0-9_%~-]+))?)|(?<mentionLink>\[(?<mentionLinkLabel>[^\]]+)\]\(nostr:(?<mentionLinkAddress>naddr1[a-z0-9]+)(?:#(?<mentionLinkFeatureId>[a-zA-Z0-9_%~-]+))?\))|(?<spatial>geo:[+-]?(?:\d+(?:\.\d+)?|\.\d+),[+-]?(?:\d+(?:\.\d+)?|\.\d+)|https?:\/\/(?:www\.)?openstreetmap\.org\/(?:node|way|relation)\/\d+\/?)|(?<link>\[(?<linkLabel>[^\]]+)\]\((?<linkUrl>https?:\/\/[^\s)]+)\))|(?<mention>nostr:(?<mentionAddress>naddr1[a-z0-9]+)(?:#(?<mentionFeatureId>[a-zA-Z0-9_%~-]+))?)|(?<url>https?:\/\/[^\s<>"{}|\\^`[\]]+)|(?<code>`[^`]+`)|(?<strong>\*\*[^*]+\*\*)|(?<emphasis>\*[^*\n]+\*)/gi
+const THEMATIC_BREAK_PATTERN = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/
+const ATOMIC_INLINE_TOKEN_PATTERN =
+	/(?<localLink>\[(?<localLabel>[^\]]+)\]\((?<localLinkAddress>earthly-draft:[a-zA-Z0-9_%~-]+)(?:#(?<localLinkFeatureId>[a-zA-Z0-9_%~-]+))?\))|(?<localMention>(?<localAddress>earthly-draft:[a-zA-Z0-9_%~-]+)(?:#(?<localFeatureId>[a-zA-Z0-9_%~-]+))?)|(?<mentionLink>\[(?<mentionLinkLabel>[^\]]+)\]\(nostr:(?<mentionLinkAddress>naddr1[a-z0-9]+)(?:#(?<mentionLinkFeatureId>[a-zA-Z0-9_%~-]+))?\))|(?<spatial>geo:[+-]?(?:\d+(?:\.\d+)?|\.\d+),[+-]?(?:\d+(?:\.\d+)?|\.\d+)|https?:\/\/(?:www\.)?openstreetmap\.org\/(?:node|way|relation)\/\d+\/?)|(?<link>\[(?<linkLabel>[^\]]+)\]\((?<linkUrl>https?:\/\/[^\s)]+)\))|(?<mention>nostr:(?<mentionAddress>naddr1[a-z0-9]+)(?:#(?<mentionFeatureId>[a-zA-Z0-9_%~-]+))?)|(?<url>https?:\/\/[^\s<>"{}|\\^`[\]]+)|(?<code>`[^`]+`)/gi
+
+type InlineNode =
+	| { kind: 'token'; token: InlineToken }
+	| {
+			kind: 'delim'
+			char: '*' | '_'
+			length: number
+			origLength: number
+			canOpen: boolean
+			canClose: boolean
+	  }
+
+const WHITESPACE_CHAR = /\s/u
+const PUNCTUATION_CHAR = /[\p{P}\p{S}]/u
+
+function isWhitespaceChar(char: string | undefined): boolean {
+	return char === undefined || WHITESPACE_CHAR.test(char)
+}
+
+function isPunctuationChar(char: string | undefined): boolean {
+	return char !== undefined && PUNCTUATION_CHAR.test(char)
+}
+
+function classifyDelimiterRun(
+	char: '*' | '_',
+	before: string | undefined,
+	after: string | undefined,
+): { canOpen: boolean; canClose: boolean } {
+	const beforeWs = isWhitespaceChar(before)
+	const afterWs = isWhitespaceChar(after)
+	const beforePunct = isPunctuationChar(before)
+	const afterPunct = isPunctuationChar(after)
+
+	const leftFlanking = !afterWs && (!afterPunct || beforeWs || beforePunct)
+	const rightFlanking = !beforeWs && (!beforePunct || afterWs || afterPunct)
+
+	if (char === '_') {
+		return {
+			canOpen: leftFlanking && (!rightFlanking || beforePunct),
+			canClose: rightFlanking && (!leftFlanking || afterPunct),
+		}
+	}
+
+	return {
+		canOpen: leftFlanking,
+		canClose: rightFlanking,
+	}
+}
+
+function pushTextWithDelimiters(
+	nodes: InlineNode[],
+	fullText: string,
+	segmentStart: number,
+	segmentEnd: number,
+): void {
+	let textBuffer = ''
+	const flushText = () => {
+		if (!textBuffer) return
+		nodes.push({ kind: 'token', token: { type: 'text', value: textBuffer } })
+		textBuffer = ''
+	}
+
+	let index = segmentStart
+	while (index < segmentEnd) {
+		const ch = fullText[index]
+		if (ch === '\\' && index + 1 < segmentEnd) {
+			const next = fullText[index + 1]
+			if (next === '*' || next === '_') {
+				textBuffer += next
+				index += 2
+				continue
+			}
+		}
+		if (ch === '*' || ch === '_') {
+			let runEnd = index + 1
+			while (runEnd < segmentEnd && fullText[runEnd] === ch) {
+				runEnd += 1
+			}
+			const before = index > 0 ? fullText[index - 1] : undefined
+			const after = runEnd < fullText.length ? fullText[runEnd] : undefined
+			const { canOpen, canClose } = classifyDelimiterRun(ch, before, after)
+			if (canOpen || canClose) {
+				flushText()
+				const length = runEnd - index
+				nodes.push({
+					kind: 'delim',
+					char: ch,
+					length,
+					origLength: length,
+					canOpen,
+					canClose,
+				})
+			} else {
+				textBuffer += fullText.slice(index, runEnd)
+			}
+			index = runEnd
+			continue
+		}
+		textBuffer += ch
+		index += 1
+	}
+
+	flushText()
+}
+
+function toPlainToken(node: InlineNode): InlineToken {
+	if (node.kind === 'token') return node.token
+	return { type: 'text', value: node.char.repeat(node.length) }
+}
+
+function mergeAdjacentTextTokens(tokens: InlineToken[]): InlineToken[] {
+	const merged: InlineToken[] = []
+	for (const token of tokens) {
+		const prev = merged.at(-1)
+		if (token.type === 'text' && prev?.type === 'text') {
+			prev.value += token.value
+		} else {
+			merged.push(token)
+		}
+	}
+	return merged
+}
+
+function resolveEmphasisNodes(nodes: InlineNode[]): InlineToken[] {
+	const working = [...nodes]
+	let closerIndex = 0
+
+	while (closerIndex < working.length) {
+		const closer = working[closerIndex]
+		if (closer?.kind !== 'delim' || !closer.canClose || closer.length === 0) {
+			closerIndex += 1
+			continue
+		}
+
+		let openerIndex = -1
+		for (let candidateIndex = closerIndex - 1; candidateIndex >= 0; candidateIndex -= 1) {
+			const candidate = working[candidateIndex]
+			if (
+				candidate?.kind !== 'delim' ||
+				!candidate.canOpen ||
+				candidate.length === 0 ||
+				candidate.char !== closer.char
+			) {
+				continue
+			}
+			// CommonMark rules 9 & 10: when either run can both open and close,
+			// the sum of original lengths cannot be a multiple of 3 unless both are.
+			if (
+				(candidate.canClose || closer.canOpen) &&
+				(candidate.origLength + closer.origLength) % 3 === 0 &&
+				(candidate.origLength % 3 !== 0 || closer.origLength % 3 !== 0)
+			) {
+				continue
+			}
+			openerIndex = candidateIndex
+			break
+		}
+
+		if (openerIndex === -1) {
+			if (!closer.canOpen) {
+				working[closerIndex] = { kind: 'token', token: toPlainToken(closer) }
+			}
+			closerIndex += 1
+			continue
+		}
+
+		const opener = working[openerIndex]
+		if (opener?.kind !== 'delim') {
+			closerIndex += 1
+			continue
+		}
+
+		const useDelims = opener.length >= 2 && closer.length >= 2 ? 2 : 1
+		opener.length -= useDelims
+		closer.length -= useDelims
+
+		const innerNodes = working.slice(openerIndex + 1, closerIndex)
+		const children = mergeAdjacentTextTokens(innerNodes.map(toPlainToken))
+		const wrappedToken: InlineToken = {
+			type: useDelims === 2 ? 'strong' : 'emphasis',
+			value: children.map((child) => child.value).join(''),
+			children,
+		}
+
+		const replacement: InlineNode[] = []
+		if (opener.length > 0) replacement.push(opener)
+		replacement.push({ kind: 'token', token: wrappedToken })
+		if (closer.length > 0) replacement.push(closer)
+
+		working.splice(openerIndex, closerIndex - openerIndex + 1, ...replacement)
+		closerIndex =
+			closer.length > 0 ? openerIndex + replacement.length - 1 : openerIndex + replacement.length
+	}
+
+	return mergeAdjacentTextTokens(working.map(toPlainToken))
+}
 
 function detectMediaType(url: string): 'image' | 'video' | 'youtube' | 'link' {
 	for (const pattern of YOUTUBE_PATTERNS) {
@@ -187,9 +389,9 @@ export function parseInlineTokens(
 ): InlineToken[] {
 	if (!text) return []
 
-	const tokens: InlineToken[] = []
+	const nodes: InlineNode[] = []
 	let cursor = 0
-	const matches = Array.from(text.matchAll(TOKEN_PATTERN))
+	const matches = Array.from(text.matchAll(ATOMIC_INLINE_TOKEN_PATTERN))
 
 	for (const match of matches) {
 		const matchedValue = match[0]
@@ -197,11 +399,10 @@ export function parseInlineTokens(
 		const groups = match.groups ?? {}
 
 		if (match.index > cursor) {
-			tokens.push({
-				type: 'text',
-				value: text.slice(cursor, match.index),
-			})
+			pushTextWithDelimiters(nodes, text, cursor, match.index)
 		}
+
+		let consumedLength = matchedValue.length
 
 		if (groups.localLink || groups.localMention) {
 			const address = groups.localLinkAddress ?? groups.localAddress!
@@ -213,15 +414,18 @@ export function parseInlineTokens(
 				(rawFeatureId && !featureId) ||
 				(match.index > 0 && text[match.index - 1] === '\\')
 			) {
-				tokens.push({ type: 'text', value: matchedValue })
+				nodes.push({ kind: 'token', token: { type: 'text', value: matchedValue } })
 			} else {
 				const label = resolveMentionLabel(address, featureId, availableFeatures)
-				tokens.push({
-					type: 'mention',
-					value: matchedValue,
-					address,
-					featureId,
-					displayName: groups.localLabel ?? (label === 'Reference' ? 'Local Map draft' : label),
+				nodes.push({
+					kind: 'token',
+					token: {
+						type: 'mention',
+						value: matchedValue,
+						address,
+						featureId,
+						displayName: groups.localLabel ?? (label === 'Reference' ? 'Local Map draft' : label),
+					},
 				})
 			}
 		} else if (groups.mentionLink && groups.mentionLinkAddress) {
@@ -235,47 +439,65 @@ export function parseInlineTokens(
 				label && !/^nostr:naddr1/i.test(label)
 					? label
 					: resolveMentionLabel(address, featureId, availableFeatures)
-			tokens.push({
-				type: 'mention',
-				value: matchedValue,
-				address,
-				featureId,
-				displayName,
+			nodes.push({
+				kind: 'token',
+				token: {
+					type: 'mention',
+					value: matchedValue,
+					address,
+					featureId,
+					displayName,
+				},
 			})
 		} else if (groups.spatial) {
 			const reference = parseGeoReference(groups.spatial)
 			if (reference) {
-				tokens.push({
-					type: 'mention',
-					value: matchedValue,
-					address: stringifyGeoReference(reference),
-					displayName: geoReferenceLabel(reference),
+				nodes.push({
+					kind: 'token',
+					token: {
+						type: 'mention',
+						value: matchedValue,
+						address: stringifyGeoReference(reference),
+						displayName: geoReferenceLabel(reference),
+					},
 				})
 			}
 		} else if (groups.link && groups.linkUrl) {
-			tokens.push({
-				type: 'link',
-				value: groups.linkLabel ?? groups.link,
-				url: groups.linkUrl,
+			nodes.push({
+				kind: 'token',
+				token: {
+					type: 'link',
+					value: groups.linkLabel ?? groups.link,
+					url: groups.linkUrl,
+				},
 			})
 		} else if (groups.mention && groups.mentionAddress) {
 			const address = groups.mentionAddress
 			const featureId = groups.mentionFeatureId
 				? (decodeNostrFeatureId(groups.mentionFeatureId) ?? undefined)
 				: undefined
-			tokens.push({
-				type: 'mention',
-				value: matchedValue,
-				address,
-				featureId,
-				displayName: resolveMentionLabel(address, featureId, availableFeatures),
+			nodes.push({
+				kind: 'token',
+				token: {
+					type: 'mention',
+					value: matchedValue,
+					address,
+					featureId,
+					displayName: resolveMentionLabel(address, featureId, availableFeatures),
+				},
 			})
 		} else if (groups.url) {
-			const cleanUrl = groups.url.replace(/[.,;:!?)]+$/, '')
-			tokens.push({
-				type: 'link',
-				value: cleanUrl,
-				url: cleanUrl,
+			// Leave trailing sentence punctuation and emphasis delimiters in the stream so
+			// wrapped bare URLs like **https://example.com/x**. close cleanly.
+			const cleanUrl = groups.url.replace(/[.,;:!?)*_]+$/, '')
+			consumedLength = cleanUrl.length
+			nodes.push({
+				kind: 'token',
+				token: {
+					type: 'link',
+					value: cleanUrl,
+					url: cleanUrl,
+				},
 			})
 		} else if (groups.code) {
 			const codeValue = groups.code.slice(1, -1)
@@ -293,49 +515,38 @@ export function parseInlineTokens(
 						: stringifyGeoReference(parsedCodeReference)
 				const featureId =
 					parsedCodeReference.kind === 'nostr' ? parsedCodeReference.featureId : undefined
-				tokens.push({
-					type: 'mention',
-					value: matchedValue,
-					address,
-					featureId,
-					displayName:
-						parsedCodeReference.kind === 'nostr'
-							? resolveMentionLabel(address, featureId, availableFeatures)
-							: geoReferenceLabel(parsedCodeReference),
+				nodes.push({
+					kind: 'token',
+					token: {
+						type: 'mention',
+						value: matchedValue,
+						address,
+						featureId,
+						displayName:
+							parsedCodeReference.kind === 'nostr'
+								? resolveMentionLabel(address, featureId, availableFeatures)
+								: geoReferenceLabel(parsedCodeReference),
+					},
 				})
 			} else {
-				tokens.push({
-					type: 'code',
-					value: codeValue,
+				nodes.push({
+					kind: 'token',
+					token: {
+						type: 'code',
+						value: codeValue,
+					},
 				})
 			}
-		} else if (groups.strong) {
-			const inner = groups.strong.slice(2, -2)
-			tokens.push({
-				type: 'strong',
-				value: inner,
-				children: parseInlineTokens(inner, availableFeatures),
-			})
-		} else if (groups.emphasis) {
-			const inner = groups.emphasis.slice(1, -1)
-			tokens.push({
-				type: 'emphasis',
-				value: inner,
-				children: parseInlineTokens(inner, availableFeatures),
-			})
 		}
 
-		cursor = match.index + matchedValue.length
+		cursor = match.index + consumedLength
 	}
 
 	if (cursor < text.length) {
-		tokens.push({
-			type: 'text',
-			value: text.slice(cursor),
-		})
+		pushTextWithDelimiters(nodes, text, cursor, text.length)
 	}
 
-	return tokens
+	return resolveEmphasisNodes(nodes)
 }
 
 function pushParagraph(
@@ -539,6 +750,13 @@ function parseContent(text: string, availableFeatures: GeoFeatureItem[]): Conten
 			continue
 		}
 
+		if (THEMATIC_BREAK_PATTERN.test(trimmedLine)) {
+			pushParagraph(paragraphLines, blocks, availableFeatures)
+			flushList()
+			blocks.push({ type: 'thematic-break' })
+			continue
+		}
+
 		const orderedListMatch = trimmedLine.match(/^\d+\.\s+(.+)$/)
 		const unorderedListMatch = trimmedLine.match(/^[-*]\s+(.+)$/)
 		const listItemText = orderedListMatch?.[1] ?? unorderedListMatch?.[1]
@@ -584,10 +802,11 @@ type MentionCallbacks = Pick<
 	'onMentionVisibilityToggle' | 'onMentionZoomTo' | 'isMentionVisible'
 >
 
-function renderInlineToken(token: InlineToken, callbacks: MentionCallbacks) {
+function renderInlineToken(token: InlineToken, callbacks: MentionCallbacks, index: number) {
+	const key = `${tokenKey(token)}:${index}`
 	if (token.type === 'text') {
 		return (
-			<span key={tokenKey(token)} className="whitespace-pre-wrap break-words">
+			<span key={key} className="whitespace-pre-wrap break-words">
 				{token.value}
 			</span>
 		)
@@ -595,7 +814,7 @@ function renderInlineToken(token: InlineToken, callbacks: MentionCallbacks) {
 
 	if (token.type === 'strong') {
 		return (
-			<strong key={tokenKey(token)} className="font-semibold text-foreground">
+			<strong key={key} className="font-semibold text-foreground">
 				{token.children?.length ? renderInlineTokens(token.children, callbacks) : token.value}
 			</strong>
 		)
@@ -603,7 +822,7 @@ function renderInlineToken(token: InlineToken, callbacks: MentionCallbacks) {
 
 	if (token.type === 'emphasis') {
 		return (
-			<em key={tokenKey(token)} className="italic">
+			<em key={key} className="italic">
 				{token.children?.length ? renderInlineTokens(token.children, callbacks) : token.value}
 			</em>
 		)
@@ -612,7 +831,7 @@ function renderInlineToken(token: InlineToken, callbacks: MentionCallbacks) {
 	if (token.type === 'code') {
 		return (
 			<code
-				key={tokenKey(token)}
+				key={key}
 				className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.9em] text-foreground"
 			>
 				{token.value}
@@ -623,7 +842,7 @@ function renderInlineToken(token: InlineToken, callbacks: MentionCallbacks) {
 	if (token.type === 'link') {
 		return (
 			<a
-				key={tokenKey(token)}
+				key={key}
 				href={token.url}
 				target="_blank"
 				rel="noopener noreferrer"
@@ -636,7 +855,7 @@ function renderInlineToken(token: InlineToken, callbacks: MentionCallbacks) {
 	}
 
 	if (token.type === 'mention') {
-		return <GeoMentionChip key={tokenKey(token)} token={token} {...callbacks} />
+		return <GeoMentionChip key={key} token={token} {...callbacks} />
 	}
 	return null
 }
@@ -822,7 +1041,7 @@ function renderMediaBlock(
 }
 
 function renderInlineTokens(tokens: InlineToken[], callbacks: MentionCallbacks) {
-	return tokens.map((token) => renderInlineToken(token, callbacks))
+	return tokens.map((token, index) => renderInlineToken(token, callbacks, index))
 }
 
 function storyViewSummary(view: StoryViewBlockV1): string {
@@ -1025,6 +1244,16 @@ export function RichContentRenderer({
 								</li>
 							))}
 						</ListTag>
+					)
+				}
+
+				if (block.type === 'thematic-break') {
+					return (
+						<hr
+							// biome-ignore lint/suspicious/noArrayIndexKey: Markdown blocks are positional in the immutable source text.
+							key={`thematic-break-${index}`}
+							className="my-4 border-0 border-t border-border"
+						/>
 					)
 				}
 

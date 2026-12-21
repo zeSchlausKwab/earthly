@@ -18,6 +18,7 @@ interface WebMcpState {
 	toolCount: number
 	error: string | null
 	panelOpen: boolean
+	setPanelOpen: (open: boolean) => void
 	activities: AgentActivity[]
 	setEnabled: (enabled: boolean) => void
 }
@@ -75,6 +76,7 @@ export function createWebMcpStore(storage: PreferencesStorage | null = browserSt
 		toolCount: 0,
 		error: null,
 		panelOpen: false,
+		setPanelOpen: (panelOpen) => set({ panelOpen }),
 		activities: [],
 		setEnabled: (enabled) => {
 			set({ enabled, error: null })

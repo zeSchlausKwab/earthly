@@ -1,4 +1,6 @@
+import Ajv from 'ajv'
 import { describe, expect, it } from 'bun:test'
+import { BUNDLED_DISPLAY_ICON_IDS } from '@/features/geo-editor/icons/displayIcon'
 import { schemaFor } from './schemas'
 import { TO_EDITOR_COMPATIBLE_TOOLS } from './types'
 
@@ -138,5 +140,108 @@ describe('map snapshot tool description', () => {
 		expect(description).toMatch(
 			/once after the complete render.+once after a consolidated correction/,
 		)
+	})
+})
+
+describe('query_geography geometry simplification parameters (Gap #2b)', () => {
+	it('exposes optional integer maxPointsPerRing (50..20000) and coordinatePrecision (3..7)', () => {
+		const tool = schemaFor('query_geography')
+		const props = tool.function.parameters.properties
+		expect(props.maxPointsPerRing).toMatchObject({
+			type: 'integer',
+			minimum: 50,
+			maximum: 20000,
+		})
+		expect(props.coordinatePrecision).toMatchObject({
+			type: 'integer',
+			minimum: 3,
+			maximum: 7,
+		})
+		expect(tool.function.parameters.required ?? []).not.toContain('maxPointsPerRing')
+		expect(tool.function.parameters.required ?? []).not.toContain('coordinatePrecision')
+
+		const ajv = new Ajv({ strict: false, allowUnionTypes: true })
+		const validate = ajv.compile(tool.function.parameters)
+		expect(
+			validate({
+				ids: ['overture:admin:1'],
+				maxPointsPerRing: 1500,
+				coordinatePrecision: 5,
+				toEditor: true,
+			}),
+		).toBe(true)
+		expect(validate({ ids: ['overture:admin:1'], maxPointsPerRing: 49 })).toBe(false)
+		expect(validate({ ids: ['overture:admin:1'], maxPointsPerRing: 20001 })).toBe(false)
+		expect(validate({ ids: ['overture:admin:1'], maxPointsPerRing: 500.5 })).toBe(false)
+		expect(validate({ ids: ['overture:admin:1'], coordinatePrecision: 2 })).toBe(false)
+		expect(validate({ ids: ['overture:admin:1'], coordinatePrecision: 8 })).toBe(false)
+	})
+})
+
+describe('style_by_attribute bundled displayIcon discoverability (Gap #4)', () => {
+	it('exposes the full BUNDLED_DISPLAY_ICON_IDS allowlist in bucket/fallback schemas and description', () => {
+		const tool = schemaFor('style_by_attribute')
+		const bucketStyle = tool.function.parameters.properties.buckets?.items?.properties?.style
+		const fallbackStyle = tool.function.parameters.properties.fallback?.properties?.style
+
+		expect(bucketStyle?.properties?.displayIcon?.enum).toEqual(BUNDLED_DISPLAY_ICON_IDS)
+		expect(fallbackStyle?.properties?.displayIcon?.enum).toEqual(BUNDLED_DISPLAY_ICON_IDS)
+		expect(bucketStyle?.additionalProperties).toBe(true)
+		expect(fallbackStyle?.additionalProperties).toBe(true)
+
+		for (const iconId of BUNDLED_DISPLAY_ICON_IDS) {
+			expect(tool.function.description).toContain(iconId)
+		}
+
+		const ajv = new Ajv({ strict: false, allowUnionTypes: true })
+		const validate = ajv.compile(tool.function.parameters)
+		expect(
+			validate({
+				buckets: [
+					{
+						predicate: { all: [{ field: 'category', op: 'eq', value: 'port' }] },
+						style: { displayIcon: 'lucide:anchor', fill: '#1d4ed8' },
+					},
+				],
+			}),
+		).toBe(true)
+		expect(
+			validate({
+				buckets: [
+					{
+						predicate: { all: [{ field: 'category', op: 'eq', value: 'port' }] },
+						style: { displayIcon: 'lucide:not-bundled-icon' },
+					},
+				],
+			}),
+		).toBe(false)
+	})
+})
+
+describe('batch_edit_features multi-field intelligence schema (Gap #3)', () => {
+	it('exposes propertiesById alongside field/valuesById and validates cleanly with Ajv', () => {
+		const tool = schemaFor('batch_edit_features')
+		const props = tool.function.parameters.properties
+		expect(props.propertiesById).toMatchObject({
+			type: 'object',
+			additionalProperties: { type: 'object', additionalProperties: true },
+		})
+
+		const ajv = new Ajv({ strict: false, allowUnionTypes: true })
+		const validate = ajv.compile(tool.function.parameters)
+		expect(
+			validate({
+				mode: 'intelligence',
+				propertiesById: {
+					'feat-1': { name: 'Harbor', category: 'port', description: 'Deep water port' },
+				},
+			}),
+		).toBe(true)
+		expect(
+			validate({
+				mode: 'intelligence',
+				propertiesById: { 'feat-1': 'not-an-object' },
+			}),
+		).toBe(false)
 	})
 })

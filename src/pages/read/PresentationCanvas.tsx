@@ -23,8 +23,12 @@ import {
 	type MapDisplayCalloutMode,
 	type MapDisplayTheme,
 } from '@/features/geo-editor/components/map'
+import type { MapSource } from '@/features/geo-editor/components/map/types'
 import type { EditorFeature } from '@/features/geo-editor/core/types'
-import { usePresentationCamera } from '@/features/geo-editor/hooks/usePresentationCamera'
+import {
+	exactPresentationBounds,
+	usePresentationCamera,
+} from '@/features/geo-editor/hooks/usePresentationCamera'
 import { usePresentationMapLayers } from '@/features/geo-editor/hooks/usePresentationMapLayers'
 import {
 	presentationGeometryChoiceId,
@@ -131,6 +135,37 @@ export function presentationFitCollection(
 	}
 }
 
+/**
+ * Seed MapLibre's initial viewport directly from the figure/Story camera (or
+ * the fit collection's center) so basemap tiles load for the target region on
+ * frame 0 instead of fetching stale workspace tiles and aborting after style.load.
+ */
+export function resolvePresentationInitialViewport(
+	camera: import('@/lib/map-presentation').MapPresentationCameraV1 | undefined,
+	fitFeatureCollection: FeatureCollection | undefined,
+): {
+	readonly center?: [number, number]
+	readonly zoom?: number
+	readonly bearing?: number
+	readonly pitch?: number
+} {
+	if (camera) {
+		return {
+			center: [camera.center[0], camera.center[1]],
+			zoom: camera.zoom,
+			bearing: camera.bearing ?? 0,
+			pitch: camera.pitch ?? 0,
+		}
+	}
+	const bounds = exactPresentationBounds(fitFeatureCollection)
+	if (bounds) {
+		return {
+			center: [(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2],
+		}
+	}
+	return {}
+}
+
 /** Collapse duplicate style-sublayer hits, but retain each authored instance. */
 export function collectPresentationCanvasGeometryChoices(
 	features: readonly Feature<Geometry>[],
@@ -193,6 +228,8 @@ export interface PresentationCanvasProps {
 	readonly compact?: boolean
 	readonly showControls?: boolean
 	readonly showCallouts?: boolean
+	readonly mapSource?: MapSource
+	readonly persistViewport?: boolean
 	readonly className?: string
 	readonly ariaLabel?: string
 	readonly overlay?: ReactNode
@@ -213,6 +250,8 @@ export function PresentationCanvas({
 	compact = false,
 	showControls,
 	showCallouts,
+	mapSource,
+	persistViewport = false,
 	className = '',
 	ariaLabel = compact ? 'Story figure map' : 'Story map',
 	overlay,
@@ -223,6 +262,7 @@ export function PresentationCanvas({
 	const calloutsVisible = showCallouts ?? !compact
 	const internalContainerRef = useRef<HTMLDivElement>(null)
 	const popupContainerRef = containerRef ?? internalContainerRef
+	const loadedMapRef = useRef<maplibregl.Map | null>(null)
 	const [mounted, setMounted] = useState(false)
 	const [featurePopup, setFeaturePopup] = useState<FeaturePopupData | null>(null)
 	const [geometryChoice, setGeometryChoice] =
@@ -249,6 +289,10 @@ export function PresentationCanvas({
 		[visibleCalloutDatasets],
 	)
 	const fitFeatureCollection = useMemo(() => presentationFitCollection(layers), [layers])
+	const initialViewport = useMemo(
+		() => resolvePresentationInitialViewport(camera, fitFeatureCollection),
+		[camera, fitFeatureCollection],
+	)
 	usePresentationCamera({
 		mapRef,
 		mounted,
@@ -262,6 +306,31 @@ export function PresentationCanvas({
 			fitMaxZoom: compact ? 14 : 16,
 		},
 	})
+
+	useEffect(() => {
+		return () => {
+			if (loadedMapRef.current && mapRef.current === loadedMapRef.current) {
+				mapRef.current = null
+			}
+			loadedMapRef.current = null
+		}
+	}, [mapRef])
+
+	useEffect(() => {
+		if (!mounted || typeof ResizeObserver === 'undefined') return
+		const container = popupContainerRef.current
+		const map = mapRef.current
+		if (!container || !map) return
+		const observer = new ResizeObserver(() => {
+			try {
+				map.resize()
+			} catch {
+				// Map may already be removed.
+			}
+		})
+		observer.observe(container)
+		return () => observer.disconnect()
+	}, [mapRef, mounted, popupContainerRef])
 
 	useEffect(() => {
 		onMapReadyChange?.(mounted && ready)
@@ -356,6 +425,12 @@ export function PresentationCanvas({
 		>
 			<GeoEditorMap
 				className="h-full w-full"
+				mapSource={mapSource}
+				center={initialViewport.center}
+				zoom={initialViewport.zoom}
+				bearing={initialViewport.bearing}
+				pitch={initialViewport.pitch}
+				persistViewport={persistViewport}
 				showControls={controlsVisible}
 				showBackgroundControl={false}
 				showFullscreen={false}
@@ -378,6 +453,7 @@ export function PresentationCanvas({
 					) : undefined
 				}
 				onLoad={(map) => {
+					loadedMapRef.current = map
 					mapRef.current = map
 					setMounted(true)
 				}}

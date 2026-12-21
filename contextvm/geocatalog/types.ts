@@ -115,6 +115,8 @@ export interface GeoCatalogQueryRequest {
 	radiusMeters?: number
 	limit?: number
 	includeGeometry?: boolean
+	maxPointsPerRing?: number
+	coordinatePrecision?: number
 }
 
 export interface GeoCatalogTextRelaxationDiagnostic {

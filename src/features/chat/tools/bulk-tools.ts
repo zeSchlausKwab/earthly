@@ -328,6 +328,77 @@ function applyDeclarativeOps(
 	return next
 }
 
+/** Structural equality for JSON-like property values to avoid no-op writes. */
+function jsonValuesEqual(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true
+	if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return false
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+		return a.every((item, idx) => jsonValuesEqual(item, b[idx]))
+	}
+	const aObj = a as Record<string, unknown>
+	const bObj = b as Record<string, unknown>
+	const aKeys = Object.keys(aObj)
+	const bKeys = Object.keys(bObj)
+	if (aKeys.length !== bKeys.length) return false
+	return aKeys.every((key) => Object.hasOwn(bObj, key) && jsonValuesEqual(aObj[key], bObj[key]))
+}
+
+/**
+ * Validate and normalize `batch_edit_features(mode="intelligence")` inputs into
+ * `[featureId, propertyPatch]` pairs. Accepts EITHER single-field `{ field, valuesById }`
+ * OR multi-field `{ propertiesById }` (never both). Validates every entry up front
+ * so malformed payloads fail fast with zero partial mutation (V5).
+ */
+function parseIntelligencePatches(
+	args: Record<string, unknown>,
+): Array<[string, Record<string, unknown>]> {
+	const hasPropertiesById = args.propertiesById !== undefined
+	const hasSingleField = args.valuesById !== undefined || args.field !== undefined
+
+	if (hasPropertiesById && hasSingleField) {
+		throw new Error(
+			'intelligence mode accepts either `{ field, valuesById }` or `{ propertiesById }`, not both',
+		)
+	}
+
+	if (hasPropertiesById) {
+		const propertiesById = args.propertiesById
+		if (
+			typeof propertiesById !== 'object' ||
+			propertiesById === null ||
+			Array.isArray(propertiesById)
+		) {
+			throw new Error(
+				'intelligence mode requires a `propertiesById` object of { featureId: { key: value } }',
+			)
+		}
+		return Object.entries(propertiesById as Record<string, unknown>).map(([id, rawPatch]) => {
+			if (typeof rawPatch !== 'object' || rawPatch === null || Array.isArray(rawPatch)) {
+				throw new Error(
+					`propertiesById['${id}'] must be a properties object of { key: value }`,
+				)
+			}
+			return [id, rawPatch as Record<string, unknown>]
+		})
+	}
+
+	const field = typeof args.field === 'string' ? args.field : ''
+	if (!field) {
+		throw new Error(
+			'intelligence mode requires either a string `field` with `valuesById`, or `propertiesById`',
+		)
+	}
+	const valuesById = args.valuesById
+	if (typeof valuesById !== 'object' || valuesById === null || Array.isArray(valuesById)) {
+		throw new Error('intelligence mode requires a `valuesById` object of { id: value }')
+	}
+	return Object.entries(valuesById as Record<string, unknown>).map(([id, value]) => [
+		id,
+		{ [field]: value },
+	])
+}
+
 /** One style bucket in `style_by_attribute` (predicate → forgiving style bag). */
 interface StyleBucket {
 	matches: (feature: EditorFeature) => boolean
@@ -446,7 +517,9 @@ export function registerBulkTools(register: (entry: ToolEntry) => void): void {
 			const editor = requireEditor()
 			// Mode is selected by `mode` (or inferred from which args are present).
 			const mode =
-				args.mode === 'intelligence' || (args.mode === undefined && args.valuesById !== undefined)
+				args.mode === 'intelligence' ||
+				(args.mode === undefined &&
+					(args.valuesById !== undefined || args.propertiesById !== undefined))
 					? 'intelligence'
 					: 'declarative'
 
@@ -456,14 +529,29 @@ export function registerBulkTools(register: (entry: ToolEntry) => void): void {
 				// touching EVERY matching id incl. ones the model never saw (Pitfall 1).
 				const scope = resolveSelectionScope(args.predicate)
 				const ops = parseDeclarativeOps(args.ops)
+				// Count pre-edit matches during the pass (re-evaluating the predicate
+				// after mutation under-counts or returns 0 when ops mutate a tested
+				// field, e.g. `role missing` → `set role`) and skip true no-op writes
+				// so untouched features are not falsely marked modified.
+				let matched = 0
+				const nextPropsById = new Map<string, Record<string, unknown>>()
 				const rule: FixAllRule = {
-					predicate: scope.matches,
+					predicate: (f) => {
+						if (!scope.matches(f)) return false
+						matched += 1
+						const currentProps = (f.properties ?? {}) as Record<string, unknown>
+						const nextProps = applyDeclarativeOps(currentProps, ops)
+						if (jsonValuesEqual(currentProps, nextProps)) return false
+						nextPropsById.set(f.id, nextProps)
+						return true
+					},
 					transform: (f) => ({
 						...f,
-						properties: applyDeclarativeOps(
-							(f.properties ?? {}) as Record<string, unknown>,
-							ops,
-						) as EditorFeature['properties'],
+						properties: (nextPropsById.get(f.id) ??
+							applyDeclarativeOps(
+								(f.properties ?? {}) as Record<string, unknown>,
+								ops,
+							)) as EditorFeature['properties'],
 					}),
 				}
 				const outcome = await gateBulkApply(
@@ -474,24 +562,17 @@ export function registerBulkTools(register: (entry: ToolEntry) => void): void {
 						runFixAllRule(editor, rule)
 					},
 				)
-				const matched = scope.filter(editor.getAllFeatures()).length
+				const cancelled = outcome.status === 'cancelled'
 				return {
 					mode,
-					cancelled: outcome.status === 'cancelled',
-					edited: outcome.diff.modified.length,
+					cancelled,
+					edited: cancelled ? 0 : outcome.diff.modified.length,
 					matched,
 				}
 			}
 
-			// INTELLIGENCE (D-04b/D-05): explicit id→value map, CAPPED, honest-report.
-			const field = typeof args.field === 'string' ? args.field : ''
-			if (!field) throw new Error('intelligence mode requires a string `field`')
-			const valuesById = args.valuesById
-			if (typeof valuesById !== 'object' || valuesById === null || Array.isArray(valuesById)) {
-				throw new Error('intelligence mode requires a `valuesById` object of { id: value }')
-			}
-
-			const entries = Object.entries(valuesById as Record<string, unknown>)
+			// INTELLIGENCE (D-04b/D-05): explicit id→value or id→properties map, CAPPED, honest-report.
+			const entries = parseIntelligencePatches(args)
 			const total = entries.length
 			// Validate ids against the FULL set; unknown ids are skipped-and-counted
 			// (never a crash — mirrors deleteFeatures filtering, T-05-03).
@@ -515,13 +596,13 @@ export function registerBulkTools(register: (entry: ToolEntry) => void): void {
 				'modify',
 				() => {
 					const authoring = createExecutionAuthoring(editor)
-					for (const [id, value] of capById) {
+					for (const [id, patch] of capById) {
 						const existing = editor.getFeature(id)
 						if (!existing) continue
 						authoring.modifyFeature(id, {
 							type: 'Feature',
 							geometry: existing.geometry,
-							properties: { ...(existing.properties ?? {}), [field]: value },
+							properties: { ...(existing.properties ?? {}), ...patch },
 						})
 					}
 				},

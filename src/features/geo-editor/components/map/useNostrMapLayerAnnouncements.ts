@@ -16,7 +16,12 @@ import {
 	writeCachedMapLayerSet,
 } from '@/lib/nostr/map-layer-set/cache'
 import { useEditorStore, type MapLayerState } from '../../store'
-import { getMirroredPmtiles, setPmworldState } from './pmtilesProtocols'
+import {
+	getMirroredPmtiles,
+	getPmworldMaxZoom,
+	hasPmworldAnnouncement,
+	setPmworldState,
+} from './pmtilesProtocols'
 import type { AnnouncementRecord, MapSource } from './types'
 
 /**
@@ -31,7 +36,9 @@ import type { AnnouncementRecord, MapSource } from './types'
  * Only does work when `mapSource.type === 'blossom'`; otherwise clears state.
  */
 export function useNostrMapLayerAnnouncements(mapSource: MapSource): number | null {
-	const [tileSourceMaxZoom, setTileSourceMaxZoom] = useState<number | null>(null)
+	const [tileSourceMaxZoom, setTileSourceMaxZoom] = useState<number | null>(() =>
+		mapSource.type === 'blossom' && hasPmworldAnnouncement() ? getPmworldMaxZoom() : null,
+	)
 
 	// IMPORTANT: pre-applesauce NDK required at least one filter; we always
 	// subscribe and only *use* the result when mapSource.type === 'blossom'.
@@ -98,10 +105,22 @@ export function useNostrMapLayerAnnouncements(mapSource: MapSource): number | nu
 		const { setMapLayers, setAnnouncementSource } = useEditorStore.getState()
 
 		if (mapSource.type !== 'blossom') {
-			setPmworldState({ announcement: null })
 			setTileSourceMaxZoom(null)
-			setMapLayers([])
-			setAnnouncementSource(null)
+			// Only clear shared Blossom tile state when the workspace itself left Blossom mode;
+			// secondary default-source canvases (such as Story figures) must not wipe active tiles.
+			if (useEditorStore.getState().mapSource.type !== 'blossom') {
+				setPmworldState({ announcement: null })
+				setMapLayers([])
+				setAnnouncementSource(null)
+			}
+			return
+		}
+
+		// A newly mounted secondary Blossom canvas (such as an inline Story figure)
+		// starts before its own timeline/deletion sync resolves. Reuse already-active
+		// shared pmworld state instead of wiping live tiles to null.
+		if (!payload && hasPmworldAnnouncement()) {
+			setTileSourceMaxZoom(getPmworldMaxZoom())
 			return
 		}
 
