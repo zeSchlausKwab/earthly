@@ -64,6 +64,30 @@
     {
       "slug": "tunnel57",
       "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:RiG1DD-EIdlMBllwyKQM_"
+    },
+    {
+      "slug": "berlin-lifelines",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:yWjKyHl81jqJ1CFk_RUYJ"
+    },
+    {
+      "slug": "lifelines",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:yWjKyHl81jqJ1CFk_RUYJ"
+    },
+    {
+      "slug": "bunkers",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:WuJ7XUzn9EvGVAttKMEVA"
+    },
+    {
+      "slug": "nuclear-bunkers",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:WuJ7XUzn9EvGVAttKMEVA"
+    },
+    {
+      "slug": "ad-30",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:5SOrc94EV8aYWrL6IdKI1"
+    },
+    {
+      "slug": "ad30",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:5SOrc94EV8aYWrL6IdKI1"
     }
   ]
 }
