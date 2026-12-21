@@ -6,6 +6,8 @@ const DRAWING_MODES = new Set<EditorMode>([
 	'draw_polygon',
 	'draw_primitive',
 	'draw_annotation',
+	'draw_curved_arrow',
+	'draw_dimension',
 ])
 
 export function isDrawingEditorMode(mode: EditorMode): boolean {
@@ -24,6 +26,10 @@ export function getMobileDrawingGuidance(mode: EditorMode): string | null {
 			return 'Tap the flashing lock, place the first anchor or center, then place a second point to set the shape’s size.'
 		case 'draw_annotation':
 			return 'Tap the flashing lock, then press and drag briefly on the map to place the label.'
+		case 'draw_curved_arrow':
+			return 'Tap the flashing lock, place start and end points, then tap a third point to bend the arrow (or press Finish for a gentle arc).'
+		case 'draw_dimension':
+			return 'Tap the flashing lock, place start and end points, then tap to offset the bracket (or press Finish for an inline measurement).'
 		default:
 			return null
 	}

@@ -71,12 +71,22 @@ const EDITOR_MODE_VALUES: EditorMode[] = [
 	'draw_polygon',
 	'draw_primitive',
 	'draw_annotation',
+	'draw_curved_arrow',
+	'draw_dimension',
 	'edit',
 	'select',
 	'box_select',
 	'static',
 ]
-const PRIMITIVE_SHAPES: PrimitiveShape[] = ['rectangle', 'square', 'circle', 'triangle', 'diamond']
+const PRIMITIVE_SHAPES: PrimitiveShape[] = [
+	'rectangle',
+	'square',
+	'circle',
+	'triangle',
+	'diamond',
+	'range-rings',
+	'spotlight',
+]
 const ARROW_PLACEMENTS = ['start', 'end', 'both'] as const
 const GEOMETRY_INTERACTION_KINDS = [
 	'split-line-point',
@@ -274,7 +284,7 @@ const editorCommands: EditorCommandDefinition[] = [
 		ai: {
 			toolName: 'editor_set_mode',
 			description:
-				'Switch the map editor mode (select, edit, draw point/line/polygon/annotation, etc).',
+				'Switch the map editor mode (select, edit, draw point/line/polygon/annotation/curved arrow/dimension, etc).',
 			parameters: {
 				type: 'object',
 				properties: {
@@ -368,7 +378,7 @@ const editorCommands: EditorCommandDefinition[] = [
 		ai: {
 			toolName: 'editor_insert_primitive',
 			description:
-				'Insert a rectangle, square, circle, triangle, or diamond at the map center and select it for scaling.',
+				'Insert a rectangle, square, geodesic circle, triangle, diamond, range rings, or spotlight at the map center and select it for scaling.',
 			parameters: {
 				type: 'object',
 				properties: {
@@ -700,11 +710,13 @@ const editorCommands: EditorCommandDefinition[] = [
 	{
 		id: 'finish_drawing',
 		label: 'Finish drawing',
-		description: 'Finish the active line or polygon drawing and create the feature.',
+		description:
+			'Finish the active line, polygon, curved arrow, or dimension drawing and create the feature.',
 		canExecute: (state) => Boolean(state.editor?.canFinishDrawing()),
 		ai: {
 			toolName: 'editor_finish_drawing',
-			description: 'Finish the currently active line/polygon drawing when enough vertices exist.',
+			description:
+				'Finish the currently active line, polygon, curved arrow, or dimension drawing when enough points exist.',
 		},
 		execute: (state) => {
 			const editor = state.editor

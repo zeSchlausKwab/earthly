@@ -23,13 +23,18 @@
 
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import {
+	BLOSSOM_NAMESPACE,
 	BUNDLED_DISPLAY_ICON_IDS,
+	CUSTOM_COLOR_ICON_IMAGE_PREFIX,
 	DISPLAY_ICON_GLYPH_LOGICAL_PX,
+	EMOJI_NAMESPACE,
 	FALLBACK_ICON_IMAGE_ID,
 	LUCIDE_NAMESPACE,
 	getDisplayIconSvg,
 } from './displayIcon'
+import { handleMissingCustomIconImage } from './customIconLoader'
 import { alphaMaskToSdfData } from './sdf'
+import { handleMissingMarkupImage, registerMarkupImages } from '../utils/markupPatterns'
 
 /** Icons are rasterized at 2× and registered with this pixelRatio. */
 const ICON_PIXEL_RATIO = 2
@@ -302,6 +307,7 @@ function rasterizeBundledIcon(id: string): Promise<ImageData | null> {
  * (async) on the map. Idempotent; call on map load and after each style.load.
  */
 export function registerDisplayIconImages(map: MapLibreMap): void {
+	registerMarkupImages(map)
 	registerFallbackIconImage(map)
 	const arrowData = getLineArrowImageData()
 	if (arrowData) addOrReplaceImage(map, LINE_ARROW_IMAGE_ID, arrowData, true)
@@ -337,6 +343,7 @@ export function handleMissingDisplayIconImage(
 	id: string,
 	signal?: AbortSignal,
 ): boolean {
+	if (handleMissingMarkupImage(map, id)) return true
 	if (id === LINE_ARROW_IMAGE_ID) {
 		const arrowData = getLineArrowImageData()
 		if (arrowData) addOrReplaceImage(map, id, arrowData, true)
@@ -347,7 +354,36 @@ export function handleMissingDisplayIconImage(
 		if (data) addOrReplaceImage(map, id, data, true)
 		return true
 	}
-	if (id !== FALLBACK_ICON_IMAGE_ID && !id.startsWith(`${LUCIDE_NAMESPACE}:`)) return false
+	if (
+		handleMissingCustomIconImage(map, id, {
+			signal,
+			fallbackImageData: getFallbackMarkerImageData(),
+		})
+	) {
+		return true
+	}
+	if (id.startsWith(CUSTOM_COLOR_ICON_IMAGE_PREFIX)) {
+		try {
+			if (!map.hasImage(id)) {
+				map.addImage(
+					id,
+					{ width: 1, height: 1, data: new Uint8ClampedArray([0, 0, 0, 0]) },
+					{ pixelRatio: ICON_PIXEL_RATIO, sdf: false },
+				)
+			}
+		} catch {
+			// Map may have been removed mid-flight.
+		}
+		return true
+	}
+	if (
+		id !== FALLBACK_ICON_IMAGE_ID &&
+		!id.startsWith(`${LUCIDE_NAMESPACE}:`) &&
+		!id.startsWith(`${EMOJI_NAMESPACE}:`) &&
+		!id.startsWith(`${BLOSSOM_NAMESPACE}:`)
+	) {
+		return false
+	}
 
 	const data = getFallbackMarkerImageData()
 	if (data) {

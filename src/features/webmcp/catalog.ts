@@ -34,6 +34,17 @@ export const BROWSER_EDITOR_TOOLS = [
 	'set_basemap_style',
 ] as const
 
+/** Native Phase-1 cartographic markup tools built directly on geo-editor/api primitives. */
+export const BROWSER_MARKUP_TOOLS = [
+	'draw_curved_arrow',
+	'draw_range_rings',
+	'draw_dimension',
+	'draw_spotlight',
+] as const
+
+/** Native Phase-2 symbol pack and NIP-30 custom symbol tools. */
+export const BROWSER_SYMBOL_TOOLS = ['list_symbol_packs', 'register_custom_symbol'] as const
+
 /** Public Earthly discovery does not require an editable Map or an external-query grant. */
 export const BROWSER_ENTITY_TOOLS = [
 	'search_entities',
@@ -76,6 +87,7 @@ export const READ_ONLY_TOOLS = new Set([
 	'fetch_url',
 	'wikipedia_lookup',
 	'wikipedia_extract',
+	'list_symbol_packs',
 ])
 
 export const VIEW_TOOLS = new Set(['set_map_view', 'fit_map_view', 'set_basemap_style'])

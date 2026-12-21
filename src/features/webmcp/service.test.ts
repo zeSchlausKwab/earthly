@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { finalizeEvent } from 'nostr-tools'
 import { eventStore } from '@/lib/nostr'
 import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
+import { GeoDatasetFactory } from '@/lib/nostr/geo-event/datasetFactory'
 import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
+import { EARTHLY_SYMBOLS_PROPERTY, parseDatasetCustomSymbols } from '@/lib/geo/symbolPacks'
+import { buildFeatureCollection } from '@/features/geo-editor/datasetDraftPayload'
 import { createHeadlessEditor } from '@/features/geo-editor/core/test-harness'
 import type { GeoEditor, EditorFeature } from '@/features/geo-editor/core'
 import { useEditorStore } from '@/features/geo-editor/store'
@@ -26,7 +29,12 @@ import { createBrowserToolService } from './service'
 import type { BrowserTool } from './platform'
 import { featurePage } from './mapContext'
 import { useWebMcpStore } from './state'
-import { BROWSER_EDITOR_TOOLS, BROWSER_EXTERNAL_TOOLS } from './catalog'
+import {
+	BROWSER_EDITOR_TOOLS,
+	BROWSER_EXTERNAL_TOOLS,
+	BROWSER_MARKUP_TOOLS,
+	BROWSER_SYMBOL_TOOLS,
+} from './catalog'
 import { BROWSER_ENTITY_TOOLS } from './lifecycleService'
 import { BROWSER_DOCUMENT_TOOLS } from './documentService'
 import { BROWSER_PUBLICATION_TOOLS } from './publicationService'
@@ -43,6 +51,8 @@ const nativeOnlyNames = [
 	'get_map',
 	'read_features',
 	'set_activity_panel',
+	...BROWSER_MARKUP_TOOLS,
+	...BROWSER_SYMBOL_TOOLS,
 	...BROWSER_ENTITY_TOOLS,
 	...BROWSER_DOCUMENT_TOOLS,
 	...BROWSER_PUBLICATION_TOOLS,
@@ -367,6 +377,17 @@ describe('desktop agent editor bridge', () => {
 			expect(tools.some((tool) => tool.name === `earthly_${name}`)).toBe(true)
 		expect(tools.some((tool) => tool.name === 'earthly_extrude_line')).toBe(true)
 		expect(tools.some((tool) => tool.name === 'earthly_add_feature_callout')).toBe(true)
+		for (const markupName of BROWSER_MARKUP_TOOLS) {
+			const found = tools.find((tool) => tool.name === `earthly_${markupName}`)
+			expect(found).toBeDefined()
+			expect(found?.annotations).toMatchObject({ readOnlyHint: false, consequentialHint: false })
+		}
+		expect(
+			tools.find((tool) => tool.name === 'earthly_list_symbol_packs')?.annotations,
+		).toMatchObject({ readOnlyHint: true, consequentialHint: false })
+		expect(
+			tools.find((tool) => tool.name === 'earthly_register_custom_symbol')?.annotations,
+		).toMatchObject({ readOnlyHint: false, consequentialHint: false })
 		expect(tools.some((tool) => /run_code|query_osm|fetch_url/.test(tool.name))).toBe(false)
 		expect(
 			tools.find((tool) => tool.name === 'earthly_prepare_publication')?.annotations.readOnlyHint,
@@ -768,5 +789,623 @@ describe('desktop agent editor bridge', () => {
 		} finally {
 			registry.set('extrude_line', original)
 		}
+	})
+
+	test('earthly_draw_circle stamps geodesic-circle earthly:markup while remaining backwards compatible', async () => {
+		const map = await call('earthly_get_map')
+		const result = await call('earthly_draw_circle', {
+			mapToken: map.mapToken,
+			center: [11, 40],
+			radius: 2,
+			units: 'kilometers',
+			id: 'ring-circle',
+			properties: { name: '2 km Zone', fillPattern: 'hatch' },
+		})
+		expect(result).toMatchObject({
+			ok: true,
+			featureId: 'ring-circle',
+			cancelled: false,
+		})
+		const created = editor.getFeature('ring-circle')
+		expect(created?.geometry.type).toBe('Polygon')
+		expect(created?.properties?.name).toBe('2 km Zone')
+		expect(created?.properties?.fillPattern).toBe('hatch')
+		expect(created?.properties?.['earthly:markup']).toEqual({
+			kind: 'geodesic-circle',
+			center: [11, 40],
+			radiusMeters: 2000,
+		})
+	})
+
+	test('cartographic markup tools create RFC 7946 features, refresh mapToken, and support exact Undo', async () => {
+		let mapToken = (await call('earthly_get_map')).mapToken as string
+
+		const arrowRes = await call('earthly_draw_curved_arrow', {
+			mapToken,
+			start: [10, 40],
+			end: [12, 41],
+			bendRatio: 0.25,
+			id: 'arrow-1',
+			properties: { name: 'Advance', stroke: '#ef4444' },
+		})
+		expect(arrowRes).toMatchObject({ ok: true, featureId: 'arrow-1', cancelled: false })
+		expect(arrowRes.mapToken).not.toBe(mapToken)
+		mapToken = arrowRes.mapToken as string
+		const arrow = editor.getFeature('arrow-1')
+		expect(arrow?.geometry.type).toBe('LineString')
+		expect(arrow?.properties?.arrowEnd).toBe(true)
+		expect(arrow?.properties?.strokeColor).toBe('#ef4444')
+		expect(arrow?.properties?.['earthly:markup']).toMatchObject({
+			kind: 'curved-arrow',
+			start: [10, 40],
+			end: [12, 41],
+		})
+
+		const ringsRes = await call('earthly_draw_range_rings', {
+			mapToken,
+			center: [11, 40.5],
+			radii: [5, 10, 20],
+			units: 'kilometers',
+			id: 'rings-1',
+			properties: { name: 'Radar' },
+		})
+		expect(ringsRes).toMatchObject({ ok: true, featureId: 'rings-1', cancelled: false })
+		mapToken = ringsRes.mapToken as string
+		const rings = editor.getFeature('rings-1')
+		expect(rings?.geometry.type).toBe('MultiLineString')
+		expect(rings?.properties?.['earthly:markup']).toEqual({
+			kind: 'range-rings',
+			center: [11, 40.5],
+			radiiMeters: [5000, 10000, 20000],
+			unit: 'km',
+		})
+
+		const dimRes = await call('earthly_draw_dimension', {
+			mapToken,
+			start: [10, 40],
+			end: [10.05, 40],
+			offsetMeters: 300,
+			units: 'm',
+			id: 'dim-1',
+		})
+		expect(dimRes).toMatchObject({ ok: true, featureId: 'dim-1', cancelled: false })
+		mapToken = dimRes.mapToken as string
+		const dim = editor.getFeature('dim-1')
+		if (!dim || dim.geometry.type !== 'LineString') throw new Error('Expected LineString dim-1')
+		expect(dim.geometry.coordinates).toHaveLength(4)
+		expect(dim.properties?.arrowStart).toBe(true)
+		expect(dim.properties?.arrowEnd).toBe(true)
+		expect(String(dim.properties?.label)).toMatch(/m$/)
+		expect(dim.properties?.['earthly:markup']).toMatchObject({
+			kind: 'dimension',
+			start: [10, 40],
+			end: [10.05, 40],
+			offsetMeters: 300,
+			unit: 'm',
+		})
+
+		const spotCircleRes = await call('earthly_draw_spotlight', {
+			mapToken,
+			center: [11, 40.5],
+			radius: 2,
+			units: 'kilometers',
+			dimOpacity: 0.5,
+			id: 'spot-1',
+		})
+		expect(spotCircleRes).toMatchObject({ ok: true, featureId: 'spot-1', cancelled: false })
+		mapToken = spotCircleRes.mapToken as string
+		const spotCircle = editor.getFeature('spot-1')
+		if (!spotCircle || spotCircle.geometry.type !== 'Polygon')
+			throw new Error('Expected Polygon spot-1')
+		expect(spotCircle.geometry.coordinates).toHaveLength(2)
+		expect(spotCircle.properties?.['earthly:markup']).toMatchObject({
+			kind: 'spotlight',
+			center: [11, 40.5],
+			radiusMeters: 2000,
+			dimOpacity: 0.5,
+		})
+
+		// Undo the spotlight cleanly
+		const spotDiff = getAllPendingDiffs().at(-1)
+		if (!spotDiff) throw new Error('Expected spotlight diff')
+		expect(spotDiff.commit).toBeDefined()
+		expect(undoPendingDiff(spotDiff.id)).toBe('undone')
+		expect(editor.getFeature('spot-1')).toBeUndefined()
+		expect(editor.getAllFeatures()).toHaveLength(4)
+	})
+
+	test('earthly_draw_spotlight cuts out around an existing Polygon featureId and validates errors', async () => {
+		const map0 = await call('earthly_get_map')
+		const circleRes = await call('earthly_draw_circle', {
+			mapToken: map0.mapToken,
+			center: [11, 40.5],
+			radius: 1000,
+			units: 'meters',
+			id: 'target-zone',
+		})
+		const token = circleRes.mapToken as string
+
+		const polySpot = await call('earthly_draw_spotlight', {
+			mapToken: token,
+			featureId: 'target-zone',
+			dimOpacity: 0.6,
+			id: 'poly-spot',
+		})
+		expect(polySpot).toMatchObject({ ok: true, featureId: 'poly-spot', cancelled: false })
+		const created = editor.getFeature('poly-spot')
+		if (!created || created.geometry.type !== 'Polygon')
+			throw new Error('Expected Polygon poly-spot')
+		expect(created.geometry.coordinates).toHaveLength(2)
+		expect(created.properties?.fillOpacity).toBe(0.6)
+		expect(created.properties?.['earthly:markup']).toMatchObject({
+			kind: 'spotlight',
+			dimOpacity: 0.6,
+		})
+
+		const nextToken = polySpot.mapToken as string
+		// Non-polygon featureId rejected
+		expect(
+			await call('earthly_draw_spotlight', { mapToken: nextToken, featureId: 'line' }),
+		).toMatchObject({ ok: false, code: 'invalid_arguments', sideEffectsApplied: false })
+		// Missing featureId rejected
+		expect(
+			await call('earthly_draw_spotlight', { mapToken: nextToken, featureId: 'missing' }),
+		).toMatchObject({ ok: false, code: 'feature_not_found', sideEffectsApplied: false })
+		// Both featureId and center/radius rejected
+		expect(
+			await call('earthly_draw_spotlight', {
+				mapToken: nextToken,
+				featureId: 'target-zone',
+				center: [11, 40.5],
+				radius: 500,
+			}),
+		).toMatchObject({ ok: false, code: 'invalid_arguments', sideEffectsApplied: false })
+		// Duplicate id rejected
+		expect(
+			await call('earthly_draw_curved_arrow', {
+				mapToken: nextToken,
+				start: [10, 40],
+				end: [11, 41],
+				id: 'line',
+			}),
+		).toMatchObject({ ok: false, code: 'invalid_arguments', sideEffectsApplied: false })
+	})
+
+	test('cartographic markup tools honor Level 1 review gate, cancel, abort, and stale-map protection', async () => {
+		useChatStore.setState({ safetyLevel: 1 })
+		const map = await call('earthly_get_map')
+
+		// 1. Cancel during review leaves zero side effects
+		for (const [name, args] of [
+			['draw_curved_arrow', { start: [10, 40], end: [11, 41] }],
+			['draw_range_rings', { center: [11, 40], radii: [500, 1000] }],
+			['draw_dimension', { start: [10, 40], end: [11, 40] }],
+			['draw_spotlight', { center: [11, 40], radius: 500 }],
+		] as const) {
+			const review = nextReview()
+			const pending = call(`earthly_${name}`, { ...args, mapToken: map.mapToken })
+			const diff = await review
+			expect(editor.getAllFeatures()).toHaveLength(1)
+			resolvePendingDiff(diff.id, 'cancelled')
+			expect((await pending).cancelled).toBe(true)
+			expect(editor.getAllFeatures()).toHaveLength(1)
+		}
+
+		// 2. Map selection change while approval is pending refuses commit
+		const review2 = nextReview()
+		const pending2 = call('earthly_draw_curved_arrow', {
+			mapToken: map.mapToken,
+			start: [10, 40],
+			end: [11, 41],
+		})
+		const diff2 = await review2
+		useEditorStore.getState().setSelectedFeatureIds(['line'])
+		resolvePendingDiff(diff2.id, 'applied')
+		expect(await pending2).toMatchObject({
+			ok: false,
+			code: 'stale_map',
+			sideEffectsApplied: false,
+		})
+		expect(editor.getAllFeatures()).toHaveLength(1)
+		expect(getAllPendingDiffs().find((entry) => entry.id === diff2.id)?.status).toBe('failed')
+	})
+
+	test('earthly_style_by_attribute advertises, validates, and applies Phase 1 symbology keys', async () => {
+		const sharedBefore = JSON.stringify(registry.get('style_by_attribute')?.schema)
+		const styleTool = tools.find((item) => item.name === 'earthly_style_by_attribute')
+		expect(styleTool).toBeDefined()
+		const bucketStyleSchema =
+			styleTool?.inputSchema.properties?.buckets?.items?.properties?.style?.properties ?? {}
+		for (const key of [
+			'fillPattern',
+			'labelPlacement',
+			'labelSpacingPx',
+			'lineSymbol',
+			'markerShape',
+			'iconRotation',
+		]) {
+			expect(bucketStyleSchema[key]).toBeDefined()
+		}
+		expect(bucketStyleSchema.fillPattern?.enum).toEqual(['solid', 'hatch', 'crosshatch', 'dots'])
+		expect(bucketStyleSchema.labelPlacement?.enum).toEqual(['centroid', 'line'])
+		expect(bucketStyleSchema.markerShape?.enum).toEqual(['circle', 'square', 'rect', 'none'])
+		expect(bucketStyleSchema.lineSymbol?.properties?.side?.enum).toEqual([
+			'center',
+			'left',
+			'right',
+		])
+		const lineIconAnyOf = bucketStyleSchema.lineSymbol?.properties?.icon?.anyOf as
+			| Array<{ enum?: string[]; pattern?: string }>
+			| undefined
+		expect(lineIconAnyOf?.[0]?.enum).toContain('triangle')
+		expect(lineIconAnyOf?.[0]?.enum).toContain('lucide:anchor')
+		expect(lineIconAnyOf?.some((branch) => branch.pattern?.startsWith('^emoji:'))).toBe(true)
+		expect(lineIconAnyOf?.some((branch) => branch.pattern?.startsWith('^blossom:'))).toBe(true)
+
+		const displayIconAnyOf = bucketStyleSchema.displayIcon?.anyOf as
+			| Array<{ enum?: string[]; pattern?: string }>
+			| undefined
+		expect(displayIconAnyOf?.[0]?.enum).toContain('lucide:anchor')
+		expect(displayIconAnyOf?.some((branch) => branch.pattern?.startsWith('^emoji:'))).toBe(true)
+		expect(displayIconAnyOf?.some((branch) => branch.pattern?.startsWith('^blossom:'))).toBe(true)
+
+		// Shared registry schema untouched
+		expect(JSON.stringify(registry.get('style_by_attribute')?.schema)).toBe(sharedBefore)
+
+		const map = await call('earthly_get_map')
+		// Apply Phase 1 line symbology
+		const styled = await call('earthly_style_by_attribute', {
+			mapToken: map.mapToken,
+			buckets: [
+				{
+					predicate: { all: [{ field: '$id', op: 'eq', value: 'line' }] },
+					style: {
+						strokeColor: '#2563eb',
+						label: 'Cold Front',
+						labelPlacement: 'line',
+						labelSpacingPx: 200,
+						lineSymbol: {
+							icon: 'triangle',
+							side: 'right',
+							spacingPx: 42,
+							alternateIcon: 'semicircle',
+							size: 1.1,
+						},
+					},
+				},
+			],
+		})
+		expect(styled.ok).not.toBe(false)
+		expect(styled.restyled).toBe(1)
+		expect(styled.mapToken).not.toBe(map.mapToken)
+		const updatedLine = editor.getFeature('line')
+		expect(updatedLine?.properties?.labelPlacement).toBe('line')
+		expect(updatedLine?.properties?.labelSpacingPx).toBe(200)
+		expect(updatedLine?.properties?.lineSymbol).toEqual({
+			icon: 'triangle',
+			side: 'right',
+			spacingPx: 42,
+			alternateIcon: 'semicircle',
+			size: 1.1,
+		})
+
+		// Invalid values rejected with helpful self-correcting error messages
+		const token = styled.mapToken as string
+		const badFill = await call('earthly_style_by_attribute', {
+			mapToken: token,
+			buckets: [{ predicate: { all: [] }, style: { fillPattern: 'stripes' } }],
+		})
+		expect(badFill).toMatchObject({
+			ok: false,
+			code: 'invalid_arguments',
+			sideEffectsApplied: false,
+		})
+		expect(String(badFill.message)).toContain('hatch')
+
+		const badSymbol = await call('earthly_style_by_attribute', {
+			mapToken: token,
+			buckets: [
+				{ predicate: { all: [] }, style: { lineSymbol: { icon: 'https://evil.test/x.svg' } } },
+			],
+		})
+		expect(badSymbol).toMatchObject({
+			ok: false,
+			code: 'invalid_arguments',
+			sideEffectsApplied: false,
+		})
+		expect(String(badSymbol.message)).toContain('triangle')
+
+		const badSpacing = await call('earthly_style_by_attribute', {
+			mapToken: token,
+			buckets: [{ predicate: { all: [] }, style: { labelSpacingPx: 0 } }],
+		})
+		expect(badSpacing).toMatchObject({
+			ok: false,
+			code: 'invalid_arguments',
+			sideEffectsApplied: false,
+		})
+
+		const badShape = await call('earthly_style_by_attribute', {
+			mapToken: token,
+			buckets: [{ predicate: { all: [] }, style: { markerShape: 'star' } }],
+		})
+		expect(badShape).toMatchObject({
+			ok: false,
+			code: 'invalid_arguments',
+			sideEffectsApplied: false,
+		})
+		expect(String(badShape.message)).toContain('square')
+
+		// Phase 2 custom icons accepted on displayIcon and lineSymbol
+		const blossomHash = 'ab12cd34'.repeat(8)
+		const customStyled = await call('earthly_style_by_attribute', {
+			mapToken: token,
+			buckets: [
+				{
+					predicate: { all: [{ field: '$id', op: 'eq', value: 'line' }] },
+					style: {
+						displayIcon: 'emoji:weather_radar',
+						lineSymbol: {
+							icon: 'emoji:cold_tooth',
+							alternateIcon: `blossom:${blossomHash}`,
+							side: 'right',
+							spacingPx: 28,
+						},
+					},
+				},
+			],
+		})
+		expect(customStyled.ok).not.toBe(false)
+		expect(customStyled.restyled).toBe(1)
+		expect(editor.getFeature('line')?.properties?.displayIcon).toBe('emoji:weather_radar')
+		expect(editor.getFeature('line')?.properties?.lineSymbol).toEqual({
+			icon: 'emoji:cold_tooth',
+			alternateIcon: `blossom:${blossomHash}`,
+			side: 'right',
+			spacingPx: 28,
+		})
+
+		// Phase 2 invalid custom displayIcon / lineSymbol values rejected before writes
+		const token2 = customStyled.mapToken as string
+		for (const badStyle of [
+			{ displayIcon: 'https://evil.test/icon.svg' },
+			{ displayIcon: 'emoji:Bad_Caps' },
+			{ displayIcon: 'blossom:deadbeef' },
+			{ lineSymbol: { icon: 'emoji:-bad' } },
+			{ lineSymbol: { icon: 'triangle', alternateIcon: 'blossom:short' } },
+		]) {
+			const res = await call('earthly_style_by_attribute', {
+				mapToken: token2,
+				buckets: [{ predicate: { all: [] }, style: badStyle }],
+			})
+			expect(res).toMatchObject({
+				ok: false,
+				code: 'invalid_arguments',
+				sideEffectsApplied: false,
+			})
+		}
+	})
+
+	test('earthly_list_symbol_packs returns built-in starter packs and open map custom symbols', async () => {
+		const map = await call('earthly_get_map')
+		const initial = await call('earthly_list_symbol_packs', { mapToken: map.mapToken })
+		expect(initial).toMatchObject({
+			ok: true,
+			symbolCount: 0,
+			customSymbols: [],
+			mapToken: map.mapToken,
+		})
+		const packs = initial.packs as Array<{
+			id: string
+			name: string
+			presets: Array<{ id: string; style: Record<string, unknown> }>
+		}>
+		expect(packs.map((pack) => pack.id)).toEqual([
+			'meteorology',
+			'military-history',
+			'editorial-story',
+		])
+		const coldFront = packs
+			.find((pack) => pack.id === 'meteorology')
+			?.presets.find((preset) => preset.id === 'cold-front')
+		expect(coldFront?.style).toEqual({
+			strokeColor: '#2563eb',
+			lineSymbol: { icon: 'triangle', side: 'right', spacingPx: 28 },
+		})
+
+		// Stale mapToken rejected when explicitly provided
+		expect((await call('earthly_list_symbol_packs', { mapToken: 'stale' })).code).toBe('stale_map')
+
+		// Still works read-only without a mapToken even when no editable Map is open
+		useEditorStore.setState({ editor: null })
+		const headless = await call('earthly_list_symbol_packs', {})
+		expect(headless).toMatchObject({
+			ok: true,
+			customSymbols: [],
+			symbolCount: 0,
+			mapToken: null,
+		})
+		expect((headless.packs as unknown[]).length).toBe(3)
+	})
+
+	test('earthly_register_custom_symbol validates, merges into earthly:symbols for NIP-30 publishing, honors review, and supports Undo', async () => {
+		const map0 = await call('earthly_get_map')
+		const validHash = '0123456789abcdef'.repeat(4)
+
+		// Validation rejections before any mutation
+		for (const badArgs of [
+			{ shortcode: 'Bad_Caps', url: 'https://cdn.example.com/icon.svg' },
+			{ shortcode: '-leading', url: 'https://cdn.example.com/icon.svg' },
+			{ shortcode: 'a'.repeat(49), url: 'https://cdn.example.com/icon.svg' },
+			{ shortcode: 'radar', url: 'http://cdn.example.com/icon.svg' },
+			{ shortcode: 'radar', url: 'javascript:alert(1)' },
+			{ shortcode: 'radar', url: 'data:image/svg+xml,<svg/>' },
+			{ shortcode: 'radar', url: 'https://user:pass@cdn.example.com/icon.svg' },
+			{ shortcode: 'radar', url: 'https://cdn.example.com/has space.svg' },
+			{ shortcode: 'radar', url: 'https://cdn.example.com/icon.svg', sha256: 'not-a-hash' },
+			{ shortcode: 'radar', url: 'https://cdn.example.com/icon.svg', alt: '   ' },
+		]) {
+			const res = await call('earthly_register_custom_symbol', {
+				mapToken: map0.mapToken,
+				...badArgs,
+			})
+			expect(res).toMatchObject({
+				ok: false,
+				code: 'invalid_arguments',
+				sideEffectsApplied: false,
+			})
+		}
+		expect(
+			(
+				await call('earthly_register_custom_symbol', {
+					mapToken: 'stale',
+					shortcode: 'radar',
+					url: 'https://cdn.example.com/radar.svg',
+				})
+			).code,
+		).toBe('stale_map')
+		expect(
+			useEditorStore.getState().geoEditDrafts.draft?.collectionMeta.customProperties[
+				EARTHLY_SYMBOLS_PROPERTY
+			],
+		).toBeUndefined()
+
+		// Level 1 review gate: cancel leaves zero side effects
+		useChatStore.setState({ safetyLevel: 1 })
+		const review = nextReview()
+		const pendingCancel = call('earthly_register_custom_symbol', {
+			mapToken: map0.mapToken,
+			shortcode: 'radar',
+			url: 'https://cdn.example.com/radar.svg',
+		})
+		const cancelDiff = await review
+		expect(
+			cancelDiff.metadataChanges?.some(
+				(change) => change.field === `Property: ${EARTHLY_SYMBOLS_PROPERTY}`,
+			),
+		).toBe(true)
+		resolvePendingDiff(cancelDiff.id, 'cancelled')
+		expect(await pendingCancel).toMatchObject({
+			ok: true,
+			iconId: 'emoji:radar',
+			symbolCount: 0,
+			cancelled: true,
+		})
+		expect(
+			useEditorStore.getState().geoEditDrafts.draft?.collectionMeta.customProperties[
+				EARTHLY_SYMBOLS_PROPERTY
+			],
+		).toBeUndefined()
+
+		// Level 1 review gate: map change while pending refuses commit
+		const reviewStale = nextReview()
+		const pendingStale = call('earthly_register_custom_symbol', {
+			mapToken: map0.mapToken,
+			shortcode: 'radar',
+			url: 'https://cdn.example.com/radar.svg',
+		})
+		const staleDiff = await reviewStale
+		useEditorStore.getState().setSelectedFeatureIds(['line'])
+		resolvePendingDiff(staleDiff.id, 'applied')
+		expect(await pendingStale).toMatchObject({
+			ok: false,
+			code: 'stale_map',
+			sideEffectsApplied: false,
+		})
+		expect(
+			useEditorStore.getState().geoEditDrafts.draft?.collectionMeta.customProperties[
+				EARTHLY_SYMBOLS_PROPERTY
+			],
+		).toBeUndefined()
+		expect(getAllPendingDiffs().find((entry) => entry.id === staleDiff.id)?.status).toBe('failed')
+
+		// Level 3: register two symbols, verify listing, kind-37515 NIP-30 tag emission, and exact Undo
+		useChatStore.setState({ safetyLevel: 3 })
+		const map1 = await call('earthly_get_map')
+		const first = await call('earthly_register_custom_symbol', {
+			mapToken: map1.mapToken,
+			shortcode: 'weather_radar',
+			url: 'https://blossom.earthly.city/radar.svg',
+			sha256: validHash,
+			sdf: true,
+			alt: 'Weather Radar Station',
+		})
+		expect(first).toMatchObject({
+			ok: true,
+			iconId: 'emoji:weather_radar',
+			symbolCount: 1,
+			cancelled: false,
+		})
+		expect(first.mapToken).not.toBe(map1.mapToken)
+
+		const second = await call('earthly_register_custom_symbol', {
+			mapToken: first.mapToken,
+			shortcode: 'bunker-1',
+			url: 'https://cdn.example.com/bunker.png',
+			alt: 'Bunker',
+		})
+		expect(second).toMatchObject({
+			ok: true,
+			iconId: 'emoji:bunker-1',
+			symbolCount: 2,
+			cancelled: false,
+		})
+		expect(second.mapToken).not.toBe(first.mapToken)
+
+		// earthly_list_symbol_packs reflects both map-local custom symbols
+		const listed = await call('earthly_list_symbol_packs', { mapToken: second.mapToken })
+		expect(listed).toMatchObject({
+			ok: true,
+			symbolCount: 2,
+			mapToken: second.mapToken,
+		})
+		expect(listed.customSymbols).toEqual([
+			{
+				shortcode: 'weather_radar',
+				url: 'https://blossom.earthly.city/radar.svg',
+				sha256: validHash,
+				sdf: true,
+				alt: 'Weather Radar Station',
+				source: 'blossom',
+				iconId: 'emoji:weather_radar',
+			},
+			{
+				shortcode: 'bunker-1',
+				url: 'https://cdn.example.com/bunker.png',
+				alt: 'Bunker',
+				source: 'event',
+				iconId: 'emoji:bunker-1',
+			},
+		])
+
+		// Publishing draft via GeoDatasetFactory automatically emits NIP-30 emoji tags on kind 37515
+		const draft = useEditorStore.getState().geoEditDrafts.draft
+		if (!draft) throw new Error('Expected open draft')
+		const fc = buildFeatureCollection(draft)
+		const template = await GeoDatasetFactory.create(fc)
+		expect(template.tags).toEqual(
+			expect.arrayContaining([
+				['emoji', 'weather_radar', 'https://blossom.earthly.city/radar.svg'],
+				['emoji', 'bunker-1', 'https://cdn.example.com/bunker.png'],
+			]),
+		)
+
+		// Exact target-bound Undo removes second symbol, then first symbol
+		const appliedDiffs = getAllPendingDiffs().filter((entry) => entry.status === 'applied')
+		expect(appliedDiffs).toHaveLength(2)
+		const [firstDiff, secondDiff] = appliedDiffs
+		if (!firstDiff || !secondDiff) throw new Error('Expected two applied symbol diffs')
+		expect(undoPendingDiff(secondDiff.id)).toBe('undone')
+		expect(
+			parseDatasetCustomSymbols(
+				useEditorStore.getState().geoEditDrafts.draft?.collectionMeta.customProperties,
+			),
+		).toHaveLength(1)
+		expect(undoPendingDiff(firstDiff.id)).toBe('undone')
+		expect(
+			parseDatasetCustomSymbols(
+				useEditorStore.getState().geoEditDrafts.draft?.collectionMeta.customProperties,
+			),
+		).toEqual([])
 	})
 })

@@ -1,7 +1,20 @@
+import { bearing, destination, distance, midpoint } from '@turf/turf'
 import type { Geometry, Position } from 'geojson'
 import type { Map as MapLibreMap } from 'maplibre-gl'
+import {
+	buildCurvedArrowFeature,
+	buildDimensionBracketFeature,
+	buildGeodesicCircleFeature,
+	buildRangeRingsFeature,
+	buildSpotlightMaskFeature,
+	EARTHLY_MARKUP_PROPERTY,
+	formatRangeRingsSummary,
+	getEarthlyMarkup,
+	MAX_MARKUP_RADIUS_METERS,
+} from '../../utils/markupGeometry'
 import type { EditorFeature } from '../types'
 import { isFinitePosition } from '../utils/coordinates'
+import { computeDimensionOffsetMeters } from './DrawDimensionMode'
 
 interface Vertex {
 	position: Position
@@ -12,6 +25,34 @@ interface CoordinateSequence {
 	coordinates: Position[]
 	path: number[]
 	isRing: boolean
+}
+
+function isWgs84Position(value: Position | undefined): value is [number, number] {
+	return (
+		isFinitePosition(value) &&
+		value[0] >= -180 &&
+		value[0] <= 180 &&
+		value[1] >= -90 &&
+		value[1] <= 90
+	)
+}
+
+function normalizeWgs84Position(pos: Position, maxAbsLat = 90): [number, number] {
+	const rawLng = pos[0] ?? 0
+	const rawLat = pos[1] ?? 0
+	let lng = rawLng
+	if (rawLng < -180 || rawLng > 180) {
+		const wrappedLng = ((((rawLng + 180) % 360) + 360) % 360) - 180
+		lng = wrappedLng === -180 && rawLng > 0 ? 180 : wrappedLng
+	}
+	const lat = Math.max(-maxAbsLat, Math.min(maxAbsLat, rawLat))
+	return [lng, lat]
+}
+
+function preservedMarkupProperties(feature: EditorFeature): Record<string, unknown> {
+	const props = { ...(feature.properties ?? {}) } as Record<string, unknown>
+	delete props[EARTHLY_MARKUP_PROPERTY]
+	return props
 }
 
 /** Detach coordinate arrays even when an in-memory geometry reuses the same ring or position. */
@@ -139,6 +180,7 @@ export interface EditState {
 
 export class EditMode {
 	private state: EditState = {}
+	private radialHandleBearings = new Map<string, number>()
 
 	onAdd(_map: MapLibreMap): void {}
 
@@ -148,6 +190,7 @@ export class EditMode {
 
 	reset(): void {
 		this.state = {}
+		this.radialHandleBearings.clear()
 	}
 
 	getState(): EditState {
@@ -205,8 +248,137 @@ export class EditMode {
 		return !!(this.state.draggingVertex || this.state.draggingFeature)
 	}
 
+	private getParametricMarkup(feature: EditorFeature) {
+		const markup = getEarthlyMarkup(feature)
+		if (!markup) return null
+		switch (markup.kind) {
+			case 'curved-arrow':
+				return feature.geometry.type === 'LineString' &&
+					isWgs84Position(markup.start) &&
+					isWgs84Position(markup.control) &&
+					isWgs84Position(markup.end)
+					? markup
+					: null
+			case 'geodesic-circle':
+				return feature.geometry.type === 'Polygon' &&
+					isWgs84Position(markup.center) &&
+					typeof markup.radiusMeters === 'number' &&
+					Number.isFinite(markup.radiusMeters) &&
+					markup.radiusMeters > 0 &&
+					markup.radiusMeters < MAX_MARKUP_RADIUS_METERS
+					? markup
+					: null
+			case 'dimension':
+				return feature.geometry.type === 'LineString' &&
+					isWgs84Position(markup.start) &&
+					isWgs84Position(markup.end)
+					? markup
+					: null
+			case 'range-rings':
+				return feature.geometry.type === 'MultiLineString' &&
+					isWgs84Position(markup.center) &&
+					Array.isArray(markup.radiiMeters) &&
+					markup.radiiMeters.length > 0 &&
+					markup.radiiMeters.every(
+						(radius) =>
+							typeof radius === 'number' &&
+							Number.isFinite(radius) &&
+							radius > 0 &&
+							radius < MAX_MARKUP_RADIUS_METERS,
+					)
+					? markup
+					: null
+			case 'spotlight':
+				return feature.geometry.type === 'Polygon' &&
+					isWgs84Position(markup.center) &&
+					typeof markup.radiusMeters === 'number' &&
+					Number.isFinite(markup.radiusMeters) &&
+					markup.radiusMeters > 0 &&
+					markup.radiusMeters < MAX_MARKUP_RADIUS_METERS
+					? markup
+					: null
+			default:
+				return null
+		}
+	}
+
+	private radialHandlePosition(
+		featureId: string,
+		center: [number, number],
+		radiusMeters: number,
+	): Position {
+		const bearingDeg = this.radialHandleBearings.get(featureId) ?? 90
+		const edge = destination(center, radiusMeters, bearingDeg, { units: 'meters' }).geometry
+			.coordinates
+		return [edge[0] ?? center[0], edge[1] ?? center[1]]
+	}
+
 	// Polygon closing coordinates share a handle with the first vertex only when closed.
 	extractVerticesWithPaths(feature: EditorFeature): Vertex[] {
+		const markup = this.getParametricMarkup(feature)
+		if (markup) {
+			switch (markup.kind) {
+				case 'curved-arrow':
+					return [
+						{ position: [...markup.start], path: [0] },
+						{ position: [...markup.control], path: [1] },
+						{ position: [...markup.end], path: [2] },
+					]
+				case 'geodesic-circle':
+					return [
+						{ position: [...markup.center], path: [0] },
+						{
+							position: this.radialHandlePosition(
+								feature.id,
+								markup.center as [number, number],
+								markup.radiusMeters,
+							),
+							path: [1],
+						},
+					]
+				case 'dimension': {
+					const coords = feature.geometry.type === 'LineString' ? feature.geometry.coordinates : []
+					const mid =
+						coords.length >= 4 && isFinitePosition(coords[1]) && isFinitePosition(coords[2])
+							? midpoint(coords[1], coords[2]).geometry.coordinates
+							: midpoint(markup.start, markup.end).geometry.coordinates
+					const startLng = markup.start[0] ?? 0
+					const startLat = markup.start[1] ?? 0
+					return [
+						{ position: [...markup.start], path: [0] },
+						{ position: [...markup.end], path: [1] },
+						{ position: [mid[0] ?? startLng, mid[1] ?? startLat], path: [2] },
+					]
+				}
+				case 'range-rings': {
+					const maxRadius = Math.max(...markup.radiiMeters)
+					return [
+						{ position: [...markup.center], path: [0] },
+						{
+							position: this.radialHandlePosition(
+								feature.id,
+								markup.center as [number, number],
+								maxRadius,
+							),
+							path: [1],
+						},
+					]
+				}
+				case 'spotlight':
+					return [
+						{ position: [...(markup.center as [number, number])], path: [0] },
+						{
+							position: this.radialHandlePosition(
+								feature.id,
+								markup.center as [number, number],
+								markup.radiusMeters as number,
+							),
+							path: [1],
+						},
+					]
+			}
+		}
+
 		const { geometry } = feature
 		if (geometry.type === 'Point') {
 			return isFinitePosition(geometry.coordinates)
@@ -227,6 +399,7 @@ export class EditMode {
 	}
 
 	extractMidpoints(feature: EditorFeature): Vertex[] {
+		if (this.getParametricMarkup(feature)) return []
 		if (feature.geometry.type === 'MultiPoint') return []
 
 		const midpoints: Vertex[] = []
@@ -250,6 +423,155 @@ export class EditMode {
 		newPosition: Position,
 	): EditorFeature {
 		if (!isFinitePosition(newPosition)) return feature
+		const markup = this.getParametricMarkup(feature)
+		if (markup) {
+			const handleIndex = path[0]
+			if (path.length !== 1 || handleIndex === undefined || !Number.isInteger(handleIndex)) {
+				return feature
+			}
+			const props = preservedMarkupProperties(feature)
+
+			switch (markup.kind) {
+				case 'curved-arrow': {
+					if (handleIndex < 0 || handleIndex > 2) return feature
+					const nextPos = normalizeWgs84Position(newPosition, 90)
+					const start = handleIndex === 0 ? nextPos : markup.start
+					const control = handleIndex === 1 ? nextPos : markup.control
+					const end = handleIndex === 2 ? nextPos : markup.end
+					return buildCurvedArrowFeature({
+						start,
+						end,
+						control,
+						segments: markup.segments,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+				case 'geodesic-circle': {
+					if (handleIndex !== 0 && handleIndex !== 1) return feature
+					const nextPos = normalizeWgs84Position(newPosition, 85)
+					delete props.radiusMeters
+					if (handleIndex === 0) {
+						return buildGeodesicCircleFeature({
+							center: nextPos,
+							radiusMeters: markup.radiusMeters,
+							steps: markup.steps,
+							id: feature.id,
+							properties: props,
+						}) as EditorFeature
+					}
+					const nextRadius = distance(markup.center, nextPos, { units: 'meters' })
+					if (
+						!Number.isFinite(nextRadius) ||
+						nextRadius <= 0 ||
+						nextRadius >= MAX_MARKUP_RADIUS_METERS
+					) {
+						return feature
+					}
+					this.radialHandleBearings.set(feature.id, bearing(markup.center, nextPos))
+					return buildGeodesicCircleFeature({
+						center: markup.center,
+						radiusMeters: nextRadius,
+						steps: markup.steps,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+				case 'dimension': {
+					if (handleIndex < 0 || handleIndex > 2) return feature
+					const nextPos = normalizeWgs84Position(newPosition, 90)
+					const start = handleIndex === 0 ? nextPos : markup.start
+					const end = handleIndex === 1 ? nextPos : markup.end
+					const offsetMeters =
+						handleIndex === 2
+							? computeDimensionOffsetMeters(start, end, nextPos)
+							: (markup.offsetMeters ?? 0)
+					delete props.distanceMeters
+					if (!markup.customLabel) delete props.label
+					return buildDimensionBracketFeature({
+						start,
+						end,
+						offsetMeters,
+						unit: markup.unit,
+						customLabel: markup.customLabel,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+				case 'range-rings': {
+					if (handleIndex !== 0 && handleIndex !== 1) return feature
+					const nextPos = normalizeWgs84Position(newPosition, 85)
+					if (handleIndex === 0) {
+						return buildRangeRingsFeature({
+							center: nextPos,
+							radiiMeters: markup.radiiMeters,
+							unit: markup.unit,
+							steps: markup.steps,
+							id: feature.id,
+							properties: props,
+						}) as EditorFeature
+					}
+					const oldMax = Math.max(...markup.radiiMeters)
+					const nextMax = distance(markup.center, nextPos, { units: 'meters' })
+					if (
+						!Number.isFinite(nextMax) ||
+						nextMax <= 0 ||
+						nextMax >= MAX_MARKUP_RADIUS_METERS ||
+						oldMax <= 0
+					) {
+						return feature
+					}
+					const scale = nextMax / oldMax
+					const nextRadii = markup.radiiMeters.map((radius) => radius * scale)
+					if (props.label === formatRangeRingsSummary(markup.radiiMeters, markup.unit)) {
+						props.label = formatRangeRingsSummary(nextRadii, markup.unit)
+					}
+					this.radialHandleBearings.set(feature.id, bearing(markup.center, nextPos))
+					return buildRangeRingsFeature({
+						center: markup.center,
+						radiiMeters: nextRadii,
+						unit: markup.unit,
+						steps: markup.steps,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+				case 'spotlight': {
+					if (handleIndex !== 0 && handleIndex !== 1) return feature
+					const nextPos = normalizeWgs84Position(newPosition, 85)
+					const center = markup.center as [number, number]
+					const currentRadius = markup.radiusMeters as number
+					if (handleIndex === 0) {
+						return buildSpotlightMaskFeature({
+							center: nextPos,
+							radiusMeters: currentRadius,
+							steps: markup.steps,
+							dimOpacity: markup.dimOpacity,
+							id: feature.id,
+							properties: props,
+						}) as EditorFeature
+					}
+					const nextRadius = distance(center, nextPos, { units: 'meters' })
+					if (
+						!Number.isFinite(nextRadius) ||
+						nextRadius <= 0 ||
+						nextRadius >= MAX_MARKUP_RADIUS_METERS
+					) {
+						return feature
+					}
+					this.radialHandleBearings.set(feature.id, bearing(center, nextPos))
+					return buildSpotlightMaskFeature({
+						center,
+						radiusMeters: nextRadius,
+						steps: markup.steps,
+						dimOpacity: markup.dimOpacity,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+			}
+		}
+
 		const updatedFeature = cloneFeature(feature)
 		const { geometry } = updatedFeature
 		if (geometry.type === 'Point') {
@@ -273,6 +595,7 @@ export class EditMode {
 	// Midpoint paths end in two adjacent, existing vertex indices.
 	insertVertex(feature: EditorFeature, path: number[], position: Position): EditorFeature {
 		if (!isFinitePosition(position) || feature.geometry.type === 'MultiPoint') return feature
+		if (this.getParametricMarkup(feature)) return feature
 		const updatedFeature = cloneFeature(feature)
 		const vertex = resolveVertex(updatedFeature.geometry, path.slice(0, -1))
 		const afterIndex = path.at(-1)
@@ -289,6 +612,15 @@ export class EditMode {
 
 	// null means the removal would leave too few vertices; invalid paths are no-ops.
 	removeVertex(feature: EditorFeature, path: number[]): EditorFeature | null {
+		const markup = this.getParametricMarkup(feature)
+		if (markup) {
+			const handleIndex = path[0]
+			if (path.length !== 1 || handleIndex === undefined || !Number.isInteger(handleIndex)) {
+				return feature
+			}
+			const maxHandle = markup.kind === 'curved-arrow' || markup.kind === 'dimension' ? 2 : 1
+			return handleIndex >= 0 && handleIndex <= maxHandle ? null : feature
+		}
 		if (feature.geometry.type === 'Point') {
 			return path.length === 0 && isFinitePosition(feature.geometry.coordinates) ? null : feature
 		}
@@ -322,6 +654,86 @@ export class EditMode {
 		const deltaLng = toLngLat[0] - fromLngLat[0]
 		const deltaLat = toLngLat[1] - fromLngLat[1]
 		if (!Number.isFinite(deltaLng) || !Number.isFinite(deltaLat)) return feature
+
+		const markup = this.getParametricMarkup(feature)
+		if (markup) {
+			const shift = (pos: Position, maxAbsLat = 90): [number, number] | null => {
+				const lng = (pos[0] ?? 0) + deltaLng
+				const lat = (pos[1] ?? 0) + deltaLat
+				if (!Number.isFinite(lng) || !Number.isFinite(lat)) return null
+				return normalizeWgs84Position([lng, lat], maxAbsLat)
+			}
+			const props = preservedMarkupProperties(feature)
+			switch (markup.kind) {
+				case 'curved-arrow': {
+					const start = shift(markup.start)
+					const control = shift(markup.control)
+					const end = shift(markup.end)
+					if (!start || !control || !end) return feature
+					return buildCurvedArrowFeature({
+						start,
+						end,
+						control,
+						segments: markup.segments,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+				case 'geodesic-circle': {
+					const center = shift(markup.center, 85)
+					if (!center) return feature
+					delete props.radiusMeters
+					return buildGeodesicCircleFeature({
+						center,
+						radiusMeters: markup.radiusMeters,
+						steps: markup.steps,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+				case 'dimension': {
+					const start = shift(markup.start)
+					const end = shift(markup.end)
+					if (!start || !end) return feature
+					delete props.distanceMeters
+					if (!markup.customLabel) delete props.label
+					return buildDimensionBracketFeature({
+						start,
+						end,
+						offsetMeters: markup.offsetMeters,
+						unit: markup.unit,
+						customLabel: markup.customLabel,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+				case 'range-rings': {
+					const center = shift(markup.center, 85)
+					if (!center) return feature
+					return buildRangeRingsFeature({
+						center,
+						radiiMeters: markup.radiiMeters,
+						unit: markup.unit,
+						steps: markup.steps,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+				case 'spotlight': {
+					const center = shift(markup.center as [number, number], 85)
+					if (!center) return feature
+					return buildSpotlightMaskFeature({
+						center,
+						radiusMeters: markup.radiusMeters as number,
+						steps: markup.steps,
+						dimOpacity: markup.dimOpacity,
+						id: feature.id,
+						properties: props,
+					}) as EditorFeature
+				}
+			}
+		}
+
 		const updatedFeature = cloneFeature(feature)
 		const { geometry } = updatedFeature
 		const coordinates =

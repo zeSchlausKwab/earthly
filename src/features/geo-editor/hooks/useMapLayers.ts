@@ -5,7 +5,12 @@ import type * as maplibregl from 'maplibre-gl'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { pointOnFeature } from '@turf/turf'
 import { isGeoJsonGeometry } from '@/lib/geo/normalizeGeoJSON'
-import type { GeoDataset } from '@/lib/nostr/geo-event'
+import {
+	type CustomSymbolEntry,
+	mergeCustomSymbols,
+	parseDatasetCustomSymbols,
+} from '@/lib/geo/symbolPacks'
+import { getDatasetEmojiSymbols, type GeoDataset } from '@/lib/nostr/geo-event'
 import { dropExpired } from '@/lib/nostr/expiry'
 import { beaconState, type LiveBeacon } from '@/lib/nostr/live-beacon'
 import {
@@ -13,12 +18,22 @@ import {
 	getTemporalSightingContent,
 	type TemporalSighting,
 } from '@/lib/nostr/temporal-sighting'
+import { registerCustomSymbols } from '../icons/customIconLoader'
 import {
-	displayIconColorExpression,
+	customColorIconImageExpression,
 	displayIconDiscRadiusExpression,
 	displayIconImageExpression,
 	displayIconSizeExpression,
+	hasCustomDisplayIconFilter,
 	hasDisplayIconFilter,
+	hasNonCircleMarkerShapeFilter,
+	hasShapedMarkerBackingFilter,
+	markerShapeImageExpression,
+	markerShapeSizeExpression,
+	pointIconColorExpression,
+	pointIconHaloColorExpression,
+	pointIconHaloWidthExpression,
+	pointIconRotationExpression,
 } from '../icons/displayIcon'
 import { buildEarthlyFeatureLayerBundle, getMapStyleTextFont } from '../map-presentation/layerSpecs'
 import {
@@ -28,6 +43,7 @@ import {
 	shouldCollapseGeometryToPointProxy,
 } from '../map-presentation/materialize'
 import { collectLineArrowFeatures } from '../utils/lineArrows'
+import { registerFeatureFillPatterns, registerMarkupImages } from '../utils/markupPatterns'
 import { useEditorStore } from '../store'
 import { deriveAiMapPreviewFeatures, reconcileAiMapPreviews } from '../aiMapPreview'
 import { convertGeoEventsToFeatureCollection } from '../utils'
@@ -41,17 +57,58 @@ function isExternalPlaceholder(properties: unknown): boolean {
 	return (properties as Record<string, unknown>).externalPlaceholder === true
 }
 
+function getCollectionProperties(
+	collection: FeatureCollection | null | undefined,
+): Record<string, unknown> | undefined {
+	if (!collection || typeof collection !== 'object') return undefined
+	const props = (collection as FeatureCollection & { properties?: unknown }).properties
+	return props && typeof props === 'object' && !Array.isArray(props)
+		? (props as Record<string, unknown>)
+		: undefined
+}
+
+export function collectDatasetCustomSymbols(
+	visibleGeoEvents: readonly GeoDataset[],
+	resolvedCollectionResolver: (event: GeoDataset) => FeatureCollection | undefined,
+): CustomSymbolEntry[] {
+	const lists: CustomSymbolEntry[][] = []
+	for (const event of visibleGeoEvents) {
+		const rawEvent = event.event ?? (event as unknown as { tags?: string[][] })
+		if (rawEvent && Array.isArray(rawEvent.tags)) {
+			const nip30 = getDatasetEmojiSymbols(rawEvent as GeoDataset['event'])
+			if (nip30.length > 0) lists.push(nip30)
+		}
+		const inlineProps = parseDatasetCustomSymbols(getCollectionProperties(event.featureCollection))
+		if (inlineProps.length > 0) lists.push(inlineProps)
+		const resolvedProps = parseDatasetCustomSymbols(
+			getCollectionProperties(resolvedCollectionResolver(event)),
+		)
+		if (resolvedProps.length > 0) lists.push(resolvedProps)
+	}
+	return lists.length > 0 ? mergeCustomSymbols(...lists) : []
+}
+
 // Layer/Source IDs
 const REMOTE_SOURCE_ID = 'geo-editor-remote-datasets'
 const REMOTE_FILL_LAYER = 'geo-editor-remote-fill'
+const REMOTE_FILL_PATTERN_LAYER = 'geo-editor-remote-fill-pattern'
 const REMOTE_LINE_LAYER = 'geo-editor-remote-line'
 const REMOTE_LINE_DASHED_LAYER = 'geo-editor-remote-line-dashed'
 const REMOTE_LINE_DOTTED_LAYER = 'geo-editor-remote-line-dotted'
+const REMOTE_LINE_SYMBOL_DENSE_LAYER = 'geo-editor-remote-line-symbol-dense'
+const REMOTE_LINE_SYMBOL_LAYER = 'geo-editor-remote-line-symbol'
+const REMOTE_LINE_SYMBOL_WIDE_LAYER = 'geo-editor-remote-line-symbol-wide'
+const REMOTE_LINE_SYMBOL_PAIR_LAYER = 'geo-editor-remote-line-symbol-pair'
 const REMOTE_LINE_ARROW_LAYER = 'geo-editor-remote-line-arrow'
 const REMOTE_POINT_LAYER = 'geo-editor-remote-point'
+const REMOTE_POINT_MARKER_LAYER = 'geo-editor-remote-point-marker'
 const REMOTE_POINT_ICON_LAYER = 'geo-editor-remote-point-icon'
+const REMOTE_POINT_ICON_COLOR_LAYER = 'geo-editor-remote-point-icon-color'
 const REMOTE_LABEL_LAYER = 'geo-editor-remote-label'
 const REMOTE_LINE_LABEL_LAYER = 'geo-editor-remote-line-label'
+const REMOTE_LINE_LABEL_INLINE_DENSE_LAYER = 'geo-editor-remote-line-label-inline-dense'
+const REMOTE_LINE_LABEL_INLINE_LAYER = 'geo-editor-remote-line-label-inline'
+const REMOTE_LINE_LABEL_INLINE_WIDE_LAYER = 'geo-editor-remote-line-label-inline-wide'
 const REMOTE_ANNOTATION_ANCHOR_LAYER = 'geo-editor-remote-annotation-anchor'
 const REMOTE_ANNOTATION_LAYER = 'geo-editor-remote-annotation'
 const BLOB_PREVIEW_SOURCE_ID = 'geo-editor-blob-preview'
@@ -63,17 +120,27 @@ const REMOTE_POLYGON_STROKE_LAYER = 'geo-editor-remote-polygon-stroke'
 
 const REMOTE_FEATURE_LAYER_IDS = Object.freeze({
 	fill: REMOTE_FILL_LAYER,
+	'fill-pattern': REMOTE_FILL_PATTERN_LAYER,
 	'polygon-stroke': REMOTE_POLYGON_STROKE_LAYER,
 	line: REMOTE_LINE_LAYER,
 	'line-dashed': REMOTE_LINE_DASHED_LAYER,
 	'line-dotted': REMOTE_LINE_DOTTED_LAYER,
+	'line-symbol-dense': REMOTE_LINE_SYMBOL_DENSE_LAYER,
+	'line-symbol': REMOTE_LINE_SYMBOL_LAYER,
+	'line-symbol-wide': REMOTE_LINE_SYMBOL_WIDE_LAYER,
+	'line-symbol-pair': REMOTE_LINE_SYMBOL_PAIR_LAYER,
 	'line-arrow': REMOTE_LINE_ARROW_LAYER,
 	point: REMOTE_POINT_LAYER,
+	'point-marker': REMOTE_POINT_MARKER_LAYER,
 	'point-icon': REMOTE_POINT_ICON_LAYER,
+	'point-icon-color': REMOTE_POINT_ICON_COLOR_LAYER,
 	'annotation-anchor': REMOTE_ANNOTATION_ANCHOR_LAYER,
 	'annotation-text': REMOTE_ANNOTATION_LAYER,
 	label: REMOTE_LABEL_LAYER,
 	'line-label': REMOTE_LINE_LABEL_LAYER,
+	'line-label-inline-dense': REMOTE_LINE_LABEL_INLINE_DENSE_LAYER,
+	'line-label-inline': REMOTE_LINE_LABEL_INLINE_LAYER,
+	'line-label-inline-wide': REMOTE_LINE_LABEL_INLINE_WIDE_LAYER,
 })
 
 // Clustering source/layer IDs
@@ -81,7 +148,9 @@ const CLUSTERED_SOURCE_ID = 'geo-editor-clustered-points'
 const CLUSTER_CIRCLE_LAYER = 'geo-editor-cluster-circles'
 const CLUSTER_COUNT_LAYER = 'geo-editor-cluster-count'
 const UNCLUSTERED_POINT_LAYER = 'geo-editor-unclustered-point'
+const UNCLUSTERED_POINT_MARKER_LAYER = 'geo-editor-unclustered-point-marker'
 const UNCLUSTERED_POINT_ICON_LAYER = 'geo-editor-unclustered-point-icon'
+const UNCLUSTERED_POINT_ICON_COLOR_LAYER = 'geo-editor-unclustered-point-icon-color'
 
 // Temporal Sighting (kind 37522) marker source/layer IDs (D-05/D-06).
 const SIGHTING_SOURCE_ID = 'geo-editor-sightings'
@@ -118,13 +187,22 @@ const BEACON_COLOR_LIVE = '#fdc700' // --primary — the live focal point
 const BEACON_COLOR_GREY = '#737373' // --muted-foreground — stale/ended
 export {
 	REMOTE_FILL_LAYER,
+	REMOTE_FILL_PATTERN_LAYER,
 	REMOTE_LINE_LAYER,
 	REMOTE_LINE_DASHED_LAYER,
 	REMOTE_LINE_DOTTED_LAYER,
+	REMOTE_LINE_SYMBOL_DENSE_LAYER,
+	REMOTE_LINE_SYMBOL_LAYER,
+	REMOTE_LINE_SYMBOL_WIDE_LAYER,
+	REMOTE_LINE_SYMBOL_PAIR_LAYER,
 	REMOTE_LINE_ARROW_LAYER,
 	REMOTE_POINT_LAYER,
+	REMOTE_POINT_MARKER_LAYER,
 	REMOTE_LABEL_LAYER,
 	REMOTE_LINE_LABEL_LAYER,
+	REMOTE_LINE_LABEL_INLINE_DENSE_LAYER,
+	REMOTE_LINE_LABEL_INLINE_LAYER,
+	REMOTE_LINE_LABEL_INLINE_WIDE_LAYER,
 	REMOTE_ANNOTATION_ANCHOR_LAYER,
 	REMOTE_ANNOTATION_LAYER,
 	REMOTE_POLYGON_PROXY_LAYER,
@@ -358,6 +436,7 @@ export function useMapLayers({
 	const [remoteLayersReady, setRemoteLayersReady] = useState(false)
 	const [styleInitVersion, setStyleInitVersion] = useState(0)
 	const blobPreviewCollection = useEditorStore((state) => state.blobPreviewCollection)
+	const collectionMeta = useEditorStore((state) => state.collectionMeta)
 	const pointClusteringEnabled = useEditorStore((state) => state.pointClusteringEnabled)
 	const geometryPointProxyEnabled = useEditorStore((state) => state.geometryPointProxyEnabled)
 	const mapStackEntries = useEditorStore((state) => state.mapStackEntries)
@@ -412,6 +491,38 @@ export function useMapLayers({
 	const syncRemoteDatasetsRef = useRef<(() => void) | null>(null)
 	const zoomSyncFrameRef = useRef<number | null>(null)
 
+	// Register NIP-30 `emoji` tags and dataset `'earthly:symbols'` into the custom
+	// icon loader registry whenever visible datasets, active editor metadata, local
+	// drafts, or blob previews change.
+	useEffect(() => {
+		void resolvedCollectionsVersion
+		const lists: CustomSymbolEntry[][] = []
+		const datasetSymbols = collectDatasetCustomSymbols(visibleGeoEvents, resolvedCollectionResolver)
+		if (datasetSymbols.length > 0) lists.push(datasetSymbols)
+
+		const editorMetaSymbols = parseDatasetCustomSymbols(collectionMeta?.customProperties)
+		if (editorMetaSymbols.length > 0) lists.push(editorMetaSymbols)
+
+		for (const draft of Object.values(geoEditDrafts)) {
+			const draftSymbols = parseDatasetCustomSymbols(draft.collectionMeta?.customProperties)
+			if (draftSymbols.length > 0) lists.push(draftSymbols)
+		}
+
+		const previewSymbols = parseDatasetCustomSymbols(getCollectionProperties(blobPreviewCollection))
+		if (previewSymbols.length > 0) lists.push(previewSymbols)
+
+		if (lists.length > 0) {
+			registerCustomSymbols(mergeCustomSymbols(...lists))
+		}
+	}, [
+		visibleGeoEvents,
+		resolvedCollectionResolver,
+		resolvedCollectionsVersion,
+		collectionMeta,
+		geoEditDrafts,
+		blobPreviewCollection,
+	])
+
 	useEffect(() => {
 		if (!mapRef.current || !mounted) return
 		const mapInstance = mapRef.current
@@ -462,6 +573,8 @@ export function useMapLayers({
 			}
 
 			try {
+				registerMarkupImages(mapInstance)
+
 				// Add source if it doesn't exist
 				if (!mapInstance.getSource(REMOTE_SOURCE_ID)) {
 					mapInstance.addSource(REMOTE_SOURCE_ID, {
@@ -630,6 +743,35 @@ export function useMapLayers({
 							'circle-color': ['coalesce', ['get', 'color'], ['get', 'fillColor'], '#1d4ed8'],
 							'circle-stroke-width': ['coalesce', ['get', 'strokeWidth'], 2],
 							'circle-stroke-color': ['coalesce', ['get', 'strokeColor'], '#fff'],
+							'circle-opacity': ['case', hasNonCircleMarkerShapeFilter(), 0, 1],
+							'circle-stroke-opacity': ['case', hasNonCircleMarkerShapeFilter(), 0, 1],
+						},
+					})
+				}
+
+				if (!mapInstance.getLayer(UNCLUSTERED_POINT_MARKER_LAYER)) {
+					mapInstance.addLayer({
+						id: UNCLUSTERED_POINT_MARKER_LAYER,
+						type: 'symbol',
+						source: CLUSTERED_SOURCE_ID,
+						filter: [
+							'all',
+							['!', ['has', 'point_count']],
+							['!=', ['get', 'featureType'], 'annotation'],
+							hasShapedMarkerBackingFilter(),
+						],
+						layout: {
+							'icon-image': markerShapeImageExpression(),
+							'icon-size': markerShapeSizeExpression(),
+							'icon-rotate': pointIconRotationExpression(),
+							'icon-rotation-alignment': 'map',
+							'icon-allow-overlap': true,
+							'icon-ignore-placement': true,
+						},
+						paint: {
+							'icon-color': ['coalesce', ['get', 'color'], ['get', 'fillColor'], '#1d4ed8'],
+							'icon-halo-color': ['coalesce', ['get', 'strokeColor'], '#ffffff'],
+							'icon-halo-width': ['coalesce', ['get', 'strokeWidth'], 2],
 						},
 					})
 				}
@@ -650,11 +792,37 @@ export function useMapLayers({
 						layout: {
 							'icon-image': displayIconImageExpression(),
 							'icon-size': displayIconSizeExpression(),
+							'icon-rotate': pointIconRotationExpression(),
+							'icon-rotation-alignment': 'map',
 							'icon-allow-overlap': true,
 							'icon-ignore-placement': true,
 						},
 						paint: {
-							'icon-color': displayIconColorExpression(),
+							'icon-color': pointIconColorExpression({ defaultColor: '#1d4ed8' }),
+							'icon-halo-color': pointIconHaloColorExpression({ defaultColor: '#1d4ed8' }),
+							'icon-halo-width': pointIconHaloWidthExpression(),
+						},
+					})
+				}
+
+				if (!mapInstance.getLayer(UNCLUSTERED_POINT_ICON_COLOR_LAYER)) {
+					mapInstance.addLayer({
+						id: UNCLUSTERED_POINT_ICON_COLOR_LAYER,
+						type: 'symbol',
+						source: CLUSTERED_SOURCE_ID,
+						filter: [
+							'all',
+							['!', ['has', 'point_count']],
+							['!=', ['get', 'featureType'], 'annotation'],
+							hasCustomDisplayIconFilter(),
+						],
+						layout: {
+							'icon-image': customColorIconImageExpression(),
+							'icon-size': displayIconSizeExpression(),
+							'icon-rotate': pointIconRotationExpression(),
+							'icon-rotation-alignment': 'map',
+							'icon-allow-overlap': true,
+							'icon-ignore-placement': true,
 						},
 					})
 				}
@@ -947,6 +1115,14 @@ export function useMapLayers({
 				const clusteredSource = map.getSource(CLUSTERED_SOURCE_ID) as GeoJSONSource | undefined
 				if (!source) return
 
+				const datasetSymbols = collectDatasetCustomSymbols(
+					visibleGeoEvents,
+					resolvedCollectionResolver,
+				)
+				if (datasetSymbols.length > 0) {
+					registerCustomSymbols(datasetSymbols)
+				}
+
 				const collection = convertGeoEventsToFeatureCollection(visibleGeoEvents, (event) => {
 					const resolved = resolvedCollectionResolver(event)
 					const source = resolved ?? event.featureCollection
@@ -992,6 +1168,11 @@ export function useMapLayers({
 				const safeFeatures = filteredCollection.features.filter(
 					(f) => f.type === 'Feature' && f.geometry !== null && isGeoJsonGeometry(f.geometry),
 				)
+
+				registerFeatureFillPatterns(map, safeFeatures, {
+					defaultColor: '#1d4ed8',
+					defaultOpacity: 0.15,
+				})
 
 				// Keep annotations out of clustering so they retain their label/popup behavior.
 				const pointFeatures = safeFeatures.filter((f) => {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec'
 import type { FeatureCollection, Point } from 'geojson'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import type * as maplibregl from 'maplibre-gl'
@@ -302,17 +303,27 @@ describe('presentation layer specifications', () => {
 
 		const opacityPaintKeys = {
 			fill: ['fill-opacity'],
+			'fill-pattern': ['fill-opacity'],
 			'polygon-stroke': ['line-opacity'],
 			line: ['line-opacity'],
 			'line-dashed': ['line-opacity'],
 			'line-dotted': ['line-opacity'],
+			'line-symbol-dense': ['icon-opacity'],
+			'line-symbol': ['icon-opacity'],
+			'line-symbol-wide': ['icon-opacity'],
+			'line-symbol-pair': ['icon-opacity'],
 			'line-arrow': ['icon-opacity'],
 			point: ['circle-opacity', 'circle-stroke-opacity'],
+			'point-marker': ['icon-opacity'],
 			'point-icon': ['icon-opacity'],
+			'point-icon-color': ['icon-opacity'],
 			'annotation-anchor': ['circle-opacity', 'circle-stroke-opacity'],
 			'annotation-text': ['text-opacity'],
 			label: ['text-opacity'],
 			'line-label': ['text-opacity'],
+			'line-label-inline-dense': ['text-opacity'],
+			'line-label-inline': ['text-opacity'],
+			'line-label-inline-wide': ['text-opacity'],
 		}
 		for (const [index, spec] of specs.entries()) {
 			const role = PRESENTATION_LAYER_ROLE_ORDER[index]
@@ -328,6 +339,76 @@ describe('presentation layer specifications', () => {
 		expect(
 			JSON.stringify(specs.find((spec) => spec.id === expectedIds['polygon-stroke'])?.paint),
 		).toContain('strokeOpacity')
+
+		const styleErrors = validateStyleMin({
+			version: 8,
+			glyphs: 'https://example.invalid/{fontstack}/{range}.pbf',
+			sources: {
+				[materialized.sourceId]: {
+					type: 'geojson',
+					data: materialized.featureCollection,
+				},
+			},
+			layers: [...specs],
+		})
+		expect(styleErrors).toEqual([])
+	})
+
+	test('materializes Phase 1 markup styles and strips markerShape/iconRotation on collapsed geometry proxies', () => {
+		const materialized = materializePresentationLayer({
+			carrierId: 'story',
+			layer: layer('markup', {
+				style: {
+					fillPattern: 'hatch',
+					labelPlacement: 'line',
+					labelSpacingPx: 180,
+					lineSymbol: { icon: 'triangle', alternateIcon: 'semicircle', side: 'right' },
+					markerShape: 'none',
+					iconRotation: 45,
+				},
+			}),
+			featureCollection: {
+				type: 'FeatureCollection',
+				features: [
+					{
+						type: 'Feature',
+						id: 'tiny-poly',
+						geometry: {
+							type: 'Polygon',
+							coordinates: [
+								[
+									[0, 0],
+									[0.001, 0],
+									[0.001, 0.001],
+									[0, 0],
+								],
+							],
+						},
+						properties: {},
+					},
+				],
+			},
+		})
+		const poly = materialized.featureCollection.features[0]
+		expect(poly?.properties?.fillPattern).toBe('hatch')
+		expect(poly?.properties?.labelPlacement).toBe('line')
+		expect(poly?.properties?.lineSymbol).toEqual({
+			icon: 'triangle',
+			alternateIcon: 'semicircle',
+			side: 'right',
+		})
+
+		const collapsed = materializePresentationLayerForViewport(
+			materialized,
+			{ project: ([lng, lat]) => ({ x: lng * 1000, y: lat * 1000 }) },
+			true,
+		)
+		const proxy = collapsed.featureCollection.features.find(
+			(feature) => feature.properties?.proxyFeature === true,
+		)
+		expect(proxy).toBeDefined()
+		expect(proxy?.properties?.markerShape).toBeUndefined()
+		expect(proxy?.properties?.iconRotation).toBeUndefined()
 	})
 })
 

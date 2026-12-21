@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { EarthlyRouteState } from '@/router/routeContract'
 import { EarthlyRouteStateProvider } from '@/router/routeState'
 import { Toolbar, type ToolbarProps } from '../Toolbar'
+import { DrawButtonGroup } from './DrawButtonGroup'
 
 const TEST_ROUTE_STATE: EarthlyRouteState = {
 	kind: 'browse',
@@ -72,5 +73,19 @@ describe('Toolbar host slot and default search behavior', () => {
 		})
 
 		expect(html).toContain('aria-label="Search location"')
+	})
+
+	test('DrawButtonGroup supports optional markup modes with aria-pressed state', () => {
+		const html = renderToStaticMarkup(
+			<DrawButtonGroup mode="draw_curved_arrow" onModeChange={() => {}} showMarkupModes />,
+		)
+
+		expect(html).toContain('aria-label="Draw point"')
+		expect(html).toContain('aria-label="Draw line"')
+		expect(html).toContain('aria-label="Draw polygon"')
+		expect(html).toContain('aria-label="Draw label"')
+		expect(html).toContain('aria-label="Draw curved arrow"')
+		expect(html).toContain('aria-label="Draw dimension"')
+		expect(html).toContain('aria-pressed="true"')
 	})
 })

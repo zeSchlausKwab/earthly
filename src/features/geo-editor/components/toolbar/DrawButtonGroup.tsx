@@ -1,4 +1,12 @@
-import { ArrowUpRight, MapPin, Pentagon, Route, Type } from 'lucide-react'
+import {
+	ArrowLeftRight,
+	ArrowUpRight,
+	CornerUpRight,
+	MapPin,
+	Pentagon,
+	Route,
+	Type,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -8,6 +16,7 @@ export interface DrawButtonGroupProps {
 	mode: EditorMode
 	onModeChange: (mode: EditorMode) => void
 	onArrowDraw?: () => void
+	showMarkupModes?: boolean
 	disabled?: boolean
 	small?: boolean
 }
@@ -19,20 +28,27 @@ export const drawModes = [
 	{ key: 'draw_annotation', icon: Type, label: 'Draw label' },
 ] as const
 
+export const markupDrawModes = [
+	{ key: 'draw_curved_arrow', icon: CornerUpRight, label: 'Draw curved arrow' },
+	{ key: 'draw_dimension', icon: ArrowLeftRight, label: 'Draw dimension' },
+] as const
+
 export function DrawButtonGroup({
 	mode,
 	onModeChange,
 	onArrowDraw,
+	showMarkupModes = false,
 	disabled,
 	small,
 }: DrawButtonGroupProps) {
 	const iconSize = small ? 'h-3.5 w-3.5' : 'h-4 w-4'
 	const buttonSize = small ? 'h-8 w-8' : 'h-9 w-9'
+	const visibleModes = showMarkupModes ? [...drawModes, ...markupDrawModes] : drawModes
 
 	return (
 		<TooltipProvider delayDuration={500}>
 			<ButtonGroup>
-				{drawModes.map(({ key, icon: Icon, label }) => (
+				{visibleModes.map(({ key, icon: Icon, label }) => (
 					<Tooltip key={key}>
 						<TooltipTrigger asChild>
 							<Button
@@ -43,6 +59,7 @@ export function DrawButtonGroup({
 								onClick={() => onModeChange(key)}
 								className={`${buttonSize} rounded-none`}
 								aria-label={label}
+								aria-pressed={mode === key}
 							>
 								<Icon className={iconSize} />
 							</Button>

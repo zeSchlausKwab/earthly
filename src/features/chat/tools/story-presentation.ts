@@ -52,6 +52,39 @@ const styleProperties: Record<(typeof MAP_PRESENTATION_STYLE_KEYS)[number], Tool
 	arrowStart: { type: 'boolean' },
 	arrowEnd: { type: 'boolean' },
 	displayIcon: { type: 'string', description: 'An existing bundled lucide:<icon-name> id.' },
+	fillPattern: { type: 'string', enum: ['solid', 'hatch', 'crosshatch', 'dots'] },
+	labelPlacement: { type: 'string', enum: ['centroid', 'line'] },
+	labelSpacingPx: { type: 'number', exclusiveMinimum: 0, maximum: limits.labelSpacingPx.max },
+	lineSymbol: {
+		type: 'object',
+		additionalProperties: false,
+		properties: {
+			icon: {
+				type: 'string',
+				description:
+					"Built-in geometric stamp ('triangle', 'semicircle', 'chevron', 'tick', 'cross') or bundled lucide:<icon-name> id.",
+			},
+			spacingPx: {
+				type: 'number',
+				exclusiveMinimum: 0,
+				maximum: limits.lineSymbolSpacingPx.max,
+			},
+			side: { type: 'string', enum: ['center', 'left', 'right'] },
+			alternateIcon: {
+				type: 'string',
+				description:
+					"Optional alternating built-in stamp ('triangle', 'semicircle', 'chevron', 'tick', 'cross') or bundled lucide:<icon-name> id.",
+			},
+			size: { type: 'number', exclusiveMinimum: 0, maximum: limits.lineSymbolSize.max },
+		},
+		required: ['icon'],
+	},
+	markerShape: { type: 'string', enum: ['circle', 'square', 'rect', 'none'] },
+	iconRotation: {
+		type: 'number',
+		minimum: limits.iconRotation[0],
+		maximum: limits.iconRotation[1],
+	},
 }
 
 export const storyPresentationSchema: ToolJsonSchema = {

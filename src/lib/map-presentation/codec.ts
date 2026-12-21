@@ -1,14 +1,31 @@
 import { encodeNostrFeatureId } from '@/lib/nostr/references'
+import {
+	BLOSSOM_NAMESPACE,
+	BLOSSOM_SHA256_RE,
+	CUSTOM_SHORTCODE_RE,
+	EMOJI_NAMESPACE,
+} from '@/lib/geo/symbolPacks'
 import { LUCIDE_ICON_NAMES } from '@/features/geo-editor/icons/lucideIcons'
+import {
+	BUILTIN_LINE_STAMP_IDS,
+	FILL_PATTERNS,
+	LABEL_PLACEMENTS,
+	LINE_SYMBOL_SIDES,
+	MARKER_SHAPES,
+} from '@/features/geo-editor/types/styleProperties'
 import {
 	MAP_PRESENTATION_SOURCE_KIND,
 	MAP_PRESENTATION_VERSION,
 	type MapPresentationCameraV1,
+	type MapPresentationFillPatternV1,
 	type MapPresentationIssue,
 	type MapPresentationIssueCode,
+	type MapPresentationLabelPlacementV1,
 	type MapPresentationLayerV1,
 	type LocalMapPresentationSource,
 	type MapPresentationLayerSource,
+	type MapPresentationLineSymbolV1,
+	type MapPresentationMarkerShapeV1,
 	type MapPresentationParseResult,
 	type MapPresentationSource,
 	type MapPresentationStyleOverrideV1,
@@ -29,6 +46,10 @@ export const MAP_PRESENTATION_LIMITS = Object.freeze({
 	pitch: Object.freeze([0, 85] as const),
 	strokeWidth: Object.freeze({ minExclusive: 0, max: 64 }),
 	radius: Object.freeze({ minExclusive: 0, max: 128 }),
+	labelSpacingPx: Object.freeze({ minExclusive: 0, max: 4_096 }),
+	lineSymbolSpacingPx: Object.freeze({ minExclusive: 0, max: 2_048 }),
+	lineSymbolSize: Object.freeze({ minExclusive: 0, max: 128 }),
+	iconRotation: Object.freeze([-360, 360] as const),
 	colorLength: 64,
 	viewTitleLength: 200,
 	viewCaptionLength: 2_000,
@@ -46,10 +67,22 @@ export const MAP_PRESENTATION_STYLE_KEYS = Object.freeze([
 	'arrowStart',
 	'arrowEnd',
 	'displayIcon',
+	'fillPattern',
+	'labelPlacement',
+	'labelSpacingPx',
+	'lineSymbol',
+	'markerShape',
+	'iconRotation',
 ] as const)
 
 const STYLE_KEY_SET = new Set<string>(MAP_PRESENTATION_STYLE_KEYS)
 const BUNDLED_DISPLAY_ICON_IDS = new Set(LUCIDE_ICON_NAMES.map((name) => `lucide:${name}`))
+const FILL_PATTERN_SET = new Set<string>(FILL_PATTERNS)
+const LABEL_PLACEMENT_SET = new Set<string>(LABEL_PLACEMENTS)
+const BUILTIN_LINE_STAMP_SET = new Set<string>(BUILTIN_LINE_STAMP_IDS)
+const LINE_SYMBOL_SIDE_SET = new Set<string>(LINE_SYMBOL_SIDES)
+const MARKER_SHAPE_SET = new Set<string>(MARKER_SHAPES)
+const LINE_SYMBOL_KEY_SET = new Set<string>(['icon', 'spacingPx', 'side', 'alternateIcon', 'size'])
 const STABLE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/u
 const HEX_COLOR_PATTERN = /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/iu
 const NAMED_COLOR_PATTERN = /^[a-z]{1,32}$/iu
@@ -185,7 +218,7 @@ export function mapPresentationSourceKey(source: MapPresentationLayerSource): st
 export function parseLocalMapPresentationReference(
 	value: unknown,
 ): LocalMapPresentationSource | null {
-	if (typeof value !== 'string' || !/^earthly-draft:[a-zA-Z0-9_%~.\-]+$/u.test(value)) return null
+	if (typeof value !== 'string' || !/^earthly-draft:[a-zA-Z0-9_%~.-]+$/u.test(value)) return null
 	try {
 		return parseLocalMapPresentationSource({
 			kind: 'local-map',
@@ -325,6 +358,138 @@ export function parseMapPresentationCamera(
 	return { value: Object.freeze(camera), issues: Object.freeze([]) }
 }
 
+function isSafeCustomDisplayIcon(value: unknown): value is string {
+	if (typeof value !== 'string') return false
+	if (value.startsWith(`${EMOJI_NAMESPACE}:`)) {
+		return CUSTOM_SHORTCODE_RE.test(value.slice(EMOJI_NAMESPACE.length + 1))
+	}
+	if (value.startsWith(`${BLOSSOM_NAMESPACE}:`)) {
+		return BLOSSOM_SHA256_RE.test(value.slice(BLOSSOM_NAMESPACE.length + 1))
+	}
+	return false
+}
+
+function isSafeDisplayIcon(value: unknown): value is string {
+	return (
+		typeof value === 'string' &&
+		(BUNDLED_DISPLAY_ICON_IDS.has(value) || isSafeCustomDisplayIcon(value))
+	)
+}
+
+function isSafeLineSymbolIcon(value: unknown): value is string {
+	return (
+		typeof value === 'string' && (BUILTIN_LINE_STAMP_SET.has(value) || isSafeDisplayIcon(value))
+	)
+}
+
+function parseLineSymbol(value: unknown, path: string): ParsedValue<MapPresentationLineSymbolV1> {
+	if (!isRecord(value)) {
+		return {
+			issues: [issue('invalid-style', path, 'lineSymbol must be an object.')],
+		}
+	}
+
+	const issues: MapPresentationIssue[] = []
+	for (const key of Object.keys(value)) {
+		if (!LINE_SYMBOL_KEY_SET.has(key)) {
+			issues.push(issue('invalid-style', `${path}.${key}`, `Unknown lineSymbol key '${key}'.`))
+		}
+	}
+
+	if (!isSafeLineSymbolIcon(value.icon)) {
+		issues.push(
+			issue(
+				'invalid-style',
+				`${path}.icon`,
+				`lineSymbol.icon must be a built-in stamp (${BUILTIN_LINE_STAMP_IDS.join(', ')}), a bundled lucide:<name> icon id, an emoji:<shortcode> id, or a blossom:<64-hex-sha256> id.`,
+			),
+		)
+		return { issues: Object.freeze(issues) }
+	}
+
+	let spacingPx: number | undefined
+	if (hasOwn(value, 'spacingPx')) {
+		const candidate = value.spacingPx
+		if (
+			typeof candidate === 'number' &&
+			Number.isFinite(candidate) &&
+			candidate > 0 &&
+			candidate <= MAP_PRESENTATION_LIMITS.lineSymbolSpacingPx.max
+		) {
+			spacingPx = candidate
+		} else {
+			issues.push(
+				issue(
+					'invalid-style',
+					`${path}.spacingPx`,
+					`lineSymbol.spacingPx must be a finite number greater than 0 and at most ${MAP_PRESENTATION_LIMITS.lineSymbolSpacingPx.max}.`,
+				),
+			)
+		}
+	}
+
+	let side: MapPresentationLineSymbolV1['side']
+	if (hasOwn(value, 'side')) {
+		const candidate = value.side
+		if (typeof candidate === 'string' && LINE_SYMBOL_SIDE_SET.has(candidate)) {
+			side = candidate as MapPresentationLineSymbolV1['side']
+		} else {
+			issues.push(
+				issue(
+					'invalid-style',
+					`${path}.side`,
+					"lineSymbol.side must be 'center', 'left', or 'right'.",
+				),
+			)
+		}
+	}
+
+	let alternateIcon: string | undefined
+	if (hasOwn(value, 'alternateIcon')) {
+		if (isSafeLineSymbolIcon(value.alternateIcon)) {
+			alternateIcon = value.alternateIcon
+		} else {
+			issues.push(
+				issue(
+					'invalid-style',
+					`${path}.alternateIcon`,
+					`lineSymbol.alternateIcon must be a built-in stamp (${BUILTIN_LINE_STAMP_IDS.join(', ')}), a bundled lucide:<name> icon id, an emoji:<shortcode> id, or a blossom:<64-hex-sha256> id.`,
+				),
+			)
+		}
+	}
+
+	let size: number | undefined
+	if (hasOwn(value, 'size')) {
+		const candidate = value.size
+		if (
+			typeof candidate === 'number' &&
+			Number.isFinite(candidate) &&
+			candidate > 0 &&
+			candidate <= MAP_PRESENTATION_LIMITS.lineSymbolSize.max
+		) {
+			size = candidate
+		} else {
+			issues.push(
+				issue(
+					'invalid-style',
+					`${path}.size`,
+					`lineSymbol.size must be a finite number greater than 0 and at most ${MAP_PRESENTATION_LIMITS.lineSymbolSize.max}.`,
+				),
+			)
+		}
+	}
+
+	const symbol: MapPresentationLineSymbolV1 = {
+		icon: value.icon,
+		...(spacingPx !== undefined ? { spacingPx } : {}),
+		...(side !== undefined ? { side } : {}),
+		...(alternateIcon !== undefined ? { alternateIcon } : {}),
+		...(size !== undefined ? { size } : {}),
+	}
+	return { value: Object.freeze(symbol), issues: Object.freeze(issues) }
+}
+
 export function parseMapPresentationStyle(
 	value: unknown,
 	path = '$',
@@ -336,7 +501,7 @@ export function parseMapPresentationStyle(
 	}
 
 	const issues: MapPresentationIssue[] = []
-	const style: Record<string, string | number | boolean> = {}
+	const style: Record<string, string | number | boolean | MapPresentationLineSymbolV1> = {}
 	for (const key of Object.keys(value)) {
 		if (!STYLE_KEY_SET.has(key)) {
 			issues.push(
@@ -417,14 +582,105 @@ export function parseMapPresentationStyle(
 
 	if (hasOwn(value, 'displayIcon')) {
 		const candidate = value.displayIcon
-		if (typeof candidate === 'string' && BUNDLED_DISPLAY_ICON_IDS.has(candidate)) {
+		if (isSafeDisplayIcon(candidate)) {
 			style.displayIcon = candidate
 		} else {
 			issues.push(
 				issue(
 					'invalid-style',
 					`${path}.displayIcon`,
-					'displayIcon must be one of the bundled lucide:<name> icon ids.',
+					'displayIcon must be a bundled lucide:<name>, emoji:<shortcode>, or blossom:<64-hex-sha256> icon id.',
+				),
+			)
+		}
+	}
+
+	if (hasOwn(value, 'fillPattern')) {
+		const candidate = value.fillPattern
+		if (typeof candidate === 'string' && FILL_PATTERN_SET.has(candidate)) {
+			style.fillPattern = candidate as MapPresentationFillPatternV1
+		} else {
+			issues.push(
+				issue(
+					'invalid-style',
+					`${path}.fillPattern`,
+					"fillPattern must be 'solid', 'hatch', 'crosshatch', or 'dots'.",
+				),
+			)
+		}
+	}
+
+	if (hasOwn(value, 'labelPlacement')) {
+		const candidate = value.labelPlacement
+		if (typeof candidate === 'string' && LABEL_PLACEMENT_SET.has(candidate)) {
+			style.labelPlacement = candidate as MapPresentationLabelPlacementV1
+		} else {
+			issues.push(
+				issue(
+					'invalid-style',
+					`${path}.labelPlacement`,
+					"labelPlacement must be 'centroid' or 'line'.",
+				),
+			)
+		}
+	}
+
+	if (hasOwn(value, 'labelSpacingPx')) {
+		const candidate = value.labelSpacingPx
+		if (
+			typeof candidate === 'number' &&
+			Number.isFinite(candidate) &&
+			candidate > 0 &&
+			candidate <= MAP_PRESENTATION_LIMITS.labelSpacingPx.max
+		) {
+			style.labelSpacingPx = candidate
+		} else {
+			issues.push(
+				issue(
+					'invalid-style',
+					`${path}.labelSpacingPx`,
+					`labelSpacingPx must be a finite number greater than 0 and at most ${MAP_PRESENTATION_LIMITS.labelSpacingPx.max}.`,
+				),
+			)
+		}
+	}
+
+	if (hasOwn(value, 'lineSymbol')) {
+		const parsed = parseLineSymbol(value.lineSymbol, `${path}.lineSymbol`)
+		issues.push(...parsed.issues)
+		if (parsed.value) style.lineSymbol = parsed.value
+	}
+
+	if (hasOwn(value, 'markerShape')) {
+		const candidate = value.markerShape
+		if (typeof candidate === 'string' && MARKER_SHAPE_SET.has(candidate)) {
+			style.markerShape = candidate as MapPresentationMarkerShapeV1
+		} else {
+			issues.push(
+				issue(
+					'invalid-style',
+					`${path}.markerShape`,
+					"markerShape must be 'circle', 'square', 'rect', or 'none'.",
+				),
+			)
+		}
+	}
+
+	if (hasOwn(value, 'iconRotation')) {
+		if (
+			isFiniteInRange(
+				value.iconRotation,
+				MAP_PRESENTATION_LIMITS.iconRotation[0],
+				MAP_PRESENTATION_LIMITS.iconRotation[1],
+			)
+		) {
+			style.iconRotation = value.iconRotation
+		} else {
+			issues.push(
+				issue(
+					'invalid-style',
+					`${path}.iconRotation`,
+					`iconRotation must be a finite number in [${MAP_PRESENTATION_LIMITS.iconRotation.join(', ')}].`,
 				),
 			)
 		}

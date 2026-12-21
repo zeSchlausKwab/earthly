@@ -173,6 +173,179 @@ describe('MapPresentationV1 codec', () => {
 		expect(parsed.issues.map((entry) => entry.code)).toContain('unknown-style-key')
 		expect(parsed.issues.filter((entry) => entry.code === 'invalid-style').length).toBe(4)
 	})
+
+	test('validates and round-trips Phase 1 cartographic markup style overrides', () => {
+		const raw = {
+			version: 1,
+			layers: [
+				{
+					...layer('weather-front'),
+					style: {
+						fillPattern: 'crosshatch',
+						labelPlacement: 'line',
+						labelSpacingPx: 220,
+						lineSymbol: {
+							icon: 'triangle',
+							alternateIcon: 'semicircle',
+							side: 'right',
+							spacingPx: 28,
+							size: 1.2,
+						},
+						markerShape: 'square',
+						iconRotation: -45,
+					},
+				},
+			],
+		}
+
+		const normalized = normalizeMapPresentation(raw)
+		const style = normalized.layers[0]?.style
+		expect(style).toEqual({
+			fillPattern: 'crosshatch',
+			labelPlacement: 'line',
+			labelSpacingPx: 220,
+			lineSymbol: {
+				icon: 'triangle',
+				spacingPx: 28,
+				side: 'right',
+				alternateIcon: 'semicircle',
+				size: 1.2,
+			},
+			markerShape: 'square',
+			iconRotation: -45,
+		})
+		expect(Object.isFrozen(style?.lineSymbol)).toBe(true)
+
+		const reparsed = parseMapPresentationJSON(stringifyMapPresentation(raw))
+		expect(reparsed.status).toBe('valid')
+		if (reparsed.status === 'valid') expect(reparsed.value).toEqual(normalized)
+	})
+
+	test('rejects CSS URLs and unsafe values in Phase 1 markup style overrides', () => {
+		const parsed = parseMapPresentation({
+			version: 1,
+			layers: [
+				{
+					...layer('unsafe'),
+					style: {
+						fillPattern: 'url(https://evil.example/p.png)',
+						labelPlacement: 'floating',
+						labelSpacingPx: -10,
+						lineSymbol: {
+							icon: 'url(javascript:alert(1))',
+							side: 'diagonal',
+							spacingPx: 0,
+						},
+						markerShape: 'url(data:image/svg+xml,<svg/>)',
+						iconRotation: 720,
+					},
+				},
+				{
+					...layer('unsafe-alt'),
+					style: {
+						lineSymbol: {
+							icon: 'lucide:anchor',
+							alternateIcon: 'https://evil.example/icon.svg',
+							spacingPx: 32,
+							unknownKey: true,
+						},
+					},
+				},
+			],
+		})
+		expect(parsed.status).toBe('valid')
+		if (parsed.status !== 'valid') return
+		expect(parsed.value.layers[0]?.style).toBeUndefined()
+		expect(parsed.value.layers[1]?.style).toEqual({
+			lineSymbol: {
+				icon: 'lucide:anchor',
+				spacingPx: 32,
+			},
+		})
+		expect(parsed.issues.every((entry) => entry.code === 'invalid-style')).toBe(true)
+		expect(parsed.issues.length).toBeGreaterThanOrEqual(8)
+	})
+
+	test('allows Phase 2 emoji:<shortcode> and blossom:<64-hex-sha256> icons while rejecting raw URLs', () => {
+		const validHash = '0123456789abcdef'.repeat(4)
+		const valid = parseMapPresentation({
+			version: 1,
+			layers: [
+				{
+					...layer('custom-emoji'),
+					style: {
+						displayIcon: 'emoji:trench_bunker',
+						lineSymbol: {
+							icon: 'emoji:cold-tooth',
+							alternateIcon: `blossom:${validHash}`,
+							side: 'right',
+							spacingPx: 28,
+						},
+					},
+				},
+				{
+					...layer('custom-blossom'),
+					style: {
+						displayIcon: `blossom:${validHash}`,
+					},
+				},
+			],
+		})
+		expect(valid.status).toBe('valid')
+		if (valid.status !== 'valid') return
+		expect(valid.issues).toEqual([])
+		expect(valid.value.layers[0]?.style).toEqual({
+			displayIcon: 'emoji:trench_bunker',
+			lineSymbol: {
+				icon: 'emoji:cold-tooth',
+				alternateIcon: `blossom:${validHash}`,
+				side: 'right',
+				spacingPx: 28,
+			},
+		})
+		expect(valid.value.layers[1]?.style).toEqual({
+			displayIcon: `blossom:${validHash}`,
+		})
+
+		const rejected = parseMapPresentation({
+			version: 1,
+			layers: [
+				{
+					...layer('bad-display-icons'),
+					style: {
+						displayIcon: 'https://evil.example/icon.svg',
+						lineSymbol: {
+							icon: 'data:image/svg+xml,<svg/>',
+							alternateIcon: 'javascript:alert(1)',
+						},
+					},
+				},
+				{
+					...layer('bad-custom-ids'),
+					style: {
+						displayIcon: 'emoji:Invalid_Upper',
+						lineSymbol: {
+							icon: 'blossom:not-64-hex',
+							alternateIcon: 'url(https://evil.example/icon.png)',
+						},
+					},
+				},
+				{
+					...layer('http-display-icon'),
+					style: {
+						displayIcon: 'http://evil.example/icon.svg',
+					},
+				},
+			],
+		})
+		expect(rejected.status).toBe('valid')
+		if (rejected.status !== 'valid') return
+		expect(rejected.value.layers[0]?.style).toBeUndefined()
+		expect(rejected.value.layers[1]?.style).toBeUndefined()
+		expect(rejected.value.layers[2]?.style).toBeUndefined()
+		expect(rejected.issues.every((entry) => entry.code === 'invalid-style')).toBe(true)
+		expect(rejected.issues.length).toBeGreaterThanOrEqual(5)
+	})
 })
 
 describe('sparse cumulative Story views', () => {

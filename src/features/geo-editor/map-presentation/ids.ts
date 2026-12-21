@@ -25,32 +25,52 @@ export const PRESENTATION_PROPERTY_KEYS = Object.freeze({
 
 export type PresentationLayerRole =
 	| 'fill'
+	| 'fill-pattern'
 	| 'polygon-stroke'
 	| 'line'
 	| 'line-dashed'
 	| 'line-dotted'
+	| 'line-symbol-dense'
+	| 'line-symbol'
+	| 'line-symbol-wide'
+	| 'line-symbol-pair'
 	| 'line-arrow'
 	| 'point'
+	| 'point-marker'
 	| 'point-icon'
+	| 'point-icon-color'
 	| 'annotation-anchor'
 	| 'annotation-text'
 	| 'label'
 	| 'line-label'
+	| 'line-label-inline-dense'
+	| 'line-label-inline'
+	| 'line-label-inline-wide'
 
 /** The order within one instance's complete MapLibre layer bundle. */
 export const PRESENTATION_LAYER_ROLE_ORDER: readonly PresentationLayerRole[] = Object.freeze([
 	'fill',
+	'fill-pattern',
 	'polygon-stroke',
 	'line',
 	'line-dashed',
 	'line-dotted',
+	'line-symbol-dense',
+	'line-symbol',
+	'line-symbol-wide',
+	'line-symbol-pair',
 	'line-arrow',
 	'point',
+	'point-marker',
 	'point-icon',
+	'point-icon-color',
 	'annotation-anchor',
 	'annotation-text',
 	'label',
 	'line-label',
+	'line-label-inline-dense',
+	'line-label-inline',
+	'line-label-inline-wide',
 ])
 
 /**

@@ -59,6 +59,8 @@ export function MobileDrawingChrome({
 	)
 	const getPointCount = useCallback(() => editor?.getDrawingPointCount() ?? 0, [editor])
 	const pointCount = useSyncExternalStore(subscribe, getPointCount, () => 0)
+	const getPreviewLabel = useCallback(() => editor?.getDrawingPreviewLabel() ?? null, [editor])
+	const previewLabel = useSyncExternalStore(subscribe, getPreviewLabel, () => null)
 	const drawing = pointCount > 0
 	const done = () => {
 		editor?.cancelDrawing()
@@ -87,7 +89,7 @@ export function MobileDrawingChrome({
 							: authoringIntent === 'fork'
 								? 'Your copy · '
 								: ''}
-						{mobileDrawingHint(mode, pointCount, selectedIds.length)}
+						{mobileDrawingHint(mode, pointCount, selectedIds.length, previewLabel)}
 					</span>
 					<button
 						type="button"

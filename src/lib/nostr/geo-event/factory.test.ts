@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { FeatureCollection } from 'geojson'
-import type { GeoDatasetEvent } from './helpers'
+import { EARTHLY_SYMBOLS_PROPERTY } from '@/lib/geo/symbolPacks'
+import { getDatasetEmojiSymbols, type GeoDatasetEvent } from './helpers'
 import { GeoDatasetFactory } from './factory'
 import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
 
@@ -66,6 +67,70 @@ describe('GeoDatasetFactory.update', () => {
 			'm image/jpeg',
 			`x ${'f'.repeat(64)}`,
 			'alt Mountain view',
+		])
+	})
+
+	test('emits NIP-30 emoji tags from dataset earthly:symbols and reads them back via getDatasetEmojiSymbols', async () => {
+		const withSymbols = {
+			type: 'FeatureCollection',
+			properties: {
+				[EARTHLY_SYMBOLS_PROPERTY]: [
+					{ shortcode: 'bunker', url: 'https://blossom.example/bunker.svg', sdf: true },
+					{ shortcode: 'radar_1', url: 'https://blossom.example/radar.png' },
+					{ shortcode: 'unsafe', url: 'http://insecure.example/x.svg' },
+				],
+			},
+			features: [],
+		} as FeatureCollection
+
+		const created = await GeoDatasetFactory.create(withSymbols, [
+			{ shortcode: 'radar_1', url: 'https://blossom.example/radar-v2.png' },
+			{ shortcode: 'harbor', url: 'https://blossom.example/harbor.svg' },
+		])
+
+		expect(created.tags).toContainEqual(['emoji', 'bunker', 'https://blossom.example/bunker.svg'])
+		expect(created.tags).toContainEqual([
+			'emoji',
+			'radar_1',
+			'https://blossom.example/radar-v2.png',
+		])
+		expect(created.tags).toContainEqual(['emoji', 'harbor', 'https://blossom.example/harbor.svg'])
+		expect(created.tags.filter((tag) => tag[0] === 'emoji')).toHaveLength(3)
+
+		const signedEvent = {
+			...created,
+			id: '1'.repeat(64),
+			pubkey: '2'.repeat(64),
+			sig: '3'.repeat(128),
+		} satisfies GeoDatasetEvent
+
+		expect(getDatasetEmojiSymbols(signedEvent)).toEqual([
+			{ shortcode: 'bunker', url: 'https://blossom.example/bunker.svg', source: 'event' },
+			{ shortcode: 'radar_1', url: 'https://blossom.example/radar-v2.png', source: 'event' },
+			{ shortcode: 'harbor', url: 'https://blossom.example/harbor.svg', source: 'event' },
+		])
+
+		// Updates also extract JSON-stringified earthly:symbols and support .customSymbols()
+		const updatedFc = {
+			type: 'FeatureCollection',
+			properties: {
+				[EARTHLY_SYMBOLS_PROPERTY]: JSON.stringify([
+					{ shortcode: 'storm', url: 'https://blossom.example/storm.svg' },
+				]),
+			},
+			features: [],
+		} as FeatureCollection
+
+		const updated = await GeoDatasetFactory.update(signedEvent, updatedFc)
+		expect(updated.tags.filter((tag) => tag[0] === 'emoji')).toEqual([
+			['emoji', 'storm', 'https://blossom.example/storm.svg'],
+		])
+
+		const replaced = await GeoDatasetFactory.create(featureCollection).customSymbols([
+			{ shortcode: 'flag_post', url: 'https://blossom.example/flag.svg' },
+		])
+		expect(replaced.tags.filter((tag) => tag[0] === 'emoji')).toEqual([
+			['emoji', 'flag_post', 'https://blossom.example/flag.svg'],
 		])
 	})
 })

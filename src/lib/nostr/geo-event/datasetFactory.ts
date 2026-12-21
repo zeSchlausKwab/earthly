@@ -19,6 +19,12 @@ import { generateShortDTag } from '@/lib/nostr/dTag'
 import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
 import { collectCalloutMedia } from '@/lib/geo/callouts'
 import {
+	buildNip30EmojiTags,
+	mergeCustomSymbols,
+	parseDatasetCustomSymbols,
+	type CustomSymbolEntry,
+} from '@/lib/geo/symbolPacks'
+import {
 	blobReferenceToTag,
 	computeBboxFor,
 	computeChecksum,
@@ -36,9 +42,25 @@ export interface BuildOptions {
 	skipMetadataUpdate?: boolean
 }
 
+function getFeatureCollectionProperties(
+	fc: FeatureCollection,
+): Record<string, unknown> | undefined {
+	const candidate = (fc as FeatureCollection & { properties?: unknown }).properties
+	return candidate && typeof candidate === 'object' && !Array.isArray(candidate)
+		? (candidate as Record<string, unknown>)
+		: undefined
+}
+
+function setEmojiTags(tags: string[][], symbols: readonly CustomSymbolEntry[]): string[][] {
+	return [...tags.filter((tag) => tag[0] !== 'emoji'), ...buildNip30EmojiTags(symbols)]
+}
+
 export class GeoDatasetFactory extends EventFactory<typeof GEO_EVENT_KIND> {
 	/** Start a new dataset event from a FeatureCollection. */
-	static create(fc: FeatureCollection): GeoDatasetFactory {
+	static create(
+		fc: FeatureCollection,
+		customSymbols?: readonly CustomSymbolEntry[],
+	): GeoDatasetFactory {
 		return new GeoDatasetFactory((resolve) => {
 			const tpl = blankEventTemplate(GEO_EVENT_KIND)
 			tpl.content = JSON.stringify(fc)
@@ -55,6 +77,11 @@ export class GeoDatasetFactory extends EventFactory<typeof GEO_EVENT_KIND> {
 					thumbnail: media.thumbnailUrl,
 				})),
 			)
+			const symbols = mergeCustomSymbols(
+				parseDatasetCustomSymbols(getFeatureCollectionProperties(fc)),
+				customSymbols ?? [],
+			)
+			tpl.tags = setEmojiTags(tpl.tags, symbols)
 			// blankEventTemplate may already include a random `d`; only add one
 			// if it's missing.
 			if (!tpl.tags.some((t) => t[0] === 'd')) {
@@ -76,7 +103,11 @@ export class GeoDatasetFactory extends EventFactory<typeof GEO_EVENT_KIND> {
 	 * Branch off the previous version: keep the same d-tag, increment the `v`
 	 * tag, and add a `p` reference back to the previous event id.
 	 */
-	static update(previous: GeoDatasetEvent, fc: FeatureCollection): GeoDatasetFactory {
+	static update(
+		previous: GeoDatasetEvent,
+		fc: FeatureCollection,
+		customSymbols?: readonly CustomSymbolEntry[],
+	): GeoDatasetFactory {
 		const datasetId = getDatasetId(previous)
 		if (!datasetId) {
 			throw new Error('Cannot update a dataset that has no d-tag')
@@ -109,6 +140,11 @@ export class GeoDatasetFactory extends EventFactory<typeof GEO_EVENT_KIND> {
 					thumbnail: media.thumbnailUrl,
 				})),
 			)
+			const symbols = mergeCustomSymbols(
+				parseDatasetCustomSymbols(getFeatureCollectionProperties(fc)),
+				customSymbols ?? [],
+			)
+			tpl.tags = setEmojiTags(tpl.tags, symbols)
 			resolve(tpl)
 		})
 	}
@@ -175,6 +211,11 @@ export class GeoDatasetFactory extends EventFactory<typeof GEO_EVENT_KIND> {
 			...tags.filter((t) => t[0] !== 'blob'),
 			...refs.map((ref) => blobReferenceToTag(ref)).filter((tag): tag is string[] => tag !== null),
 		])
+	}
+
+	/** Replace all NIP-30 `emoji` custom symbol tags. */
+	customSymbols(symbols: readonly CustomSymbolEntry[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setEmojiTags(tags, symbols))
 	}
 
 	/** Set the `crs` tag (coordinate reference system). */

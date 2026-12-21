@@ -17,6 +17,7 @@ import {
 	type PendingDiffEntry,
 } from '@/features/chat/safeEditing/pendingDiffStore'
 import { undoPendingDiff } from '@/features/chat/safeEditing/targetBoundUndo'
+import { parseDatasetCustomSymbols } from '@/lib/geo/symbolPacks'
 import { createBrowserToolService } from './service'
 import { useWebMcpStore } from './state'
 import type { BrowserTool } from './platform'
@@ -315,5 +316,186 @@ describe('native feature-scoped geometry edits', () => {
 		expect(durableFeatures().slice(0, 43)).toEqual(before)
 		expect(undoPendingDiff(getAllPendingDiffs()[0]!.id)).toBe('undone')
 		expect(durableFeatures()).toEqual(before)
+	})
+
+	test('native Phase 1 markup tools chain mapTokens cleanly without disturbing existing 43 features and support Undo', async () => {
+		const before = structuredClone(durableFeatures())
+		let mapToken = (await call('earthly_get_map')).mapToken as string
+
+		const circleRes = await call('earthly_draw_circle', {
+			mapToken,
+			center: [56.55, 26.5],
+			radius: 25,
+			units: 'kilometers',
+			id: 'strait-circle',
+			properties: { name: 'Strait Exclusion', fillPattern: 'hatch', fillColor: '#dc2626' },
+		})
+		expect(circleRes).toMatchObject({ ok: true, featureId: 'strait-circle', cancelled: false })
+		mapToken = circleRes.mapToken as string
+
+		const arrowRes = await call('earthly_draw_curved_arrow', {
+			mapToken,
+			start: [56.55, 26.5],
+			end: [59, 24],
+			bendRatio: -0.2,
+			id: 'strait-arrow',
+			properties: { name: 'Shipping Lane' },
+		})
+		expect(arrowRes).toMatchObject({ ok: true, featureId: 'strait-arrow', cancelled: false })
+		mapToken = arrowRes.mapToken as string
+
+		const ringsRes = await call('earthly_draw_range_rings', {
+			mapToken,
+			center: [56.55, 26.5],
+			radii: [10, 25, 50],
+			units: 'kilometers',
+			id: 'strait-rings',
+		})
+		expect(ringsRes).toMatchObject({ ok: true, featureId: 'strait-rings', cancelled: false })
+		mapToken = ringsRes.mapToken as string
+
+		const dimRes = await call('earthly_draw_dimension', {
+			mapToken,
+			start: [56.55, 26.5],
+			end: [57.1, 25.5],
+			units: 'km',
+			offsetMeters: 5000,
+			id: 'strait-dim',
+		})
+		expect(dimRes).toMatchObject({ ok: true, featureId: 'strait-dim', cancelled: false })
+		mapToken = dimRes.mapToken as string
+
+		const spotRes = await call('earthly_draw_spotlight', {
+			mapToken,
+			featureId: 'strait-circle',
+			dimOpacity: 0.45,
+			id: 'strait-spotlight',
+		})
+		expect(spotRes).toMatchObject({ ok: true, featureId: 'strait-spotlight', cancelled: false })
+		mapToken = spotRes.mapToken as string
+
+		const styleRes = await call('earthly_style_by_attribute', {
+			mapToken,
+			buckets: [
+				{
+					predicate: { all: [{ field: '$id', op: 'eq', value: 'original-0' }] },
+					style: {
+						displayIcon: 'lucide:anchor',
+						markerShape: 'square',
+						iconRotation: 30,
+					},
+				},
+			],
+		})
+		expect(styleRes.ok).not.toBe(false)
+		expect(styleRes.restyled).toBe(1)
+
+		// Existing 42 untouched features + styled original-0 + 5 new markup features = 48
+		expect(durableFeatures()).toHaveLength(48)
+		expect(durableFeatures().slice(2, 43)).toEqual(before.slice(2))
+		expect(editor.getFeature('original-0')?.properties).toMatchObject({
+			displayIcon: 'lucide:anchor',
+			markerShape: 'square',
+			iconRotation: 30,
+		})
+		expect(editor.getFeature('strait-circle')?.properties?.['earthly:markup']).toMatchObject({
+			kind: 'geodesic-circle',
+			radiusMeters: 25000,
+		})
+		expect(editor.getFeature('strait-spotlight')?.properties?.['earthly:markup']).toMatchObject({
+			kind: 'spotlight',
+			dimOpacity: 0.45,
+		})
+
+		// Undo every edit in reverse order back to exact initial snapshot
+		const appliedDiffs = getAllPendingDiffs()
+		expect(appliedDiffs).toHaveLength(6)
+		for (const diff of [...appliedDiffs].reverse()) {
+			expect(undoPendingDiff(diff.id)).toBe('undone')
+		}
+		expect(durableFeatures()).toEqual(before)
+	})
+
+	test('Phase 2 symbol packs and custom symbols chain cleanly with earthly_style_by_attribute and Undo without disturbing existing features', async () => {
+		const before = structuredClone(durableFeatures())
+		let mapToken = (await call('earthly_get_map')).mapToken as string
+
+		const packsRes = await call('earthly_list_symbol_packs', { mapToken })
+		expect(packsRes).toMatchObject({ ok: true, symbolCount: 0, mapToken })
+		const coldFrontStyle = (
+			packsRes.packs as Array<{
+				id: string
+				presets: Array<{ id: string; style: Record<string, unknown> }>
+			}>
+		)
+			.find((pack) => pack.id === 'meteorology')
+			?.presets.find((preset) => preset.id === 'cold-front')?.style
+		if (!coldFrontStyle) throw new Error('Expected Meteorology Cold Front preset style')
+
+		const regRes = await call('earthly_register_custom_symbol', {
+			mapToken,
+			shortcode: 'radar_site',
+			url: 'https://blossom.earthly.city/radar-site.svg',
+			sdf: true,
+			alt: 'Radar Site',
+		})
+		expect(regRes).toMatchObject({
+			ok: true,
+			iconId: 'emoji:radar_site',
+			symbolCount: 1,
+			cancelled: false,
+		})
+		mapToken = regRes.mapToken as string
+
+		const blossomHash = '9a8b7c6d'.repeat(8)
+		const styleRes = await call('earthly_style_by_attribute', {
+			mapToken,
+			buckets: [
+				{
+					predicate: { all: [{ field: '$id', op: 'eq', value: 'route' }] },
+					style: coldFrontStyle,
+				},
+				{
+					predicate: { all: [{ field: '$id', op: 'eq', value: 'original-0' }] },
+					style: { displayIcon: 'emoji:radar_site', markerShape: 'rect', iconRotation: 45 },
+				},
+				{
+					predicate: { all: [{ field: '$id', op: 'eq', value: 'original-1' }] },
+					style: { displayIcon: `blossom:${blossomHash}`, markerShape: 'none' },
+				},
+			],
+		})
+		expect(styleRes.ok).not.toBe(false)
+		expect(styleRes.restyled).toBe(3)
+
+		expect(editor.getFeature('route')?.properties?.lineSymbol).toEqual({
+			icon: 'triangle',
+			side: 'right',
+			spacingPx: 28,
+		})
+		expect(editor.getFeature('original-0')?.properties).toMatchObject({
+			displayIcon: 'emoji:radar_site',
+			markerShape: 'rect',
+			iconRotation: 45,
+		})
+		expect(editor.getFeature('original-1')?.properties).toMatchObject({
+			displayIcon: `blossom:${blossomHash}`,
+			markerShape: 'none',
+		})
+		// Remaining 40 features untouched
+		expect(durableFeatures().slice(3)).toEqual(before.slice(3))
+
+		// Reverse-order Undo restores both feature styles and custom symbol metadata
+		const appliedDiffs = getAllPendingDiffs()
+		expect(appliedDiffs).toHaveLength(2)
+		for (const diff of [...appliedDiffs].reverse()) {
+			expect(undoPendingDiff(diff.id)).toBe('undone')
+		}
+		expect(durableFeatures()).toEqual(before)
+		expect(
+			parseDatasetCustomSymbols(
+				useEditorStore.getState().geoEditDrafts['geometry-draft']?.collectionMeta.customProperties,
+			),
+		).toEqual([])
 	})
 })

@@ -4,6 +4,35 @@
 
 export type GeometryCategory = 'Point' | 'LineString' | 'Polygon'
 
+export const FILL_PATTERNS = ['solid', 'hatch', 'crosshatch', 'dots'] as const
+export type FillPattern = (typeof FILL_PATTERNS)[number]
+
+export const LABEL_PLACEMENTS = ['centroid', 'line'] as const
+export type LabelPlacement = (typeof LABEL_PLACEMENTS)[number]
+
+export const BUILTIN_LINE_STAMP_IDS = [
+	'triangle',
+	'semicircle',
+	'chevron',
+	'tick',
+	'cross',
+] as const
+export type BuiltinLineStampId = (typeof BUILTIN_LINE_STAMP_IDS)[number]
+
+export const LINE_SYMBOL_SIDES = ['center', 'left', 'right'] as const
+export type LineSymbolSide = (typeof LINE_SYMBOL_SIDES)[number]
+
+export interface LineSymbolStyle {
+	icon: BuiltinLineStampId | string
+	spacingPx?: number
+	side?: LineSymbolSide
+	alternateIcon?: BuiltinLineStampId | string
+	size?: number
+}
+
+export const MARKER_SHAPES = ['circle', 'square', 'rect', 'none'] as const
+export type MarkerShape = (typeof MARKER_SHAPES)[number]
+
 // ============================================================================
 // Style Properties by Geometry Type
 // ============================================================================
@@ -22,6 +51,10 @@ export interface PointStyleProperties {
 	 * forward-compatible with remote URL icons in a later phase.
 	 */
 	displayIcon?: string
+	/** Optional point backing geometry shape (default `'circle'`). */
+	markerShape?: MarkerShape
+	/** Optional clockwise rotation in degrees applied to `displayIcon` / shaped markers. */
+	iconRotation?: number
 }
 
 export interface LineStringStyleProperties {
@@ -32,6 +65,12 @@ export interface LineStringStyleProperties {
 	arrowStart: boolean
 	arrowEnd: boolean
 	label?: string
+	/** Label placement strategy (`'centroid'` default, or `'line'` for curved along-line labels). */
+	labelPlacement?: LabelPlacement
+	/** Pixel spacing between repeated along-line labels when `labelPlacement === 'line'`. */
+	labelSpacingPx?: number
+	/** Repeated geometric stamp or icon placed along the line (weather fronts, trenches, rails). */
+	lineSymbol?: LineSymbolStyle
 }
 
 export interface PolygonStyleProperties {
@@ -40,6 +79,8 @@ export interface PolygonStyleProperties {
 	strokeColor: string
 	strokeWidth: number
 	label?: string
+	/** Optional procedural fill pattern (default `'solid'`). */
+	fillPattern?: FillPattern
 }
 
 export type StyleProperties =
@@ -70,6 +111,12 @@ export const STYLE_PROPERTY_KEYS: StylePropertyKey[] = [
 	'arrowEnd',
 	'label',
 	'displayIcon',
+	'fillPattern',
+	'labelPlacement',
+	'labelSpacingPx',
+	'lineSymbol',
+	'markerShape',
+	'iconRotation',
 ]
 
 export function isStyleProperty(key: string): key is StylePropertyKey {

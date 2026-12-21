@@ -122,6 +122,27 @@ describe('editor commands (characterization, post-registration)', () => {
 		}
 	})
 
+	it('supports curved arrow, dimension, range-rings, and spotlight commands', () => {
+		const editor = useEditorStore.getState().editor
+		if (!editor) throw new Error('editor not set')
+
+		expect(executeEditorCommand('set_mode', { mode: 'draw_curved_arrow' }).ok).toBe(true)
+		expect(editor.getMode()).toBe('draw_curved_arrow')
+
+		expect(executeEditorCommand('set_mode', { mode: 'draw_dimension' }).ok).toBe(true)
+		expect(editor.getMode()).toBe('draw_dimension')
+
+		expect(
+			executeEditorCommand('start_primitive_drawing', { shape: 'range-rings' }).ok,
+		).toBe(true)
+		expect(editor.getMode()).toBe('draw_primitive')
+		expect(editor.getPrimitiveShape()).toBe('range-rings')
+
+		const insertedSpotlight = executeEditorCommand('insert_primitive', { shape: 'spotlight' })
+		expect(insertedSpotlight.ok).toBe(true)
+		expect(editor.getSelectedFeatures()[0]?.properties?.primitiveShape).toBe('spotlight')
+	})
+
 	it('every editor command exposes an AI tool definition consumed by the registry', () => {
 		const commands = getEditorCommands()
 		const defs = getEditorAiToolDefinitions()

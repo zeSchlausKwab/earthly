@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import {
+	ArrowLeftRight,
 	ArrowUpRight,
 	BetweenHorizontalStart,
 	Circle,
@@ -7,10 +8,12 @@ import {
 	Combine,
 	Copy,
 	CopyPlus,
+	CornerUpRight,
 	Crosshair,
 	Download,
 	Edit3,
 	EyeOff,
+	Focus,
 	GitPullRequest,
 	GitFork,
 	Link2,
@@ -33,6 +36,7 @@ import {
 	Split as SplitIcon,
 	SquareDashedMousePointer,
 	Square,
+	Target,
 	Triangle,
 	Diamond,
 	Trash2,
@@ -291,10 +295,18 @@ export function MobileToolMenu({
 						<ArrowUpRight className="h-4 w-4" />
 						Draw arrow
 					</DropdownMenuItem>
+					<DropdownMenuItem onSelect={() => setMode('draw_curved_arrow')}>
+						<CornerUpRight className="h-4 w-4" />
+						Curved arrow
+					</DropdownMenuItem>
+					<DropdownMenuItem onSelect={() => setMode('draw_dimension')}>
+						<ArrowLeftRight className="h-4 w-4" />
+						Dimension
+					</DropdownMenuItem>
 					<DropdownMenuSub>
 						<DropdownMenuSubTrigger>
 							<Shapes className="h-4 w-4" />
-							Insert shape
+							Shapes
 						</DropdownMenuSubTrigger>
 						<DropdownMenuSubContent className="w-48">
 							<DropdownMenuItem
@@ -316,7 +328,7 @@ export function MobileToolMenu({
 									executeEditorCommand('start_primitive_drawing', { shape: 'circle' })
 								}
 							>
-								<Circle className="h-4 w-4" /> Circle
+								<Circle className="h-4 w-4" /> Circle (geodesic)
 							</DropdownMenuItem>
 							<DropdownMenuItem
 								onSelect={() =>
@@ -331,6 +343,21 @@ export function MobileToolMenu({
 								}
 							>
 								<Diamond className="h-4 w-4" /> Diamond
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem
+								onSelect={() =>
+									executeEditorCommand('start_primitive_drawing', { shape: 'range-rings' })
+								}
+							>
+								<Target className="h-4 w-4" /> Range rings
+							</DropdownMenuItem>
+							<DropdownMenuItem
+								onSelect={() =>
+									executeEditorCommand('start_primitive_drawing', { shape: 'spotlight' })
+								}
+							>
+								<Focus className="h-4 w-4" /> Spotlight
 							</DropdownMenuItem>
 						</DropdownMenuSubContent>
 					</DropdownMenuSub>

@@ -155,12 +155,17 @@ export function buildGeometryProxyFeature(feature: Feature): Feature<Point> | nu
 				? presentationRenderId
 				: (feature.id ?? properties.featureId ?? 'feature')
 		}:geometry-proxy`
+		const {
+			markerShape: _ignoredMarkerShape,
+			iconRotation: _ignoredIconRotation,
+			...proxyBaseProperties
+		} = properties
 		return {
 			type: 'Feature',
 			id: proxyId,
 			geometry: representative.geometry,
 			properties: {
-				...properties,
+				...proxyBaseProperties,
 				...(color ? { color } : {}),
 				proxyFeature: true,
 				sourceGeometryType: feature.geometry?.type ?? 'Unknown',

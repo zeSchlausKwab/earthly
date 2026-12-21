@@ -12,6 +12,7 @@ import { getTagValue, type KnownEvent, type NostrEvent } from 'applesauce-core/h
 import type { FeatureCollection, Position } from 'geojson'
 import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
 import { normalizeRenderableFeatureCollection } from '@/lib/geo/normalizeGeoJSON'
+import { extractNip30EmojiTags, type CustomSymbolEntry } from '@/lib/geo/symbolPacks'
 import {
 	getBbox,
 	getContextRefs,
@@ -40,6 +41,7 @@ const FeatureCollectionSymbol = Symbol.for('geo-dataset-feature-collection')
 const CollectionRefsSymbol = Symbol.for('geo-dataset-collection-refs')
 const RelayHintsSymbol = Symbol.for('geo-dataset-relay-hints')
 const BlobRefsSymbol = Symbol.for('geo-dataset-blob-refs')
+const EmojiSymbolsSymbol = Symbol.for('geo-dataset-emoji-symbols')
 
 /** Whether the event is a kind 37515 GeoJSON Data Event with the required `d` tag. */
 export function isGeoDataset(event: NostrEvent): event is GeoDatasetEvent {
@@ -111,6 +113,11 @@ export function getRelayHints(event: NostrEvent): string[] {
 			.filter((tag) => tag[0] === 'r' && typeof tag[1] === 'string')
 			.map((tag) => tag[1] as string),
 	)
+}
+
+/** Read NIP-30 `["emoji", shortcode, url]` custom symbols from a dataset event. */
+export function getDatasetEmojiSymbols(event: NostrEvent): CustomSymbolEntry[] {
+	return getOrComputeCachedValue(event, EmojiSymbolsSymbol, () => extractNip30EmojiTags(event.tags))
 }
 
 /** SPEC §1.5.2: feature ids in blob scopes — no colons, no empty ids. */

@@ -34,14 +34,27 @@ export {
 export type {
 	MakeBufferOptions,
 	MakeCircleOptions,
+	MakeCurvedArrowOptions,
+	MakeDimensionOptions,
+	MakeRangeRingsOptions,
+	MakeSpotlightCircleOptions,
+	MakeSpotlightHoleOptions,
+	MakeSpotlightOptions,
+	MarkupDistanceUnit,
 	PrimitiveUnits,
 } from './primitives'
 export {
 	DEFAULT_UNITS,
 	InvalidPrimitiveArgError,
 	MAX_DISTANCE_METERS,
+	MAX_RANGE_RINGS,
+	extractSpotlightHoleRing,
 	makeBuffer,
 	makeCircle,
+	makeCurvedArrow,
+	makeDimension,
+	makeRangeRings,
+	makeSpotlight,
 } from './primitives'
 export type {
 	GeometryOperationKind,
@@ -65,9 +78,21 @@ export {
 	POLYGON_BOOLEAN_MAX_MASKS,
 	POLYGON_BOOLEAN_MAX_VERTICES,
 } from './polygonBoolean'
-export type { FeatureStyleOptions } from './styleOptions'
+export type {
+	BuiltinLineStampId,
+	FeatureStyleOptions,
+	FillPattern,
+	LabelPlacement,
+	LineSymbolSide,
+	LineSymbolStyle,
+	MarkerShape,
+	NormalizedStyleValue,
+} from './styleOptions'
 export {
 	CANONICAL_STYLE_KEYS,
 	InvalidStyleOptionError,
+	isStyleOptionKey,
+	isValidDisplayIcon,
+	isValidLineSymbolIcon,
 	normalizeStyleOptions,
 } from './styleOptions'

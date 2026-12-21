@@ -1,7 +1,23 @@
 import type { Feature, GeoJsonProperties, Position } from 'geojson'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import type { MapCallout } from '@/lib/geo/callouts'
+import type {
+	BuiltinLineStampId,
+	FillPattern,
+	LabelPlacement,
+	LineSymbolSide,
+	LineSymbolStyle,
+	MarkerShape,
+} from '../../types/styleProperties'
 
+export type {
+	BuiltinLineStampId,
+	FillPattern,
+	LabelPlacement,
+	LineSymbolSide,
+	LineSymbolStyle,
+	MarkerShape,
+}
 export type {
 	MapCallout,
 	MapCalloutLeader,
@@ -9,19 +25,85 @@ export type {
 	MapCalloutSide,
 } from '@/lib/geo/callouts'
 
+export const EARTHLY_MARKUP_PROPERTY = 'earthly:markup' as const
+
+export type MarkupDistanceUnit = 'auto' | 'm' | 'km' | 'mi' | 'yd'
+
+export interface CurvedArrowMarkup {
+	kind: 'curved-arrow'
+	start: Position
+	end: Position
+	control: Position
+	segments?: number
+}
+
+export interface GeodesicCircleMarkup {
+	kind: 'geodesic-circle'
+	center: Position
+	radiusMeters: number
+	steps?: number
+}
+
+export interface RangeRingsMarkup {
+	kind: 'range-rings'
+	center: Position
+	radiiMeters: number[]
+	unit?: MarkupDistanceUnit
+	steps?: number
+}
+
+export interface DimensionMarkup {
+	kind: 'dimension'
+	start: Position
+	end: Position
+	offsetMeters?: number
+	unit?: MarkupDistanceUnit
+	customLabel?: string
+}
+
+export interface SpotlightMarkup {
+	kind: 'spotlight'
+	center?: Position
+	radiusMeters?: number
+	steps?: number
+	holeRing?: Position[]
+	dimOpacity?: number
+}
+
+/**
+ * Optional parametric recipe stored at `feature.properties['earthly:markup']`.
+ * Baked RFC 7946 geometry remains authoritative so any external GeoJSON client
+ * renders the feature without understanding Earthly's markup extension.
+ */
+export type EarthlyMarkup =
+	| CurvedArrowMarkup
+	| GeodesicCircleMarkup
+	| RangeRingsMarkup
+	| DimensionMarkup
+	| SpotlightMarkup
+
 export type EditorMode =
 	| 'draw_point'
 	| 'draw_linestring'
 	| 'draw_polygon'
 	| 'draw_primitive'
 	| 'draw_annotation'
+	| 'draw_curved_arrow'
+	| 'draw_dimension'
 	| 'edit'
 	| 'select'
 	| 'box_select'
 	| 'static'
 
 export type DrawFeatureType = 'Point' | 'LineString' | 'Polygon'
-export type PrimitiveShape = 'rectangle' | 'square' | 'circle' | 'triangle' | 'diamond'
+export type PrimitiveShape =
+	| 'rectangle'
+	| 'square'
+	| 'circle'
+	| 'triangle'
+	| 'diamond'
+	| 'range-rings'
+	| 'spotlight'
 
 export type GeometryInteractionKind =
 	| 'split-line-point'
@@ -98,21 +180,29 @@ export interface EditorFeature extends Feature {
 		strokeColor?: string // Point/Line/Polygon stroke color
 		strokeWidth?: number // Point/Line/Polygon stroke width (px)
 		radius?: number // Point radius (px)
+		displayIcon?: string // Namespaced icon id (`lucide:<name>`)
+		markerShape?: MarkerShape // Backing marker shape (`'circle' | 'square' | 'rect' | 'none'`)
+		iconRotation?: number // Icon rotation in degrees
 
 		// LineString style properties
 		strokeOpacity?: number // Line opacity (0-1)
 		lineDash?: 'solid' | 'dashed' | 'dotted' // Line dash pattern
 		arrowStart?: boolean // Render an outward-facing arrowhead at the first coordinate
 		arrowEnd?: boolean // Render an arrowhead at the final coordinate
+		labelPlacement?: LabelPlacement // Label placement (`'centroid' | 'line'`)
+		labelSpacingPx?: number // Pixel spacing for along-line repeated labels
+		lineSymbol?: LineSymbolStyle // Repeated along-line stamp / icon
 		primitiveShape?: PrimitiveShape
 
 		// Polygon style properties
 		fillColor?: string // Polygon fill color
 		fillOpacity?: number // Polygon fill opacity (0-1)
+		fillPattern?: FillPattern // Procedural fill pattern (`'solid' | 'hatch' | 'crosshatch' | 'dots'`)
 
 		// Label (all geometry types)
-		label?: string // Text label displayed at centroid
+		label?: string // Text label displayed at centroid or along line
 		'earthly:callouts'?: MapCallout[]
+		'earthly:markup'?: EarthlyMarkup
 
 		// ============================================================================
 		// Annotation-specific properties (flat for MapLibre compatibility)

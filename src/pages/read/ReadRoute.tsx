@@ -71,8 +71,10 @@ import { useEarthlyRouteState } from '@/router/routeState'
 import { PresentationCanvas } from './PresentationCanvas'
 import { DeferredMapFigure } from './DeferredMapFigure'
 import {
+	applyStageMarkups,
 	applyStageRouteOverlay,
 	buildProgressiveRouteData,
+	clearStageMarkups,
 	clearStageRouteOverlay,
 	waitForMapIdle,
 	type EarthlyStageHandle,
@@ -546,6 +548,14 @@ export function ReadRoute() {
 			},
 			clearRouteOverlay: () => {
 				clearStageRouteOverlay(mapRef.current)
+			},
+			setMarkups: (markups) => {
+				const map = mapRef.current
+				if (!map) return false
+				return applyStageMarkups(map, markups)
+			},
+			clearMarkups: () => {
+				clearStageMarkups(mapRef.current)
 			},
 			setPinHighlight: (pin) => {
 				setStagePin(pin)

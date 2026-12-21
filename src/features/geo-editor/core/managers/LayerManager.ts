@@ -1,16 +1,28 @@
 import type { FeatureCollection } from 'geojson'
 import type {
+	ExpressionSpecification,
 	FilterSpecification,
 	GeoJSONSource,
 	LineLayerSpecification,
 	Map as MapLibreMap,
 } from 'maplibre-gl'
+import { type CustomSymbolEntry, parseDatasetCustomSymbols } from '@/lib/geo/symbolPacks'
+import { registerCustomSymbols } from '../../icons/customIconLoader'
 import {
-	displayIconColorExpression,
+	customColorIconImageExpression,
 	displayIconDiscRadiusExpression,
 	displayIconImageExpression,
 	displayIconSizeExpression,
+	hasCustomDisplayIconFilter,
 	hasDisplayIconFilter,
+	hasNonCircleMarkerShapeFilter,
+	hasShapedMarkerBackingFilter,
+	markerShapeImageExpression,
+	markerShapeSizeExpression,
+	pointIconColorExpression,
+	pointIconHaloColorExpression,
+	pointIconHaloWidthExpression,
+	pointIconRotationExpression,
 	pointLabelAnchorExpression,
 	pointLabelRadialOffsetExpression,
 } from '../../icons/displayIcon'
@@ -21,6 +33,25 @@ import {
 	LINE_ARROW_IMAGE_ID,
 } from '../../icons/registerDisplayIconImages'
 import { SOLID_LINE_DASH_FILTER } from '../../utils/lineDashFilters'
+import {
+	INLINE_LINE_LABEL_TIERS,
+	LINE_SYMBOL_TIERS,
+	inlineLineLabelTierFilter,
+	lineCenterLabelFilter,
+	lineSymbolColorExpression,
+	lineSymbolHaloColorExpression,
+	lineSymbolImageExpression,
+	lineSymbolOffsetExpression,
+	lineSymbolSizeExpression,
+	lineSymbolTierFilter,
+} from '../../utils/lineSymbols'
+import {
+	fillPatternImageExpression,
+	hasProceduralFillPatternFilter,
+	patternAwareBaseFillOpacityExpression,
+	registerFeatureFillPatterns,
+	registerMarkupImages,
+} from '../../utils/markupPatterns'
 
 const FALLBACK_TEXT_FONT_STACK = ['Open Sans Regular', 'Arial Unicode MS Regular']
 
@@ -47,12 +78,22 @@ export class LayerManager {
 	readonly LAYER_LINE = 'geo-editor-line'
 	readonly LAYER_LINE_DASHED = 'geo-editor-line-dashed'
 	readonly LAYER_LINE_DOTTED = 'geo-editor-line-dotted'
+	readonly LAYER_LINE_SYMBOL_DENSE = 'geo-editor-line-symbol-dense'
+	readonly LAYER_LINE_SYMBOL = 'geo-editor-line-symbol'
+	readonly LAYER_LINE_SYMBOL_WIDE = 'geo-editor-line-symbol-wide'
+	readonly LAYER_LINE_SYMBOL_PAIR = 'geo-editor-line-symbol-pair'
 	readonly LAYER_LINE_ARROW = 'geo-editor-line-arrow'
 	readonly LAYER_FILL = 'geo-editor-fill'
+	readonly LAYER_FILL_PATTERN = 'geo-editor-fill-pattern'
 	readonly LAYER_POINT = 'geo-editor-point'
+	readonly LAYER_POINT_MARKER = 'geo-editor-point-marker'
 	readonly LAYER_POINT_ICON = 'geo-editor-point-icon'
+	readonly LAYER_POINT_ICON_COLOR = 'geo-editor-point-icon-color'
 	readonly LAYER_LABEL = 'geo-editor-label'
 	readonly LAYER_LINE_LABEL = 'geo-editor-line-label'
+	readonly LAYER_LINE_LABEL_INLINE_DENSE = 'geo-editor-line-label-inline-dense'
+	readonly LAYER_LINE_LABEL_INLINE = 'geo-editor-line-label-inline'
+	readonly LAYER_LINE_LABEL_INLINE_WIDE = 'geo-editor-line-label-inline-wide'
 	readonly LAYER_ANNOTATION_ANCHOR = 'geo-editor-annotation-anchor'
 	readonly LAYER_ANNOTATION = 'geo-editor-annotation'
 	readonly LAYER_VERTEX = 'geo-editor-vertex'
@@ -151,18 +192,60 @@ export class LayerManager {
 	}
 
 	/**
+	 * Register any dataset-level `'earthly:symbols'` definitions carried on a
+	 * FeatureCollection (or properties bag) into the custom icon loader registry.
+	 */
+	registerDatasetSymbols(
+		collectionOrProperties:
+			| (FeatureCollection & { properties?: Record<string, unknown> })
+			| Record<string, unknown>
+			| null
+			| undefined,
+	): CustomSymbolEntry[] {
+		if (!collectionOrProperties || typeof collectionOrProperties !== 'object') return []
+		const symbols: CustomSymbolEntry[] = []
+		if ('type' in collectionOrProperties && collectionOrProperties.type === 'FeatureCollection') {
+			const fc = collectionOrProperties as FeatureCollection & {
+				properties?: Record<string, unknown>
+			}
+			symbols.push(...parseDatasetCustomSymbols(fc.properties))
+			for (const feature of fc.features ?? []) {
+				symbols.push(
+					...parseDatasetCustomSymbols(
+						feature?.properties as Record<string, unknown> | null | undefined,
+					),
+				)
+			}
+		} else {
+			symbols.push(...parseDatasetCustomSymbols(collectionOrProperties as Record<string, unknown>))
+		}
+		if (symbols.length === 0) return []
+		return registerCustomSymbols(symbols)
+	}
+
+	/**
 	 * Setup all sources and layers in the exact order from the original implementation.
 	 * Order matters for z-index and event handling.
 	 */
 	setupLayers(getFeatureCollection: () => FeatureCollection): void {
 		if (!this.isStyleReady()) return
 		try {
+			// Register built-in SDF stamps, marker shapes, and default fill patterns.
+			registerMarkupImages(this.map)
+
 			// === SOURCES ===
 			// Add main feature source
 			if (!this.safeGetGeoJSONSource(this.SOURCE_ID)) {
+				const initialCollection = getFeatureCollection()
+				this.registerDatasetSymbols(initialCollection)
+				registerFeatureFillPatterns(this.map, initialCollection.features, {
+					defaultColor: '#3bb2d0',
+					defaultOpacity: 0.3,
+					includeActiveHighlight: true,
+				})
 				this.map.addSource(this.SOURCE_ID, {
 					type: 'geojson',
-					data: getFeatureCollection(),
+					data: initialCollection,
 				})
 			}
 
@@ -226,12 +309,37 @@ export class LayerManager {
 							'#fbb03b',
 							['coalesce', ['get', 'fillColor'], ['get', 'color'], '#3bb2d0'],
 						],
-						'fill-opacity': [
-							'case',
-							['==', ['get', 'meta'], 'feature-temp'],
-							0.2,
-							['coalesce', ['get', 'fillOpacity'], 0.3],
+						'fill-opacity': patternAwareBaseFillOpacityExpression({
+							defaultOpacity: 0.3,
+							tempOpacity: 0.2,
+						}),
+					},
+				})
+			}
+
+			// 1a. Procedural polygon fill pattern layer (hatch / crosshatch / dots)
+			if (!this.map.getLayer(this.LAYER_FILL_PATTERN)) {
+				this.map.addLayer({
+					id: this.LAYER_FILL_PATTERN,
+					type: 'fill',
+					source: this.SOURCE_ID,
+					filter: [
+						'all',
+						[
+							'any',
+							['==', ['geometry-type'], 'Polygon'],
+							['==', ['geometry-type'], 'MultiPolygon'],
 						],
+						['any', ['==', ['get', 'meta'], 'feature'], ['==', ['get', 'meta'], 'feature-temp']],
+						hasProceduralFillPatternFilter(),
+					],
+					paint: {
+						'fill-pattern': fillPatternImageExpression({
+							defaultColor: '#3bb2d0',
+							defaultOpacity: 0.3,
+							activeColor: '#fbb03b',
+						}),
+						'fill-opacity': ['case', ['==', ['get', 'meta'], 'feature-temp'], 0.65, 1],
 					},
 				})
 			}
@@ -356,6 +464,52 @@ export class LayerManager {
 				})
 			}
 
+			const lineSymbolLayerIds = {
+				dense: this.LAYER_LINE_SYMBOL_DENSE,
+				normal: this.LAYER_LINE_SYMBOL,
+				wide: this.LAYER_LINE_SYMBOL_WIDE,
+				pair: this.LAYER_LINE_SYMBOL_PAIR,
+			} as const
+
+			for (const tier of LINE_SYMBOL_TIERS) {
+				const layerId = lineSymbolLayerIds[tier.id]
+				if (!this.map.getLayer(layerId)) {
+					this.map.addLayer({
+						id: layerId,
+						type: 'symbol',
+						source: this.SOURCE_ID,
+						filter: lineSymbolTierFilter(tier.id, [
+							patternedLineMetaFilter as unknown as ExpressionSpecification,
+						]),
+						layout: {
+							'symbol-placement': 'line',
+							'symbol-spacing': tier.symbolSpacing,
+							'icon-image': lineSymbolImageExpression(),
+							'icon-size': lineSymbolSizeExpression({ activeBoost: true }),
+							'icon-offset': lineSymbolOffsetExpression(),
+							'icon-rotation-alignment': 'map',
+							'icon-pitch-alignment': 'map',
+							'icon-keep-upright': false,
+							'icon-allow-overlap': true,
+							'icon-ignore-placement': true,
+						},
+						paint: {
+							'icon-color': lineSymbolColorExpression({
+								defaultColor: '#3bb2d0',
+								activeColor: '#1d4ed8',
+							}),
+							'icon-halo-color': lineSymbolHaloColorExpression({
+								defaultColor: '#3bb2d0',
+								activeColor: '#1d4ed8',
+							}),
+							'icon-halo-width': 1.2,
+							'icon-halo-blur': 0.25,
+							'icon-opacity': ['coalesce', ['get', 'strokeOpacity'], 1],
+						},
+					})
+				}
+			}
+
 			if (!this.map.getLayer(this.LAYER_LINE_ARROW)) {
 				this.map.addLayer({
 					id: this.LAYER_LINE_ARROW,
@@ -459,6 +613,52 @@ export class LayerManager {
 							'#93c5fd',
 							['coalesce', ['get', 'strokeColor'], '#fff'],
 						],
+						'circle-opacity': ['case', hasNonCircleMarkerShapeFilter(), 0, 1],
+						'circle-stroke-opacity': ['case', hasNonCircleMarkerShapeFilter(), 0, 1],
+					},
+				})
+			}
+
+			// 5a0. Shaped point marker backing layer (square / rect SDF shapes)
+			if (!this.map.getLayer(this.LAYER_POINT_MARKER)) {
+				this.map.addLayer({
+					id: this.LAYER_POINT_MARKER,
+					type: 'symbol',
+					source: this.SOURCE_ID,
+					filter: [
+						'all',
+						['any', ['==', ['geometry-type'], 'Point'], ['==', ['geometry-type'], 'MultiPoint']],
+						['==', ['get', 'meta'], 'feature'],
+						['!=', ['get', 'featureType'], 'annotation'],
+						hasShapedMarkerBackingFilter(),
+					],
+					layout: {
+						'icon-image': markerShapeImageExpression(),
+						'icon-size': markerShapeSizeExpression({ activeBoost: true }),
+						'icon-rotate': pointIconRotationExpression(),
+						'icon-rotation-alignment': 'map',
+						'icon-allow-overlap': true,
+						'icon-ignore-placement': true,
+					},
+					paint: {
+						'icon-color': [
+							'case',
+							['==', ['get', 'active'], true],
+							'#1d4ed8',
+							['coalesce', ['get', 'color'], '#3bb2d0'],
+						],
+						'icon-halo-color': [
+							'case',
+							['==', ['get', 'active'], true],
+							'#93c5fd',
+							['coalesce', ['get', 'strokeColor'], '#fff'],
+						],
+						'icon-halo-width': [
+							'case',
+							['==', ['get', 'active'], true],
+							3,
+							['coalesce', ['get', 'strokeWidth'], 2],
+						],
 					},
 				})
 			}
@@ -484,12 +684,50 @@ export class LayerManager {
 					layout: {
 						'icon-image': displayIconImageExpression(),
 						'icon-size': displayIconSizeExpression({ activeBoost: true }),
+						'icon-rotate': pointIconRotationExpression(),
+						'icon-rotation-alignment': 'map',
 						'icon-allow-overlap': true,
 						'icon-ignore-placement': true,
 					},
 					paint: {
-						// Active glyphs go white — the disc turns selection-blue.
-						'icon-color': displayIconColorExpression({ activeColor: '#ffffff' }),
+						// Active glyphs go white on backed shapes; unbacked (`markerShape: 'none'`)
+						// glyphs tint directly to `color` with an adaptive contrast halo.
+						'icon-color': pointIconColorExpression({
+							activeColor: '#ffffff',
+							noBackdropActiveColor: '#1d4ed8',
+							defaultColor: '#3bb2d0',
+						}),
+						'icon-halo-color': pointIconHaloColorExpression({
+							defaultColor: '#3bb2d0',
+							noBackdropActiveColor: '#1d4ed8',
+						}),
+						'icon-halo-width': pointIconHaloWidthExpression(),
+					},
+				})
+			}
+
+			// 5a2. Sibling non-SDF (full-color RGBA) custom icon layer for Phase 2
+			// `emoji:<shortcode>` and `blossom:<sha256>` icons so full-color bitmaps
+			// never share a MapLibre symbol buffer with SDF glyphs.
+			if (!this.map.getLayer(this.LAYER_POINT_ICON_COLOR)) {
+				this.map.addLayer({
+					id: this.LAYER_POINT_ICON_COLOR,
+					type: 'symbol',
+					source: this.SOURCE_ID,
+					filter: [
+						'all',
+						['any', ['==', ['geometry-type'], 'Point'], ['==', ['geometry-type'], 'MultiPoint']],
+						['==', ['get', 'meta'], 'feature'],
+						['!=', ['get', 'featureType'], 'annotation'],
+						hasCustomDisplayIconFilter(),
+					],
+					layout: {
+						'icon-image': customColorIconImageExpression(),
+						'icon-size': displayIconSizeExpression({ activeBoost: true }),
+						'icon-rotate': pointIconRotationExpression(),
+						'icon-rotation-alignment': 'map',
+						'icon-allow-overlap': true,
+						'icon-ignore-placement': true,
 					},
 				})
 			}
@@ -600,16 +838,7 @@ export class LayerManager {
 					id: this.LAYER_LINE_LABEL,
 					type: 'symbol',
 					source: this.SOURCE_ID,
-					filter: [
-						'all',
-						['==', ['get', 'meta'], 'feature'],
-						['has', 'label'],
-						[
-							'any',
-							['==', ['geometry-type'], 'LineString'],
-							['==', ['geometry-type'], 'MultiLineString'],
-						],
-					],
+					filter: lineCenterLabelFilter([['==', ['get', 'meta'], 'feature']]),
 					layout: {
 						'symbol-placement': 'line-center',
 						'text-field': ['get', 'label'],
@@ -626,6 +855,46 @@ export class LayerManager {
 						'text-halo-width': 1.5,
 					},
 				})
+			}
+
+			// Curved repeated inline line labels (`labelPlacement: 'line'` — isobars,
+			// elevation contours, river/corridor names).
+			const inlineLineLabelLayerIds = {
+				dense: this.LAYER_LINE_LABEL_INLINE_DENSE,
+				normal: this.LAYER_LINE_LABEL_INLINE,
+				wide: this.LAYER_LINE_LABEL_INLINE_WIDE,
+			} as const
+
+			for (const tier of INLINE_LINE_LABEL_TIERS) {
+				const layerId = inlineLineLabelLayerIds[tier.id]
+				if (!this.map.getLayer(layerId)) {
+					this.map.addLayer({
+						id: layerId,
+						type: 'symbol',
+						source: this.SOURCE_ID,
+						filter: inlineLineLabelTierFilter(tier.id, [['==', ['get', 'meta'], 'feature']]),
+						layout: {
+							'symbol-placement': 'line',
+							'symbol-spacing': tier.symbolSpacing,
+							'text-field': ['get', 'label'],
+							'text-font': annotationTextFont,
+							'text-size': 12,
+							'text-rotation-alignment': 'map',
+							'text-pitch-alignment': 'viewport',
+							'text-keep-upright': true,
+							'text-max-angle': 45,
+							'text-padding': 4,
+							'text-allow-overlap': false,
+							'text-ignore-placement': false,
+						},
+						paint: {
+							'text-color': ['coalesce', ['get', 'textColor'], '#1f2937'],
+							'text-halo-color': ['coalesce', ['get', 'textHaloColor'], '#ffffff'],
+							'text-halo-width': ['coalesce', ['get', 'textHaloWidth'], 2],
+							'text-halo-blur': 0.5,
+						},
+					})
+				}
 			}
 
 			// 6. Selection point layer
@@ -845,21 +1114,38 @@ export class LayerManager {
 			if (this.map.getLayer(this.LAYER_GIZMO_LINE)) this.map.removeLayer(this.LAYER_GIZMO_LINE)
 			if (this.map.getLayer(this.LAYER_SELECTION_POINT))
 				this.map.removeLayer(this.LAYER_SELECTION_POINT)
+			if (this.map.getLayer(this.LAYER_LINE_LABEL_INLINE_WIDE))
+				this.map.removeLayer(this.LAYER_LINE_LABEL_INLINE_WIDE)
+			if (this.map.getLayer(this.LAYER_LINE_LABEL_INLINE))
+				this.map.removeLayer(this.LAYER_LINE_LABEL_INLINE)
+			if (this.map.getLayer(this.LAYER_LINE_LABEL_INLINE_DENSE))
+				this.map.removeLayer(this.LAYER_LINE_LABEL_INLINE_DENSE)
 			if (this.map.getLayer(this.LAYER_LINE_LABEL)) this.map.removeLayer(this.LAYER_LINE_LABEL)
 			if (this.map.getLayer(this.LAYER_LABEL)) this.map.removeLayer(this.LAYER_LABEL)
 			if (this.map.getLayer(this.LAYER_ANNOTATION)) this.map.removeLayer(this.LAYER_ANNOTATION)
 			if (this.map.getLayer(this.LAYER_ANNOTATION_ANCHOR))
 				this.map.removeLayer(this.LAYER_ANNOTATION_ANCHOR)
+			if (this.map.getLayer(this.LAYER_POINT_ICON_COLOR))
+				this.map.removeLayer(this.LAYER_POINT_ICON_COLOR)
 			if (this.map.getLayer(this.LAYER_POINT_ICON)) this.map.removeLayer(this.LAYER_POINT_ICON)
+			if (this.map.getLayer(this.LAYER_POINT_MARKER)) this.map.removeLayer(this.LAYER_POINT_MARKER)
 			if (this.map.getLayer(this.LAYER_POINT)) this.map.removeLayer(this.LAYER_POINT)
 			if (this.map.getLayer(this.LAYER_SELECTION_LINE))
 				this.map.removeLayer(this.LAYER_SELECTION_LINE)
 			if (this.map.getLayer(this.LAYER_LINE_ARROW)) this.map.removeLayer(this.LAYER_LINE_ARROW)
+			if (this.map.getLayer(this.LAYER_LINE_SYMBOL_PAIR))
+				this.map.removeLayer(this.LAYER_LINE_SYMBOL_PAIR)
+			if (this.map.getLayer(this.LAYER_LINE_SYMBOL_WIDE))
+				this.map.removeLayer(this.LAYER_LINE_SYMBOL_WIDE)
+			if (this.map.getLayer(this.LAYER_LINE_SYMBOL)) this.map.removeLayer(this.LAYER_LINE_SYMBOL)
+			if (this.map.getLayer(this.LAYER_LINE_SYMBOL_DENSE))
+				this.map.removeLayer(this.LAYER_LINE_SYMBOL_DENSE)
 			if (this.map.getLayer(this.LAYER_LINE_DOTTED)) this.map.removeLayer(this.LAYER_LINE_DOTTED)
 			if (this.map.getLayer(this.LAYER_LINE_DASHED)) this.map.removeLayer(this.LAYER_LINE_DASHED)
 			if (this.map.getLayer(this.LAYER_LINE)) this.map.removeLayer(this.LAYER_LINE)
 			if (this.map.getLayer(this.LAYER_SELECTION_FILL))
 				this.map.removeLayer(this.LAYER_SELECTION_FILL)
+			if (this.map.getLayer(this.LAYER_FILL_PATTERN)) this.map.removeLayer(this.LAYER_FILL_PATTERN)
 			if (this.map.getLayer(this.LAYER_FILL)) this.map.removeLayer(this.LAYER_FILL)
 
 			// Remove sources

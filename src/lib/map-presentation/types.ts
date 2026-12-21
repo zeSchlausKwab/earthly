@@ -1,5 +1,12 @@
 /** Embedded presentation schema for Story and Atlas content. */
 
+import type {
+	BuiltinLineStampId,
+	FillPattern,
+	LabelPlacement,
+	LineSymbolSide,
+	MarkerShape,
+} from '@/features/geo-editor/types/styleProperties'
 import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
 
 export const MAP_PRESENTATION_VERSION = 1 as const
@@ -28,6 +35,17 @@ export interface MapPresentationCameraV1 {
 export type MapCameraV1 = MapPresentationCameraV1
 
 export type MapPresentationLineDashV1 = 'solid' | 'dashed' | 'dotted'
+export type MapPresentationFillPatternV1 = FillPattern
+export type MapPresentationLabelPlacementV1 = LabelPlacement
+export type MapPresentationMarkerShapeV1 = MarkerShape
+
+export interface MapPresentationLineSymbolV1 {
+	readonly icon: BuiltinLineStampId | string
+	readonly spacingPx?: number
+	readonly side?: LineSymbolSide
+	readonly alternateIcon?: BuiltinLineStampId | string
+	readonly size?: number
+}
 
 /**
  * Presentation-only properties. Content fields such as name, description, and
@@ -46,6 +64,12 @@ export interface MapPresentationStyleOverrideV1 {
 	readonly arrowStart?: boolean
 	readonly arrowEnd?: boolean
 	readonly displayIcon?: string
+	readonly fillPattern?: MapPresentationFillPatternV1
+	readonly labelPlacement?: MapPresentationLabelPlacementV1
+	readonly labelSpacingPx?: number
+	readonly lineSymbol?: MapPresentationLineSymbolV1
+	readonly markerShape?: MapPresentationMarkerShapeV1
+	readonly iconRotation?: number
 }
 
 export type PresentationStyleOverrideV1 = MapPresentationStyleOverrideV1

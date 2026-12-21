@@ -1,8 +1,16 @@
 import type { ToolJsonSchema } from '@/features/chat/tools/types'
-import { BROWSER_EDITOR_TOOLS, BROWSER_ENTITY_TOOLS, BROWSER_EXTERNAL_TOOLS } from './catalog'
+import {
+	BROWSER_EDITOR_TOOLS,
+	BROWSER_ENTITY_TOOLS,
+	BROWSER_EXTERNAL_TOOLS,
+	BROWSER_MARKUP_TOOLS,
+	BROWSER_SYMBOL_TOOLS,
+} from './catalog'
 
 const toolNames = [
 	...BROWSER_EDITOR_TOOLS,
+	...BROWSER_MARKUP_TOOLS,
+	...BROWSER_SYMBOL_TOOLS,
 	...BROWSER_EXTERNAL_TOOLS,
 	...BROWSER_ENTITY_TOOLS,
 	'create_map_draft',

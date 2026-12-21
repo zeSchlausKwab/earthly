@@ -1,15 +1,41 @@
 import type * as maplibregl from 'maplibre-gl'
 import {
-	displayIconColorExpression,
+	customColorIconImageExpression,
 	displayIconDiscRadiusExpression,
 	displayIconImageExpression,
 	displayIconSizeExpression,
+	hasCustomDisplayIconFilter,
 	hasDisplayIconFilter,
+	hasNonCircleMarkerShapeFilter,
+	hasShapedMarkerBackingFilter,
+	markerShapeImageExpression,
+	markerShapeSizeExpression,
+	pointIconColorExpression,
+	pointIconHaloColorExpression,
+	pointIconHaloWidthExpression,
+	pointIconRotationExpression,
 	pointLabelAnchorExpression,
 	pointLabelRadialOffsetExpression,
 } from '../icons/displayIcon'
 import { LINE_ARROW_IMAGE_ID } from '../icons/registerDisplayIconImages'
 import { SOLID_LINE_DASH_FILTER } from '../utils/lineDashFilters'
+import {
+	INLINE_LINE_LABEL_TIERS,
+	LINE_SYMBOL_TIERS,
+	inlineLineLabelTierFilter,
+	lineCenterLabelFilter,
+	lineSymbolColorExpression,
+	lineSymbolHaloColorExpression,
+	lineSymbolImageExpression,
+	lineSymbolOffsetExpression,
+	lineSymbolSizeExpression,
+	lineSymbolTierFilter,
+} from '../utils/lineSymbols'
+import {
+	fillPatternImageExpression,
+	hasProceduralFillPatternFilter,
+	patternAwareBaseFillOpacityExpression,
+} from '../utils/markupPatterns'
 import {
 	PRESENTATION_LAYER_ROLE_ORDER,
 	PRESENTATION_PROPERTY_KEYS,
@@ -157,21 +183,55 @@ export function buildEarthlyFeatureLayerBundle(
 		options.opacityMultiplierProperty,
 	)
 
+	const polygonGeometryFilter: maplibregl.FilterSpecification = [
+		'any',
+		['==', ['geometry-type'], 'Polygon'],
+		['==', ['geometry-type'], 'MultiPolygon'],
+	]
+	const lineSymbolRoleIds = {
+		dense: ids['line-symbol-dense'],
+		normal: ids['line-symbol'],
+		wide: ids['line-symbol-wide'],
+		pair: ids['line-symbol-pair'],
+	} as const
+	const inlineLineLabelRoleIds = {
+		dense: ids['line-label-inline-dense'],
+		normal: ids['line-label-inline'],
+		wide: ids['line-label-inline-wide'],
+	} as const
+
 	const layers: EarthlyFeatureLayerSpecification[] = [
 		{
 			id: ids.fill,
 			type: 'fill',
 			source: sourceId,
 			layout,
-			filter: [
-				'any',
-				['==', ['geometry-type'], 'Polygon'],
-				['==', ['geometry-type'], 'MultiPolygon'],
-			],
+			filter: polygonGeometryFilter,
 			paint: {
 				'fill-color': ['coalesce', ['get', 'fillColor'], ['get', 'color'], '#1d4ed8'],
 				'fill-opacity': collapseAwareOpacity(
-					['coalesce', ['get', 'fillOpacity'], 0.15] as Expression,
+					patternAwareBaseFillOpacityExpression({ defaultOpacity: 0.15 }),
+					options,
+				) as maplibregl.DataDrivenPropertyValueSpecification<number>,
+			},
+		},
+		{
+			id: ids['fill-pattern'],
+			type: 'fill',
+			source: sourceId,
+			layout,
+			filter: [
+				'all',
+				polygonGeometryFilter as unknown as Expression,
+				hasProceduralFillPatternFilter(),
+			],
+			paint: {
+				'fill-pattern': fillPatternImageExpression({
+					defaultColor: '#1d4ed8',
+					defaultOpacity: 0.15,
+				}),
+				'fill-opacity': collapseAwareOpacity(
+					1,
 					options,
 				) as maplibregl.DataDrivenPropertyValueSpecification<number>,
 			},
@@ -181,11 +241,7 @@ export function buildEarthlyFeatureLayerBundle(
 			type: 'line',
 			source: sourceId,
 			layout,
-			filter: [
-				'any',
-				['==', ['geometry-type'], 'Polygon'],
-				['==', ['geometry-type'], 'MultiPolygon'],
-			],
+			filter: polygonGeometryFilter,
 			paint: {
 				'line-color': [
 					'coalesce',
@@ -237,6 +293,37 @@ export function buildEarthlyFeatureLayerBundle(
 			],
 			paint: { ...linePaint, 'line-dasharray': [1, 2] },
 		},
+		...LINE_SYMBOL_TIERS.map(
+			(tier): maplibregl.SymbolLayerSpecification => ({
+				id: lineSymbolRoleIds[tier.id],
+				type: 'symbol',
+				source: sourceId,
+				filter: lineSymbolTierFilter(tier.id),
+				layout: {
+					...layout,
+					'symbol-placement': 'line',
+					'symbol-spacing': tier.symbolSpacing,
+					'icon-image': lineSymbolImageExpression(),
+					'icon-size': lineSymbolSizeExpression(),
+					'icon-offset': lineSymbolOffsetExpression(),
+					'icon-rotation-alignment': 'map',
+					'icon-pitch-alignment': 'map',
+					'icon-keep-upright': false,
+					'icon-allow-overlap': true,
+					'icon-ignore-placement': true,
+				},
+				paint: {
+					'icon-color': lineSymbolColorExpression({ defaultColor: '#1d4ed8' }),
+					'icon-halo-color': lineSymbolHaloColorExpression({ defaultColor: '#1d4ed8' }),
+					'icon-halo-width': 1.2,
+					'icon-halo-blur': 0.25,
+					'icon-opacity': collapseAwareOpacity(
+						['coalesce', ['get', 'strokeOpacity'], 1] as Expression,
+						options,
+					) as maplibregl.DataDrivenPropertyValueSpecification<number>,
+				},
+			}),
+		),
 		{
 			id: ids['line-arrow'],
 			type: 'symbol',
@@ -293,12 +380,48 @@ export function buildEarthlyFeatureLayerBundle(
 				'circle-color': ['coalesce', ['get', 'color'], ['get', 'fillColor'], '#1d4ed8'],
 				'circle-stroke-width': ['coalesce', ['get', 'strokeWidth'], 2],
 				'circle-stroke-color': ['coalesce', ['get', 'strokeColor'], '#fff'],
+				'circle-opacity': [
+					'case',
+					hasNonCircleMarkerShapeFilter(),
+					0,
+					options.opacityMultiplierProperty ? fillMultiplier : 1,
+				] as maplibregl.DataDrivenPropertyValueSpecification<number>,
+				'circle-stroke-opacity': [
+					'case',
+					hasNonCircleMarkerShapeFilter(),
+					0,
+					options.opacityMultiplierProperty ? strokeMultiplier : 1,
+				] as maplibregl.DataDrivenPropertyValueSpecification<number>,
+			},
+		},
+		{
+			id: ids['point-marker'],
+			type: 'symbol',
+			source: sourceId,
+			filter: [
+				'all',
+				pointGeometryFilter,
+				['!=', ['get', 'featureType'], 'annotation'],
+				['!=', ['get', 'meta'], 'arrowhead'],
+				hasShapedMarkerBackingFilter(),
+			],
+			layout: {
+				...layout,
+				'icon-image': markerShapeImageExpression(),
+				'icon-size': markerShapeSizeExpression(),
+				'icon-rotate': pointIconRotationExpression(),
+				'icon-rotation-alignment': 'map',
+				'icon-allow-overlap': true,
+				'icon-ignore-placement': true,
+			},
+			paint: {
+				'icon-color': ['coalesce', ['get', 'color'], ['get', 'fillColor'], '#1d4ed8'],
+				'icon-halo-color': ['coalesce', ['get', 'strokeColor'], '#ffffff'],
+				'icon-halo-width': ['coalesce', ['get', 'strokeWidth'], 2],
 				...(options.opacityMultiplierProperty
 					? {
-							'circle-opacity':
+							'icon-opacity':
 								fillMultiplier as maplibregl.DataDrivenPropertyValueSpecification<number>,
-							'circle-stroke-opacity':
-								strokeMultiplier as maplibregl.DataDrivenPropertyValueSpecification<number>,
 						}
 					: {}),
 			},
@@ -318,11 +441,15 @@ export function buildEarthlyFeatureLayerBundle(
 				...layout,
 				'icon-image': displayIconImageExpression(),
 				'icon-size': displayIconSizeExpression(),
+				'icon-rotate': pointIconRotationExpression(),
+				'icon-rotation-alignment': 'map',
 				'icon-allow-overlap': true,
 				'icon-ignore-placement': true,
 			},
 			paint: {
-				'icon-color': displayIconColorExpression(),
+				'icon-color': pointIconColorExpression({ defaultColor: '#1d4ed8' }),
+				'icon-halo-color': pointIconHaloColorExpression({ defaultColor: '#1d4ed8' }),
+				'icon-halo-width': pointIconHaloWidthExpression(),
 				...(options.opacityMultiplierProperty
 					? {
 							'icon-opacity':
@@ -330,6 +457,35 @@ export function buildEarthlyFeatureLayerBundle(
 						}
 					: {}),
 			},
+		},
+		{
+			id: ids['point-icon-color'],
+			type: 'symbol',
+			source: sourceId,
+			filter: [
+				'all',
+				pointGeometryFilter,
+				['!=', ['get', 'featureType'], 'annotation'],
+				['!=', ['get', 'meta'], 'arrowhead'],
+				hasCustomDisplayIconFilter(),
+			],
+			layout: {
+				...layout,
+				'icon-image': customColorIconImageExpression(),
+				'icon-size': displayIconSizeExpression(),
+				'icon-rotate': pointIconRotationExpression(),
+				'icon-rotation-alignment': 'map',
+				'icon-allow-overlap': true,
+				'icon-ignore-placement': true,
+			},
+			...(options.opacityMultiplierProperty
+				? {
+						paint: {
+							'icon-opacity':
+								fillMultiplier as maplibregl.DataDrivenPropertyValueSpecification<number>,
+						},
+					}
+				: {}),
 		},
 		{
 			id: ids['annotation-anchor'],
@@ -427,7 +583,7 @@ export function buildEarthlyFeatureLayerBundle(
 				id: ids['line-label'],
 				type: 'symbol',
 				source: sourceId,
-				filter: ['all', ['has', 'label'], lineGeometryFilter],
+				filter: lineCenterLabelFilter(),
 				layout: {
 					...layout,
 					'symbol-placement': 'line-center',
@@ -449,6 +605,39 @@ export function buildEarthlyFeatureLayerBundle(
 					) as maplibregl.DataDrivenPropertyValueSpecification<number>,
 				},
 			},
+			...INLINE_LINE_LABEL_TIERS.map(
+				(tier): maplibregl.SymbolLayerSpecification => ({
+					id: inlineLineLabelRoleIds[tier.id],
+					type: 'symbol',
+					source: sourceId,
+					filter: inlineLineLabelTierFilter(tier.id),
+					layout: {
+						...layout,
+						'symbol-placement': 'line',
+						'symbol-spacing': tier.symbolSpacing,
+						'text-field': ['get', 'label'],
+						'text-font': [...textFont],
+						'text-size': 12,
+						'text-rotation-alignment': 'map',
+						'text-pitch-alignment': 'viewport',
+						'text-keep-upright': true,
+						'text-max-angle': 45,
+						'text-padding': 4,
+						'text-allow-overlap': false,
+						'text-ignore-placement': false,
+					},
+					paint: {
+						'text-color': ['coalesce', ['get', 'textColor'], '#1f2937'],
+						'text-halo-color': ['coalesce', ['get', 'textHaloColor'], '#ffffff'],
+						'text-halo-width': ['coalesce', ['get', 'textHaloWidth'], 2],
+						'text-halo-blur': 0.5,
+						'text-opacity': collapseAwareOpacity(
+							1,
+							options,
+						) as maplibregl.DataDrivenPropertyValueSpecification<number>,
+					},
+				}),
+			),
 		)
 	}
 

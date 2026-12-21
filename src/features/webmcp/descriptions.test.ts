@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { browserSchema } from './descriptions'
+import { browserDescription, browserSchema } from './descriptions'
 
 test('browser schema guidance preserves validation and literal example data', () => {
 	const literal = { description: 'get_editor_state', label: 'run_code' }
@@ -22,4 +22,24 @@ test('browser schema guidance preserves validation and literal example data', ()
 	expect(native.examples).toEqual(shared.examples)
 	expect(native.required).toEqual(shared.required)
 	expect(shared.description).toBe('Read get_editor_state first.')
+})
+
+test('browserDescription rewrites Phase 1 cartographic markup tool names', () => {
+	expect(
+		browserDescription(
+			'Use draw_curved_arrow, draw_range_rings, draw_dimension, or draw_spotlight for cartographic markup.',
+		),
+	).toBe(
+		'Use earthly_draw_curved_arrow, earthly_draw_range_rings, earthly_draw_dimension, or earthly_draw_spotlight for cartographic markup.',
+	)
+})
+
+test('browserDescription rewrites Phase 2 symbol pack and custom symbol tool names', () => {
+	expect(
+		browserDescription(
+			'Call list_symbol_packs to browse presets and register_custom_symbol to add map-local NIP-30 icons.',
+		),
+	).toBe(
+		'Call earthly_list_symbol_packs to browse presets and earthly_register_custom_symbol to add map-local NIP-30 icons.',
+	)
 })

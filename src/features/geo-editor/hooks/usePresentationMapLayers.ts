@@ -24,6 +24,7 @@ const DEFAULT_OVERLAY_ANCHOR_PREFIXES = Object.freeze([
 	'comment-',
 	'sighting-',
 	'user-location-',
+	'earthly-stage-',
 ])
 
 export interface PresentationMapLayerRegistryEntry {

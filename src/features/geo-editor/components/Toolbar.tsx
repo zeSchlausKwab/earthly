@@ -1,15 +1,18 @@
 import {
+	ArrowLeftRight,
 	Combine,
 	ArrowUpRight,
 	BetweenHorizontalStart,
 	Circle,
 	Copy,
 	CopyPlus,
+	CornerUpRight,
 	Crosshair,
 	Download,
 	Edit3,
 	EyeOff,
 	FileText,
+	Focus,
 	GitPullRequest,
 	GitFork,
 	Layers,
@@ -29,6 +32,7 @@ import {
 	MousePointerClick,
 	MousePointer2,
 	MoveHorizontal,
+	Palette,
 	Pentagon,
 	PlusCircle,
 	RefreshCw,
@@ -43,6 +47,7 @@ import {
 	SquareDashedMousePointer,
 	Square,
 	Sun,
+	Target,
 	Triangle,
 	Diamond,
 	Type,
@@ -82,7 +87,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { useTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { canExecuteEditorCommand, executeEditorCommand, type EditorCommandId } from '../commands'
-import type { EditorMode } from '../core'
+import type { EditorMode, PrimitiveShape } from '../core'
 import {
 	canUseGeometryOperationTarget,
 	derivedGeometryOperationChoices,
@@ -93,6 +98,7 @@ import { useEditorStore } from '../store'
 import type { GeoSearchResult } from '../types'
 import { CreateMapPopover } from './CreateMapPopover'
 import { MeasurePopover } from './MeasurePopover'
+import { SymbologyPresetsPopover } from '@/components/info-panel/SymbologyPresetsPopover'
 import { MapSettingsPanel } from '../../../components/optionalSurfaces.tsx'
 import { ShareExportPopover } from './share/ShareExportPopover'
 import {
@@ -477,7 +483,9 @@ export function Toolbar({
 	const [searchOpen, setSearchOpen] = useState(false)
 	const [theme, setTheme] = useTheme()
 	const moreToolsRef = useRef<HTMLButtonElement>(null)
-	const [activeTool, setActiveTool] = useState<'excerpt' | 'measure' | 'share' | null>(null)
+	const [activeTool, setActiveTool] = useState<
+		'excerpt' | 'measure' | 'share' | 'symbol-packs' | null
+	>(null)
 	const toolControl = (tool: NonNullable<typeof activeTool>): ToolPopoverControl => ({
 		anchorRef: moreToolsRef,
 		open: activeTool === tool,
@@ -565,9 +573,8 @@ export function Toolbar({
 
 	const handleToggleSnapping = () => runEditorCommand('toggle_snapping')
 	const handleArrowDrawing = () => runEditorCommand('start_arrow_drawing', { placement: 'end' })
-	const handleInsertPrimitive = (
-		shape: 'rectangle' | 'square' | 'circle' | 'triangle' | 'diamond',
-	) => runEditorCommand('start_primitive_drawing', { shape })
+	const handleInsertPrimitive = (shape: PrimitiveShape) =>
+		runEditorCommand('start_primitive_drawing', { shape })
 	const handleToggleEditIsolation = () => toggleEditIsolation()
 	const handleToggleInspector = () => {
 		if (inspectorActive) {
@@ -785,6 +792,54 @@ export function Toolbar({
 			<IconButtonRow buttons={[button]} small />
 		</div>
 	)
+	const renderShapeMenuItems = () => (
+		<>
+			<ToolbarMenuItem
+				icon={Square}
+				label="Rectangle"
+				onSelect={() => handleInsertPrimitive('rectangle')}
+				disabled={isEditingDisabled}
+			/>
+			<ToolbarMenuItem
+				icon={Square}
+				label="Square"
+				onSelect={() => handleInsertPrimitive('square')}
+				disabled={isEditingDisabled}
+			/>
+			<ToolbarMenuItem
+				icon={Circle}
+				label="Circle (geodesic)"
+				onSelect={() => handleInsertPrimitive('circle')}
+				disabled={isEditingDisabled}
+			/>
+			<ToolbarMenuItem
+				icon={Triangle}
+				label="Triangle"
+				onSelect={() => handleInsertPrimitive('triangle')}
+				disabled={isEditingDisabled}
+			/>
+			<ToolbarMenuItem
+				icon={Diamond}
+				label="Diamond"
+				onSelect={() => handleInsertPrimitive('diamond')}
+				disabled={isEditingDisabled}
+			/>
+			<MenubarSeparator />
+			<ToolbarMenuItem
+				icon={Target}
+				label="Range rings"
+				onSelect={() => handleInsertPrimitive('range-rings')}
+				disabled={isEditingDisabled}
+			/>
+			<ToolbarMenuItem
+				icon={Focus}
+				label="Spotlight"
+				onSelect={() => handleInsertPrimitive('spotlight')}
+				disabled={isEditingDisabled}
+			/>
+		</>
+	)
+
 	// Menus remain stable keyboard-accessible command catalogs. Their most-used
 	// commands also become direct shortcuts, one at a time as room becomes free.
 	const drawExpandedInline = (
@@ -807,31 +862,7 @@ export function Toolbar({
 							</Button>
 						</MenubarTrigger>
 						<MenubarContent align="start" className="min-w-48">
-							<ToolbarMenuItem
-								icon={Square}
-								label="Rectangle"
-								onSelect={() => handleInsertPrimitive('rectangle')}
-							/>
-							<ToolbarMenuItem
-								icon={Square}
-								label="Square"
-								onSelect={() => handleInsertPrimitive('square')}
-							/>
-							<ToolbarMenuItem
-								icon={Circle}
-								label="Circle"
-								onSelect={() => handleInsertPrimitive('circle')}
-							/>
-							<ToolbarMenuItem
-								icon={Triangle}
-								label="Triangle"
-								onSelect={() => handleInsertPrimitive('triangle')}
-							/>
-							<ToolbarMenuItem
-								icon={Diamond}
-								label="Diamond"
-								onSelect={() => handleInsertPrimitive('diamond')}
-							/>
+							{renderShapeMenuItems()}
 						</MenubarContent>
 					</MenubarMenu>
 				</div>
@@ -977,6 +1008,14 @@ export function Toolbar({
 								disabled={isEditingDisabled}
 							/>
 							<MenubarRadioItem
+								value="draw_curved_arrow"
+								disabled={isEditingDisabled}
+								onSelect={() => handleModeChange('draw_curved_arrow')}
+							>
+								<CornerUpRight className="h-4 w-4" />
+								<span>Curved arrow</span>
+							</MenubarRadioItem>
+							<MenubarRadioItem
 								value="draw_polygon"
 								disabled={isEditingDisabled}
 								onSelect={() => handleModeChange('draw_polygon')}
@@ -992,6 +1031,14 @@ export function Toolbar({
 								<Type className="h-4 w-4" />
 								<span>Label</span>
 							</MenubarRadioItem>
+							<MenubarRadioItem
+								value="draw_dimension"
+								disabled={isEditingDisabled}
+								onSelect={() => handleModeChange('draw_dimension')}
+							>
+								<ArrowLeftRight className="h-4 w-4" />
+								<span>Dimension</span>
+							</MenubarRadioItem>
 						</MenubarRadioGroup>
 						<MenubarSub>
 							<MenubarSubTrigger className="gap-2">
@@ -999,31 +1046,7 @@ export function Toolbar({
 								<span>Shapes</span>
 							</MenubarSubTrigger>
 							<MenubarSubContent className="min-w-48">
-								<ToolbarMenuItem
-									icon={Square}
-									label="Rectangle"
-									onSelect={() => handleInsertPrimitive('rectangle')}
-								/>
-								<ToolbarMenuItem
-									icon={Square}
-									label="Square"
-									onSelect={() => handleInsertPrimitive('square')}
-								/>
-								<ToolbarMenuItem
-									icon={Circle}
-									label="Circle"
-									onSelect={() => handleInsertPrimitive('circle')}
-								/>
-								<ToolbarMenuItem
-									icon={Triangle}
-									label="Triangle"
-									onSelect={() => handleInsertPrimitive('triangle')}
-								/>
-								<ToolbarMenuItem
-									icon={Diamond}
-									label="Diamond"
-									onSelect={() => handleInsertPrimitive('diamond')}
-								/>
+								{renderShapeMenuItems()}
 							</MenubarSubContent>
 						</MenubarSub>
 						<MenubarSeparator />
@@ -1437,6 +1460,12 @@ export function Toolbar({
 							: 'Add map callout'}
 					</DropdownMenuItem>
 				)}
+				{isAuthoring && (
+					<DropdownMenuItem onSelect={() => setActiveTool('symbol-packs')}>
+						<Palette className="h-4 w-4" />
+						Symbol packs
+					</DropdownMenuItem>
+				)}
 				<DropdownMenuSeparator />
 				<DropdownMenuLabel>Data and sharing</DropdownMenuLabel>
 				{isAuthoring && (
@@ -1689,6 +1718,7 @@ export function Toolbar({
 			)}
 			<CreateMapPopover control={toolControl('excerpt')} small />
 			<MeasurePopover control={toolControl('measure')} />
+			{isAuthoring && <SymbologyPresetsPopover control={toolControl('symbol-packs')} />}
 			<ShareExportPopover control={toolControl('share')} small />
 			<Popover open={showMapSettings} onOpenChange={setShowMapSettings}>
 				<ToolPopoverAnchor anchorRef={moreToolsRef} />

@@ -36,6 +36,8 @@ import {
 	DrawPointMode,
 	DrawPolygonMode,
 } from './modes/DrawMode'
+import { DrawCurvedArrowMode } from './modes/DrawCurvedArrowMode'
+import { DrawDimensionMode } from './modes/DrawDimensionMode'
 import { DrawPrimitiveMode } from './modes/DrawPrimitiveMode'
 import { EditMode } from './modes/EditMode'
 import type {
@@ -169,6 +171,8 @@ export class GeoEditor {
 	private drawPolygonMode: DrawPolygonMode
 	private drawPrimitiveMode: DrawPrimitiveMode
 	private drawAnnotationMode: DrawAnnotationMode
+	private drawCurvedArrowMode: DrawCurvedArrowMode
+	private drawDimensionMode: DrawDimensionMode
 	private editMode: EditMode
 	private doubleClickZoomDisabled: boolean = false
 
@@ -191,6 +195,7 @@ export class GeoEditor {
 	private touchDrawInProgress: boolean = false
 	private lastTouchPoint?: ScreenPoint
 	private vertexDragMoved: boolean = false
+	private vertexDragStartFeature?: EditorFeature
 
 	/**
 	 * Injected bridge to the FeatureCollection-level metadata (D-10). The editor
@@ -245,6 +250,8 @@ export class GeoEditor {
 				'draw_polygon',
 				'draw_primitive',
 				'draw_annotation',
+				'draw_curved_arrow',
+				'draw_dimension',
 				'edit',
 				'select',
 			],
@@ -271,6 +278,7 @@ export class GeoEditor {
 			this.options.snapToVertices,
 			this.options.snapToEdges,
 		)
+		this.snap.setSnapping(this.options.snapping)
 		this.selection = new SelectionManager()
 		this.transform = new TransformManager()
 		this.layers = new LayerManager()
@@ -287,6 +295,8 @@ export class GeoEditor {
 		this.drawPolygonMode = new DrawPolygonMode()
 		this.drawPrimitiveMode = new DrawPrimitiveMode()
 		this.drawAnnotationMode = new DrawAnnotationMode()
+		this.drawCurvedArrowMode = new DrawCurvedArrowMode()
+		this.drawDimensionMode = new DrawDimensionMode()
 		this.editMode = new EditMode()
 
 		this.initialize()
@@ -309,6 +319,8 @@ export class GeoEditor {
 		this.drawPolygonMode.onAdd(this.map)
 		this.drawPrimitiveMode.onAdd(this.map)
 		this.drawAnnotationMode.onAdd(this.map)
+		this.drawCurvedArrowMode.onAdd(this.map)
+		this.drawDimensionMode.onAdd(this.map)
 		this.editMode.onAdd(this.map)
 
 		// Setup layers/sources only once the style is loaded
@@ -462,6 +474,22 @@ export class GeoEditor {
 			this.render()
 		} else if (this.mode === 'draw_primitive') {
 			const feature = this.drawPrimitiveMode.onClick(e)
+			if (feature) {
+				this.addFeature(feature)
+				this.emit('create', { type: 'create', features: [feature] })
+			}
+			this.emitDrawChange()
+			this.render()
+		} else if (this.mode === 'draw_curved_arrow') {
+			const feature = this.drawCurvedArrowMode.onClick(e)
+			if (feature) {
+				this.addFeature(feature)
+				this.emit('create', { type: 'create', features: [feature] })
+			}
+			this.emitDrawChange()
+			this.render()
+		} else if (this.mode === 'draw_dimension') {
+			const feature = this.drawDimensionMode.onClick(e)
 			if (feature) {
 				this.addFeature(feature)
 				this.emit('create', { type: 'create', features: [feature] })
@@ -646,8 +674,10 @@ export class GeoEditor {
 			const vertex = vertexFeatures[0]
 			const featureId = vertex.properties?.featureId as string
 			const path = JSON.parse(vertex.properties?.path as string)
+			const feature = this.features.get(featureId)
 
 			this.vertexDragMoved = false
+			this.vertexDragStartFeature = feature ? this.cloneFeature(feature) : undefined
 			this.editMode.setDraggingVertex(featureId, path, [e.lngLat.lng, e.lngLat.lat])
 			this.map.getCanvas().style.cursor = 'grabbing'
 			e.preventDefault()
@@ -687,8 +717,19 @@ export class GeoEditor {
 			if (!this.vertexDragMoved) {
 				this.editMode.setSelectedVertex(featureId, coordinatePath)
 				this.renderVertices()
+			} else {
+				const updated = this.features.get(featureId)
+				if (updated) {
+					const normalized = this.normalizeFeature(updated)
+					this.features.set(featureId, normalized)
+					if (this.vertexDragStartFeature) {
+						this.history.recordUpdate([normalized], [this.vertexDragStartFeature])
+					}
+					this.emit('update', { type: 'update', features: [normalized] })
+				}
 			}
 
+			this.vertexDragStartFeature = undefined
 			this.editMode.clearDragging()
 			this.map.getCanvas().style.cursor = ''
 		}
@@ -774,7 +815,9 @@ export class GeoEditor {
 			if (
 				this.mode === 'draw_linestring' ||
 				this.mode === 'draw_polygon' ||
-				this.mode === 'draw_primitive'
+				this.mode === 'draw_primitive' ||
+				this.mode === 'draw_curved_arrow' ||
+				this.mode === 'draw_dimension'
 			) {
 				e.lngLat.lng = position[0]
 				e.lngLat.lat = position[1]
@@ -791,6 +834,12 @@ export class GeoEditor {
 			this.render()
 		} else if (this.mode === 'draw_primitive') {
 			this.drawPrimitiveMode.onMove(e)
+			this.render()
+		} else if (this.mode === 'draw_curved_arrow') {
+			this.drawCurvedArrowMode.onMove(e)
+			this.render()
+		} else if (this.mode === 'draw_dimension') {
+			this.drawDimensionMode.onMove(e)
 			this.render()
 		} else if (this.mode === 'edit') {
 			const state = this.editMode.getState()
@@ -942,6 +991,22 @@ export class GeoEditor {
 			this.emitDrawChange()
 		} else if (this.mode === 'draw_primitive') {
 			const feature = this.drawPrimitiveMode.onKeyDown(e)
+			if (feature) {
+				this.addFeature(feature)
+				this.emit('create', { type: 'create', features: [feature] })
+			}
+			this.emitDrawChange()
+			this.render()
+		} else if (this.mode === 'draw_curved_arrow') {
+			const feature = this.drawCurvedArrowMode.onKeyDown(e)
+			if (feature) {
+				this.addFeature(feature)
+				this.emit('create', { type: 'create', features: [feature] })
+			}
+			this.emitDrawChange()
+			this.render()
+		} else if (this.mode === 'draw_dimension') {
+			const feature = this.drawDimensionMode.onKeyDown(e)
 			if (feature) {
 				this.addFeature(feature)
 				this.emit('create', { type: 'create', features: [feature] })
@@ -1511,6 +1576,12 @@ export class GeoEditor {
 				case 'draw_annotation':
 					this.drawAnnotationMode.reset()
 					break
+				case 'draw_curved_arrow':
+					this.drawCurvedArrowMode.reset()
+					break
+				case 'draw_dimension':
+					this.drawDimensionMode.reset()
+					break
 			}
 			this.emitDrawChange()
 		}
@@ -1555,6 +1626,16 @@ export class GeoEditor {
 		this.drawPrimitiveMode.setShape(shape)
 		this.emitDrawChange()
 		this.render()
+	}
+
+	getPrimitiveShape(): PrimitiveShape {
+		return this.drawPrimitiveMode.getShape()
+	}
+
+	getDrawingPreviewLabel(): string | null {
+		if (this.mode === 'draw_primitive') return this.drawPrimitiveMode.getLivePreviewLabel()
+		if (this.mode === 'draw_dimension') return this.drawDimensionMode.getLivePreviewLabel()
+		return null
 	}
 
 	startGeometryInteraction(kind: GeometryInteractionKind, targetFeatureId?: string): boolean {
@@ -1692,6 +1773,12 @@ export class GeoEditor {
 		if (this.mode === 'draw_polygon') {
 			return this.drawPolygonMode.getCoordinates().length >= this.DRAW_MIN_POLYGON_POINTS
 		}
+		if (this.mode === 'draw_curved_arrow') {
+			return this.drawCurvedArrowMode.getCoordinates().length >= 2
+		}
+		if (this.mode === 'draw_dimension') {
+			return this.drawDimensionMode.getCoordinates().length >= 2
+		}
 		return false
 	}
 
@@ -1699,13 +1786,25 @@ export class GeoEditor {
 	getDrawingPointCount(): number {
 		if (this.mode === 'draw_linestring') return this.drawLineMode.getCoordinates().length
 		if (this.mode === 'draw_polygon') return this.drawPolygonMode.getCoordinates().length
+		if (this.mode === 'draw_curved_arrow') return this.drawCurvedArrowMode.getCoordinates().length
+		if (this.mode === 'draw_dimension') return this.drawDimensionMode.getCoordinates().length
+		if (this.mode === 'draw_primitive') return this.drawPrimitiveMode.getCoordinates().length
 		return 0
 	}
 
 	/** Undo an unfinished vertex without undoing an already saved feature. */
 	undoDrawingPoint(): boolean {
 		if (this.getDrawingPointCount() === 0) return false
-		const drawingMode = this.mode === 'draw_polygon' ? this.drawPolygonMode : this.drawLineMode
+		const drawingMode =
+			this.mode === 'draw_polygon'
+				? this.drawPolygonMode
+				: this.mode === 'draw_curved_arrow'
+					? this.drawCurvedArrowMode
+					: this.mode === 'draw_dimension'
+						? this.drawDimensionMode
+						: this.mode === 'draw_primitive'
+							? this.drawPrimitiveMode
+							: this.drawLineMode
 		drawingMode.onKeyDown({ key: 'Backspace' } as KeyboardEvent)
 		this.render()
 		this.emitDrawChange()
@@ -1727,6 +1826,10 @@ export class GeoEditor {
 			feature = this.drawLineMode.onKeyDown({ key: 'Enter' } as KeyboardEvent) ?? null
 		} else if (this.mode === 'draw_polygon') {
 			feature = this.drawPolygonMode.onKeyDown({ key: 'Enter' } as KeyboardEvent) ?? null
+		} else if (this.mode === 'draw_curved_arrow') {
+			feature = this.drawCurvedArrowMode.onKeyDown({ key: 'Enter' } as KeyboardEvent) ?? null
+		} else if (this.mode === 'draw_dimension') {
+			feature = this.drawDimensionMode.onKeyDown({ key: 'Enter' } as KeyboardEvent) ?? null
 		}
 		if (feature) {
 			if (
@@ -2728,6 +2831,8 @@ export class GeoEditor {
 		this.drawPolygonMode.onRemove()
 		this.drawPrimitiveMode.onRemove()
 		this.drawAnnotationMode.onRemove()
+		this.drawCurvedArrowMode.onRemove()
+		this.drawDimensionMode.onRemove()
 		this.editMode.onRemove()
 
 		this.features.clear()
@@ -2781,16 +2886,25 @@ export class GeoEditor {
 		this.completeSelectionDrag(true)
 
 		// Vertex dragging mutates the feature model while the pointer moves, so
-		// restore the captured start position before clearing the gesture.
+		// restore the captured start feature/position before clearing the gesture.
 		const editState = this.editMode.getState()
 		if (editState.draggingVertex) {
 			const { featureId, coordinatePath, startPosition } = editState.draggingVertex
-			const feature = this.features.get(featureId)
-			if (feature) {
-				const restored = this.editMode.updateVertexPosition(feature, coordinatePath, startPosition)
-				this.features.set(featureId, restored)
+			if (this.vertexDragStartFeature && this.vertexDragStartFeature.id === featureId) {
+				this.features.set(featureId, this.vertexDragStartFeature)
+			} else {
+				const feature = this.features.get(featureId)
+				if (feature) {
+					const restored = this.editMode.updateVertexPosition(
+						feature,
+						coordinatePath,
+						startPosition,
+					)
+					this.features.set(featureId, restored)
+				}
 			}
 		}
+		this.vertexDragStartFeature = undefined
 		this.editMode.clearDragging()
 		this.touchDrawInProgress = false
 		this.lastTouchPoint = undefined
@@ -2812,7 +2926,9 @@ export class GeoEditor {
 			this.mode === 'draw_point' ||
 			this.mode === 'draw_linestring' ||
 			this.mode === 'draw_polygon' ||
-			this.mode === 'draw_primitive'
+			this.mode === 'draw_primitive' ||
+			this.mode === 'draw_curved_arrow' ||
+			this.mode === 'draw_dimension'
 		)
 	}
 
@@ -2822,7 +2938,9 @@ export class GeoEditor {
 			mode === 'draw_linestring' ||
 			mode === 'draw_polygon' ||
 			mode === 'draw_primitive' ||
-			mode === 'draw_annotation'
+			mode === 'draw_annotation' ||
+			mode === 'draw_curved_arrow' ||
+			mode === 'draw_dimension'
 		)
 	}
 
@@ -3039,6 +3157,32 @@ export class GeoEditor {
 			}
 			this.emitDrawChange()
 			this.render()
+			return
+		}
+
+		if (this.mode === 'draw_curved_arrow') {
+			const feature = this.drawCurvedArrowMode.onClick({
+				lngLat: { lng: position[0], lat: position[1] },
+			} as MapMouseEvent)
+			if (feature) {
+				this.addFeature(feature)
+				this.emit('create', { type: 'create', features: [feature] })
+			}
+			this.emitDrawChange()
+			this.render()
+			return
+		}
+
+		if (this.mode === 'draw_dimension') {
+			const feature = this.drawDimensionMode.onClick({
+				lngLat: { lng: position[0], lat: position[1] },
+			} as MapMouseEvent)
+			if (feature) {
+				this.addFeature(feature)
+				this.emit('create', { type: 'create', features: [feature] })
+			}
+			this.emitDrawChange()
+			this.render()
 		}
 	}
 
@@ -3053,7 +3197,9 @@ export class GeoEditor {
 		const currentDrawFeature =
 			this.drawLineMode.getCurrentFeature() ||
 			this.drawPolygonMode.getCurrentFeature() ||
-			this.drawPrimitiveMode.getCurrentFeature()
+			this.drawPrimitiveMode.getCurrentFeature() ||
+			this.drawCurvedArrowMode.getCurrentFeature() ||
+			this.drawDimensionMode.getCurrentFeature()
 		if ((this.geometryVisible || this.transientDrawingVisible) && currentDrawFeature) {
 			features.push(currentDrawFeature as Feature)
 		}
