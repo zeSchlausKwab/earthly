@@ -1,0 +1,29 @@
+{
+  "relay": "wss://relay.earthly.city",
+  "entries": [
+    {
+      "slug": "bushby",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:Rxh75MBkWbfcxh7HJL2ug"
+    },
+    {
+      "slug": "karl-bushby",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:Rxh75MBkWbfcxh7HJL2ug"
+    },
+    {
+      "slug": "exclaves",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:NYfLggYfQmXDp9APwRFrU"
+    },
+    {
+      "slug": "borders",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:NYfLggYfQmXDp9APwRFrU"
+    },
+    {
+      "slug": "bri",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:DN8FNjmBPdGE7FsBXN2In"
+    },
+    {
+      "slug": "belt-and-road",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:DN8FNjmBPdGE7FsBXN2In"
+    }
+  ]
+}

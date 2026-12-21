@@ -43,6 +43,27 @@ describe('Earthly route state', () => {
 		expect(parseEarthlyRoute('/story/naddr1story').kind).toBe('story')
 	})
 
+	test('parses stage presentation and chrome-free reader query flags', () => {
+		expect(parseEarthlyRoute('/read/naddr1story', { stage: '1', chrome: '0' })).toMatchObject({
+			kind: 'reader',
+			id: 'naddr1story',
+			stage: true,
+			chrome: false,
+		})
+		// TanStack Router parses numeric search params as numbers
+		expect(parseEarthlyRoute('/read/naddr1story', { stage: 1, chrome: 0 })).toMatchObject({
+			kind: 'reader',
+			id: 'naddr1story',
+			stage: true,
+			chrome: false,
+		})
+		expect(normalizeEarthlySearch({ stage: 1, chrome: 0 })).toEqual({
+			stage: '1',
+			chrome: '0',
+		})
+		expect(normalizeEarthlySearch({ stage: '0', chrome: '1' })).toEqual({})
+	})
+
 	test('turns the aggregate Live surface on for Sighting and Live object routes', () => {
 		expect(parseEarthlyRoute('/sighting/naddr1sighting').live).toBe(true)
 		expect(parseEarthlyRoute('/live/naddr1beacon').live).toBe(true)

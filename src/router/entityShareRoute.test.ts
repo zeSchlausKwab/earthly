@@ -9,12 +9,12 @@ import {
 import { getEntityShareRouteSegment } from './entityShareRoute'
 
 describe('canonical entity share routes', () => {
-	test('uses /read for Stories while preserving every other public route', () => {
+	test('maps every public Earthly kind to its canonical route segment', () => {
 		expect(getEntityShareRouteSegment(ARTICLE_KIND)).toBe('read')
-		expect(getEntityShareRouteSegment(GEO_EVENT_KIND)).toBe('geoevent')
-		expect(getEntityShareRouteSegment(MAP_CONTEXT_KIND)).toBe('context')
+		expect(getEntityShareRouteSegment(GEO_EVENT_KIND)).toBe('map')
+		expect(getEntityShareRouteSegment(MAP_CONTEXT_KIND)).toBe('atlas')
 		expect(getEntityShareRouteSegment(TEMPORAL_SIGHTING_KIND)).toBe('sighting')
-		expect(getEntityShareRouteSegment(LIVE_BEACON_KIND)).toBe('beacon')
+		expect(getEntityShareRouteSegment(LIVE_BEACON_KIND)).toBe('live')
 	})
 
 	test('does not manufacture a route for unsupported event kinds', () => {

@@ -46,6 +46,8 @@ export interface EarthlyRouteState {
 	readonly on: readonly string[]
 	readonly live: boolean
 	readonly in?: string
+	readonly stage?: true
+	readonly chrome?: false
 	readonly legacyPath?: string
 }
 
@@ -54,6 +56,8 @@ export interface EarthlyRouteSearch {
 	readonly live?: string
 	readonly in?: string
 	readonly tab?: string
+	readonly stage?: string | number | boolean
+	readonly chrome?: string | number | boolean
 }
 
 const MAX_ON_ENTRIES = 64
@@ -103,26 +107,40 @@ export function parseOnSearch(value: unknown): readonly string[] {
 	return Object.freeze(entries)
 }
 
+function isStageEnabled(value: unknown): boolean {
+	return value === '1' || value === 1 || value === true
+}
+
+function isChromeDisabled(value: unknown): boolean {
+	return value === '0' || value === 0 || value === false
+}
+
 export function normalizeEarthlySearch(search: Record<string, unknown>): Record<string, unknown> {
 	const normalized = { ...search }
 	if (typeof search.on !== 'string' || parseOnSearch(search.on).length === 0) delete normalized.on
 	else normalized.on = parseOnSearch(search.on).join(',')
-	if (search.live !== '1') delete normalized.live
+	if (search.live !== '1' && search.live !== 1) delete normalized.live
 	if (typeof search.in !== 'string' || search.in.trim().length === 0) delete normalized.in
 	else normalized.in = search.in.trim()
 	if (search.tab !== 'comments' && search.tab !== 'thread') delete normalized.tab
+	if (isStageEnabled(search.stage)) normalized.stage = '1'
+	else delete normalized.stage
+	if (isChromeDisabled(search.chrome)) normalized.chrome = '0'
+	else delete normalized.chrome
 	return normalized
 }
 
 function baseRouteState(
 	search: EarthlyRouteSearch,
-): Pick<EarthlyRouteState, 'edit' | 'tab' | 'on' | 'live' | 'in'> {
+): Pick<EarthlyRouteState, 'edit' | 'tab' | 'on' | 'live' | 'in' | 'stage' | 'chrome'> {
 	return {
 		edit: false,
 		tab: normalizeTab(search.tab),
 		on: parseOnSearch(search.on),
-		live: search.live === '1',
+		live: search.live === '1' || (search.live as unknown) === 1,
 		...(typeof search.in === 'string' && search.in.trim() ? { in: search.in.trim() } : {}),
+		...(isStageEnabled(search.stage) ? { stage: true as const } : {}),
+		...(isChromeDisabled(search.chrome) ? { chrome: false as const } : {}),
 	}
 }
 

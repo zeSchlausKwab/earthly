@@ -2,7 +2,7 @@
 
 This document defines the product terms used when Earthly authors map data. It is intentionally narrower than the implementation vocabulary.
 
-The [Map with a Margin spec](docs/MAP-WITH-A-MARGIN-SPEC.md) is the authority for the rewrite's product nouns, routes, and panel layout. Legacy implementation terms below do not override it: Dataset → Map, Context → Atlas, Map Stack → Shelf, Inspector → Margin, conversation → Thread, and destination controls → the working copy's Publish menu.
+[`SPEC.md`](SPEC.md) is the authority for Earthly's event kinds, product nouns (Map, Story, Atlas, Sighting, Live), embedded presentations, canonical routes, and shortlinks. Legacy implementation terms below do not override it: Dataset → Map, Context → Atlas, Map Stack → Shelf, Inspector → Margin, conversation → Thread, and destination controls → the working copy's Publish menu.
 
 ## Local draft
 

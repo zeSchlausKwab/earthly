@@ -6,6 +6,11 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { GEO_COMMENT_KIND } from '@/lib/nostr/kinds'
+import {
+	BOOTSTRAP_PRIMARY_SLUG_BY_ADDRESS,
+	buildEntityShortlinkPath,
+	readEventSlugTag,
+} from '@/lib/shortlinks'
 import { earthlyPublicUrl } from '@/platform/publicUrl'
 import { getEntityShareRouteSegment } from '@/router/entityShareRoute'
 import { useGeoReactions, type ReactableEvent } from '../hooks/useGeoReactions'
@@ -79,9 +84,37 @@ function buildSharePath(target: ReactableEvent): string | null {
 		datasetId?: string
 		contextId?: string
 		pubkey: string
+		title?: string
+		name?: string
+		tags?: readonly (readonly string[])[]
+		event?: { tags?: readonly (readonly string[])[] }
+		article?: { title?: string }
+		context?: { name?: string }
+		featureCollection?: { name?: string; properties?: { name?: string } }
+		sighting?: { title?: string }
 	}
 	const identifier = targetWithDTag.dTag ?? targetWithDTag.datasetId ?? targetWithDTag.contextId
 	if (!identifier) return null
+
+	const title =
+		targetWithDTag.article?.title ??
+		targetWithDTag.context?.name ??
+		targetWithDTag.featureCollection?.name ??
+		targetWithDTag.featureCollection?.properties?.name ??
+		targetWithDTag.sighting?.title ??
+		targetWithDTag.title ??
+		targetWithDTag.name
+	const slugTag = readEventSlugTag(targetWithDTag.event?.tags ?? targetWithDTag.tags)
+
+	const shortlinkPath = buildEntityShortlinkPath({
+		kind: target.kind,
+		pubkey: target.pubkey,
+		dTag: identifier,
+		title,
+		slugTag,
+		curatedSlugByAddress: BOOTSTRAP_PRIMARY_SLUG_BY_ADDRESS,
+	})
+	if (shortlinkPath) return shortlinkPath
 
 	const sharePath = getEntityShareRouteSegment(target.kind)
 	if (!sharePath) return null

@@ -51,6 +51,10 @@ import {
 	type OGImageOptions,
 } from './lib/og'
 import {
+	buildShortlinkRedirectLocation,
+	resolveShortlinkTarget,
+} from './lib/shortlinks'
+import {
 	buildAtlasJsonLd,
 	buildBrowseJsonLd,
 	buildHomeJsonLd,
@@ -92,9 +96,15 @@ const NIP05_HEADERS = {
 console.log(`Starting server in ${isProduction ? 'production' : 'development'} mode`)
 console.log(`NODE_ENV: ${process.env.NODE_ENV}`)
 
-// Get the expected pubkey for migration auth
+// Get the expected pubkey for operator-signed events (migration auth, kind-37527 shortlinks)
 const APP_PRIVATE_KEY = process.env.APP_PRIVATE_KEY
 const EXPECTED_PUBKEY = APP_PRIVATE_KEY ? getPublicKey(hexToBytes(APP_PRIVATE_KEY)) : undefined
+const SHORTLINK_ADMIN_PUBKEYS = Array.from(
+	new Set([
+		...(EXPECTED_PUBKEY ? [EXPECTED_PUBKEY.toLowerCase()] : []),
+		...serverConfig.discoveryFeaturedPubkeys.map((key) => key.toLowerCase()),
+	]),
+)
 
 type BunRouteRequest = Request & { params: Record<string, string> }
 type BunRouteResponse = Response | Promise<Response>
@@ -988,6 +998,43 @@ const apiRoutes: Record<string, BunRoute> = {
 			})
 		},
 	},
+	'/s/:slug': withCanonicalHost(async (req) => {
+		const slug = req.params.slug ?? ''
+		const catalog = await getSeoCatalog(serverConfig.relayUrl, {
+			waitForFreshMs: 3500,
+			shortlinkAdminPubkeys: SHORTLINK_ADMIN_PUBKEYS,
+		})
+		let target = resolveShortlinkTarget(slug, {
+			registryBySlug: catalog.shortlinks,
+			catalogItems: catalog.items,
+		})
+		// Debounced on-miss refresh so freshly published entities resolve within seconds.
+		if (!target) {
+			const refreshed = await getSeoCatalog(serverConfig.relayUrl, {
+				forceRefresh: true,
+				waitForFreshMs: 3500,
+				shortlinkAdminPubkeys: SHORTLINK_ADMIN_PUBKEYS,
+			})
+			target = resolveShortlinkTarget(slug, {
+				registryBySlug: refreshed.shortlinks,
+				catalogItems: refreshed.items,
+			})
+		}
+		if (!target) {
+			return new Response('Shortlink not found', {
+				status: 404,
+				headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+			})
+		}
+		const location = buildShortlinkRedirectLocation(target, new URL(req.url))
+		return new Response(null, {
+			status: 302,
+			headers: {
+				Location: location,
+				'Cache-Control': 'public, max-age=300',
+			},
+		})
+	}),
 }
 
 // Add debug endpoints in development only
@@ -1015,8 +1062,8 @@ if (!isProduction) {
 	}
 
 	if (isProduction) {
-		// Pre-warm the public Nostr SEO catalog projection in the background.
-		warmSeoCatalog(serverConfig.relayUrl)
+		// Pre-warm the public Nostr SEO catalog + operator shortlink registry in the background.
+		warmSeoCatalog(serverConfig.relayUrl, SHORTLINK_ADMIN_PUBKEYS)
 
 		// Stable public page, entity, OG, and legacy redirect routes (production only).
 		const ogRoutes: Record<string, BunRoute> = {

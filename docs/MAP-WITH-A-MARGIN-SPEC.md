@@ -1,6 +1,10 @@
-# A Map with a Margin — implementation spec
+# A Map with a Margin — implementation spec *(ARCHIVED)*
 
-Status: **build contract**, 2026-09-03. Supersedes the discussion in
+> **Archived / Superseded (2026-12-19):** This historical UX build contract is retired and kept for design history only.
+> - **Protocol, event kinds, embedded presentations (`MapPresentationV1` / `earthly-view`), canonical routes, and shortlinks:** see [`SPEC.md`](../SPEC.md).
+> - **Domain language & architecture:** see [`CONTEXT.md`](../CONTEXT.md) and [`docs/architecture/overview.md`](architecture/overview.md).
+
+Original status: build contract, 2026-09-03. Supersedes the discussion in
 [`FROM-SCRATCH-UX-AUDIT-2026-09.md`](FROM-SCRATCH-UX-AUDIT-2026-09.md) wherever the two differ.
 The reference behaviour is the clickable sketch in
 [`sketch-map-with-a-margin/`](sketch-map-with-a-margin/README.md); when this document is silent,

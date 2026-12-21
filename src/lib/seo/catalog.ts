@@ -7,10 +7,17 @@ import {
 	ARTICLE_KIND,
 	GEO_EVENT_KIND,
 	MAP_CONTEXT_KIND,
+	SHORTLINK_REGISTRY_KIND,
 	TEMPORAL_SIGHTING_KIND,
 } from '../nostr/kinds'
 import { isOGEventExpired, readOGExpirationSeconds } from '../og/fetchEvent'
 import type { RelayFetchEvent } from '../og/relayFetch'
+import {
+	computeShortId,
+	parseShortlinkRegistryEvent,
+	readEventSlugTag,
+	SHORTLINK_REGISTRY_DTAG,
+} from '../shortlinks'
 
 export type SeoEntityType = 'story' | 'map' | 'atlas' | 'sighting'
 
@@ -23,6 +30,8 @@ export interface SeoCatalogItem {
 	address: string
 	naddr: string
 	path: string
+	shortId?: string
+	slug?: string
 	title: string
 	description: string
 	createdAt: number
@@ -49,18 +58,25 @@ export interface SeoCatalogSnapshot {
 	fetchedAt: number
 	items: SeoCatalogItem[]
 	profiles: Record<string, SeoAuthorProfile>
+	/** Verified `slug -> address` map from operator-signed kind-37527 shortlink registry. */
+	shortlinks?: Record<string, string>
 }
 
 export interface SeoCatalogOptions {
 	waitForFreshMs?: number
 	featuredPubkeys?: readonly string[]
+	/** Trusted admin pubkeys allowed to sign kind-37527 shortlink registry events. */
+	shortlinkAdminPubkeys?: readonly string[]
+	/** On-miss refresh: bypasses the 5-minute TTL if cached snapshot is older than 5 seconds. */
+	forceRefresh?: boolean
 }
 
 const CATALOG_KINDS = [GEO_EVENT_KIND, MAP_CONTEXT_KIND, ARTICLE_KIND, TEMPORAL_SIGHTING_KIND]
 const PROFILE_KIND = 0
 const SEO_CATALOG_DB_PATH = join(process.cwd(), 'data', 'seo-catalog.sqlite')
-const SNAPSHOT_KEY = 'v1:public-catalog'
+const SNAPSHOT_KEY = 'v2:public-catalog'
 const FRESH_TTL_MS = 5 * 60 * 1000
+const ON_MISS_REFRESH_MIN_AGE_MS = 5 * 1000
 const STALE_WHILE_REVALIDATE_MS = 24 * 60 * 60 * 1000
 const PLACEHOLDER_MAP_TITLE = /^(?:untitled map|field map|new map|map|field-\d+)$/iu
 const FIELD_DTAG_PATTERN = /^field-\d+$/iu
@@ -165,6 +181,8 @@ export function parseIndexableSeoEvent(
 
 	const expirationSeconds = readOGExpirationSeconds(event)
 	const address = `${event.kind}:${event.pubkey}:${dTag}`
+	const shortId = computeShortId(address)
+	const slug = readEventSlugTag(event.tags)
 	const naddr = nip19.naddrEncode({
 		kind: event.kind,
 		pubkey: event.pubkey,
@@ -213,6 +231,8 @@ export function parseIndexableSeoEvent(
 			address,
 			naddr,
 			path: `/read/${naddr}`,
+			shortId,
+			...(slug ? { slug } : {}),
 			title,
 			description: summary || body.slice(0, 180),
 			createdAt: event.created_at,
@@ -242,6 +262,8 @@ export function parseIndexableSeoEvent(
 			address,
 			naddr,
 			path: `/atlas/${naddr}`,
+			shortId,
+			...(slug ? { slug } : {}),
 			title,
 			description: description || `Explore the ${title} atlas on Earthly.`,
 			createdAt: event.created_at,
@@ -285,6 +307,8 @@ export function parseIndexableSeoEvent(
 			address,
 			naddr,
 			path: `/map/${naddr}`,
+			shortId,
+			...(slug ? { slug } : {}),
 			title,
 			description:
 				description ||
@@ -319,6 +343,8 @@ export function parseIndexableSeoEvent(
 			address,
 			naddr,
 			path: `/sighting/${naddr}`,
+			shortId,
+			...(slug ? { slug } : {}),
 			title,
 			description,
 			createdAt: event.created_at,
@@ -476,6 +502,7 @@ async function queryRelayEvents(
 export async function fetchSeoCatalogFromRelay(
 	relayUrl: string,
 	timeoutMs = 20_000,
+	shortlinkAdminPubkeys?: readonly string[],
 ): Promise<SeoCatalogSnapshot | null> {
 	const { events: rawEvents, completed } = await queryRelayEvents(
 		relayUrl,
@@ -504,6 +531,34 @@ export async function fetchSeoCatalogFromRelay(
 		}
 	}
 
+	let shortlinks: Record<string, string> | undefined
+	if (shortlinkAdminPubkeys && shortlinkAdminPubkeys.length > 0) {
+		const { events: registryEvents } = await queryRelayEvents(
+			relayUrl,
+			{
+				kinds: [SHORTLINK_REGISTRY_KIND],
+				authors: [...shortlinkAdminPubkeys],
+				'#d': [SHORTLINK_REGISTRY_DTAG],
+				limit: 5,
+			},
+			Math.min(timeoutMs, 4000),
+		)
+		let newest: RelayFetchEvent | null = null
+		for (const event of registryEvents) {
+			if (
+				!newest ||
+				event.created_at > newest.created_at ||
+				(event.created_at === newest.created_at && event.id > newest.id)
+			) {
+				newest = event
+			}
+		}
+		if (newest) {
+			const parsed = parseShortlinkRegistryEvent(newest, shortlinkAdminPubkeys)
+			if (parsed) shortlinks = { ...parsed.bySlug }
+		}
+	}
+
 	// Refuse to overwrite a healthy snapshot with a truncated mid-stream timeout.
 	if (!completed && loadPersistedSnapshot()) return null
 
@@ -511,6 +566,7 @@ export async function fetchSeoCatalogFromRelay(
 		fetchedAt: Date.now(),
 		items,
 		profiles,
+		...(shortlinks ? { shortlinks } : {}),
 	}
 }
 
@@ -525,9 +581,12 @@ function dropExpiredCatalogItems(
 	return { ...snapshot, items: active }
 }
 
-function refreshCatalog(relayUrl: string): Promise<SeoCatalogSnapshot | null> {
+function refreshCatalog(
+	relayUrl: string,
+	shortlinkAdminPubkeys?: readonly string[],
+): Promise<SeoCatalogSnapshot | null> {
 	if (inflightRefresh) return inflightRefresh
-	inflightRefresh = fetchSeoCatalogFromRelay(relayUrl)
+	inflightRefresh = fetchSeoCatalogFromRelay(relayUrl, 20_000, shortlinkAdminPubkeys)
 		.then((snapshot) => {
 			if (snapshot) persistSnapshot(snapshot)
 			return snapshot
@@ -565,6 +624,21 @@ export async function getSeoCatalog(
 	const now = Date.now()
 	const cached = loadPersistedSnapshot()
 
+	if (options.forceRefresh) {
+		if (cached && now - cached.fetchedAt < ON_MISS_REFRESH_MIN_AGE_MS) {
+			return dropExpiredCatalogItems(cached)
+		}
+		const refreshed = await withTimeout(
+			refreshCatalog(relayUrl, options.shortlinkAdminPubkeys),
+			options.waitForFreshMs ?? 3500,
+		)
+		if (refreshed !== CACHE_TIMEOUT && refreshed) {
+			return dropExpiredCatalogItems(refreshed)
+		}
+		if (cached) return dropExpiredCatalogItems(cached)
+		return { fetchedAt: 0, items: [], profiles: {} }
+	}
+
 	if (cached && now - cached.fetchedAt < FRESH_TTL_MS) {
 		return dropExpiredCatalogItems(cached)
 	}
@@ -576,11 +650,14 @@ export async function getSeoCatalog(
 		cached &&
 		(cached.items.length > 0 || now - cached.fetchedAt < FRESH_TTL_MS + STALE_WHILE_REVALIDATE_MS)
 	) {
-		void refreshCatalog(relayUrl)
+		void refreshCatalog(relayUrl, options.shortlinkAdminPubkeys)
 		return dropExpiredCatalogItems(cached)
 	}
 
-	const refreshed = await withTimeout(refreshCatalog(relayUrl), options.waitForFreshMs ?? 500)
+	const refreshed = await withTimeout(
+		refreshCatalog(relayUrl, options.shortlinkAdminPubkeys),
+		options.waitForFreshMs ?? 500,
+	)
 	if (refreshed !== CACHE_TIMEOUT && refreshed) {
 		return dropExpiredCatalogItems(refreshed)
 	}
@@ -589,8 +666,11 @@ export async function getSeoCatalog(
 	return { fetchedAt: 0, items: [], profiles: {} }
 }
 
-export function warmSeoCatalog(relayUrl: string): void {
-	void refreshCatalog(relayUrl)
+export function warmSeoCatalog(
+	relayUrl: string,
+	shortlinkAdminPubkeys?: readonly string[],
+): void {
+	void refreshCatalog(relayUrl, shortlinkAdminPubkeys)
 }
 
 export async function fetchSingleProfileFromRelay(

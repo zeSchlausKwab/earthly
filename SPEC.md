@@ -1,26 +1,29 @@
 # Earthly Nostr Event Specification (v2)
 
-**Status:** v2 (split entity model). This document describes the entity model the code *became* in the v1.2 milestone. It is a **clean break** from v1: the overloaded kind-37518 "context" is gone, replaced by role-specific entities, each its own first-class kind. v1 of this spec remains in git history as the archive — there is no migration and no back-compat rendering. Legacy events are recognized and silently skipped (see §8).
+**Status:** v2 (authoritative protocol & wire specification). This document is the single source of truth for Earthly's Nostr event kinds, tags, embedded presentation contracts, canonical web routes, and shortlinks. Legacy v1 kind-37518 "context" events are silently skipped (see §8).
 
-**Goal** — Define a minimal, interoperable way to publish, catalogue and consume GeoJSON datasets over Nostr relays, together with the role-specific entities (Group, Story, Live Beacon, Temporal Sighting) that curate, narrate, and time-bound them.
+**Goal** — Define a minimal, interoperable way to publish, catalogue and consume GeoJSON **Maps** over Nostr relays, together with the role-specific entities (**Atlas**, **Story**, **Live Beacon**, **Temporal Sighting**, **Maplet Source**, **Shortlink Registry**) that curate, narrate, time-bound, and address them.
 
-**Kind block (v1.2, final assignments):**
+**Kind block (v2, canonical assignments):**
 
-| Kind | Entity | Replaceable | Status |
-|------|--------|-------------|--------|
-| 37515 | GeoJSON Data Event (Dataset) | parameterized | unchanged from v1 |
+| Kind | Entity | Replaceable | Model / Notes |
+|------|--------|-------------|---------------|
+| 37515 | **Map** (GeoJSON Data Event) | parameterized | Pure RFC 7946 FeatureCollection (deliberately no `modelVersion` for universal Nostr GeoJSON interop) |
 | 37516 | GeoJSON Collection | parameterized | removed from active model (see §1.6) |
-| 37517 | Geo Comment | parameterized | unchanged; NIP-22 K/k widening planned Phase 13 |
-| 37518 | Group / Topic (**SLIMMED**) | parameterized | re-scoped; legacy "context" shape is clean-broken |
-| 37519 | Geo Edit Proposal | parameterized | unchanged from v1 |
-| 37520 | Story / Article | parameterized | **NEW** (NIP-23-style long-form geo narrative) |
-| 37521 | Live Beacon | parameterized | **NEW** (replaceable presence + NIP-40 expiration) |
-| 37522 | Temporal Sighting | parameterized | **NEW** (NIP-52 time-bounded observation + NIP-40 expiry) |
-| 34444 | Map Layer Set Announcement | parameterized | server-signed; unchanged |
+| 37517 | **Geo Comment** | parameterized | NIP-22 threaded comments across 37515/37518/37520/37521/37522 |
+| 37518 | **Atlas** (formerly Group / Topic) | parameterized | `modelVersion: "earthly/2"`; curated `a` lane + governed `c` lane + optional `MapPresentationV1` |
+| 37519 | **Edit Proposal** | parameterized | Multi-entity: Maps (37515) and Stories (37520) |
+| 37520 | **Story** (Article) | parameterized | `modelVersion: "earthly/2"`; Markdown + `MapPresentationV1` + ```` ```earthly-view ```` blocks |
+| 37521 | **Live Beacon** | parameterized | `modelVersion: "earthly/2"`; replaceable presence + NIP-40 expiration |
+| 37522 | **Temporal Sighting** | parameterized | `modelVersion: "earthly/2"`; NIP-52 `start`/`end` + NIP-40 expiry |
+| 37523–37525 | Private / Field Session records | reserved | MLS Circles & Nearby sessions |
+| 37526 | **Maplet Source Announcement** | parameterized | `version: 1`; experimental external geometry recommendations (§19) |
+| 37527 | **Shortlink Registry** | parameterized | Operator-signed public vanity shortlinks (`/s/<slug>`, §20) |
+| 34444 | **Map Layer Set Announcement** | parameterized | Server-signed PMTiles / Mapnolia configuration (§12) |
 
-The split block is deliberately contiguous — **37520 Story · 37521 Live Beacon · 37522 Temporal Sighting** — and is the authoritative source for `src/lib/nostr/kinds.ts:9-30`.
+The core user entity block is contiguous — **37515 Map · 37517 Comment · 37518 Atlas · 37519 Proposal · 37520 Story · 37521 Live Beacon · 37522 Temporal Sighting** — and is the authoritative source for `src/lib/nostr/kinds.ts`.
 
-Every new-model event (37518 slimmed, 37520, 37521, 37522) carries the in-content `modelVersion` discriminator and routes its tags through the one shared `src/lib/nostr/tags.ts` seam. §7–§10 document the cross-cutting contracts (tag vocabulary, `modelVersion`, schema governance dialect, NIP-40 expiry) that all of these kinds share.
+Every split entity (`37518`, `37520`, `37521`, `37522`) carries the in-content `modelVersion: "earthly/2"` discriminator and routes its tags through `src/lib/nostr/tags.ts`. `37515` Maps intentionally omit `modelVersion` so any standards-compliant GeoJSON FeatureCollection remains valid. §7–§10 document cross-cutting contracts (`L`/`l` · `t` · `c`, `modelVersion`, schema governance, NIP-40 expiry); §19–§21 document Maplets, Shortlinks, and Embedded Map Presentations.
 
 ---
 
@@ -217,9 +220,7 @@ A Feature MAY own authored contextual cards that are presented on the map withou
 
 ## 2 Geo Comment (kind 37517)
 
-Comments allow users to discuss datasets and the other entities, optionally attaching GeoJSON annotations. Comments follow NIP-22 threading semantics for replies. Unchanged from v1 except as noted.
-
-> **Phase 13 note (K/k widening):** the NIP-22 root/parent scope tags (`K`/`k`) currently enumerate Dataset/Collection/Comment. They will be widened in Phase 13 so a comment can root on any split entity (Group 37518, Story 37520, Live Beacon 37521, Temporal Sighting 37522). The widening is additive — existing 37515/37517 threads are unaffected.
+Comments allow users to discuss Maps, Atlases, Stories, Live Beacons, and Temporal Sightings, optionally attaching GeoJSON annotations. Comments follow NIP-22 threading semantics for replies (`K`/`k` support `37515`, `37518`, `37520`, `37521`, `37522`, and `37517` for replies).
 
 Kind constant: `src/lib/nostr/kinds.ts:11` (`GEO_COMMENT_KIND = 37517`).
 
@@ -290,31 +291,29 @@ Clients SHOULD render recognized references as interactive elements. Activating 
 
 ---
 
-## 3 Group / Topic (kind 37518, SLIMMED)
+## 3 Atlas (formerly Group / Topic, kind 37518)
 
-**Clean break from v1.** The v1 kind-37518 "Map Context" was an overloaded discriminated union — it carried taxonomy, schema validation, two reference directions, and a foreign-attachment policy in one shape. v2 re-scopes 37518 to a **Group**: a curated topic that pins a set of geo references and (optionally) governs what foreign content may attach. The validation/taxonomy/two-lane machinery is decomposed across the shared seams (§7 taxonomy, §9 schema governance) instead of living inside one content blob.
+**Clean break from v1.** The v1 kind-37518 "Map Context" was an overloaded discriminated union — it carried taxonomy, schema validation, two reference directions, and a foreign-attachment policy in one shape. v2 re-scopes 37518 to an **Atlas**: a curated geographic collection/topic that pins Maps (`a` lane), optionally accepts foreign attachments (`c` lane) under a governance policy, and optionally declares a default `MapPresentationV1` (§21) restricted to its curated `a` lane. Atlases do not accept kind-37519 edit proposals; outsiders contribute via `c`-tag attachment (the Waiting lane).
 
-Kind constant: `src/lib/nostr/kinds.ts:15` (`MAP_CONTEXT_KIND = 37518`).
+Kind constant: `src/lib/nostr/kinds.ts` (`MAP_CONTEXT_KIND = 37518`).
 
 | Field | Purpose |
 |-------|---------|
-| kind | 37518 identifies a Group. |
-| content | JSON carrying the `modelVersion` discriminator (§8) + `name`, optional `description` (Markdown), and the `governance` ladder (see below). |
-| tags | Addressing (`d`), discovery (`bbox`/`g`/`t`/`L`/`l`), the curated pinned-`a` lane, and the foreign `c`-attach lane. |
+| kind | 37518 identifies an Atlas. |
+| content | JSON carrying `modelVersion: "earthly/2"` (§8), `name`, optional `description` (Markdown), `governance` (`open \| schema \| closed`), optional `schema`, and optional `presentation` (`MapPresentationV1`, §21). |
+| tags | Addressing (`d`), optional human `slug` (§20), discovery (`bbox`/`g`/`t`/`L`/`l`), the curated pinned-`a` lane, and foreign `c`-attachments. |
 
 ### 3.1 modelVersion gate
 
-A 37518 event is a **new-model Group** only when its content declares the current `modelVersion` (`src/lib/nostr/modelVersion.ts:19,25`). A 37518 event **without** the discriminator (or with an unrecognized value, or with unparseable content) is a **legacy "context"** — recognized and silently dropped per §8. There is no in-app migration; legacy 37518 is treated as if it no longer exists.
+A 37518 event is a **v2 Atlas** only when its content declares `modelVersion: "earthly/2"` (`src/lib/nostr/modelVersion.ts`). A 37518 event without the discriminator or with unparseable content is a legacy "context" and is silently dropped per §8.
 
-### 3.2 governance ladder (placeholder — defined Phase 9)
+### 3.2 Governance ladder
 
-The slimmed Group reserves a `governance` field whose enum is `open | schema | closed`:
+The Atlas `governance` field is one of `open | schema | closed`:
 
 - `open` — any foreign `c`-attach is surfaced.
-- `schema` — foreign attachments are validated against the Group's schema before surfacing (the validate-on-fetch pipeline runs off-thread via §9; wired in Phase 9).
-- `closed` — only the curated pinned-`a` lane is surfaced; foreign `c`-attachments are ignored.
-
-Phase 8 reserves the field name so the §8 discriminator can key off the slimmed shape; **Phase 9 defines the enum semantics, the NO-MOD MINIMUM, and the schema-authoring UI.**
+- `schema` — foreign attachments are validated off-thread against the Atlas schema (§9) before surfacing.
+- `closed` — only the owner's curated pinned-`a` lane is surfaced; foreign `c`-attachments wait for owner pinning.
 
 ### 3.3 Two-lane references
 
@@ -327,25 +326,25 @@ The `a` lane is author-controlled; the `c` lane is publisher-controlled and gate
 
 ---
 
-## 4 Story / Article (kind 37520)
+## 4 Story (Article, kind 37520)
 
-A long-form geo narrative — a NIP-23-style article bound to map geometry. The Story is the "blog post about a place" entity: Markdown body, NIP-23 metadata, and inline references to the datasets/features it discusses.
+A long-form geo narrative — a NIP-23-style article bound to interactive Maps. The Story is the "illustrated map article" entity: Markdown body, metadata, optional `MapPresentationV1` + inline ```` ```earthly-view ```` blocks (§21), and inline references to the Maps/features it discusses.
 
-Kind constant: `src/lib/nostr/kinds.ts:24` (`ARTICLE_KIND = 37520`). Scaffold: `src/lib/nostr/article/{helpers,cast,factory,index}.ts`.
+Kind constant: `src/lib/nostr/kinds.ts` (`ARTICLE_KIND = 37520`). Scaffold: `src/lib/nostr/article/`.
 
 | Field | Purpose |
 |-------|---------|
-| kind | 37520 identifies a Story / Article. |
-| content | JSON carrying `modelVersion` (§8) + NIP-23 metadata (`title`, `summary`, `image`, `publishedAt`) and the Markdown body. |
-| tags | `d` (lineage), `bbox`/`g`/`t`/`L`/`l` (discovery), and `a` for the inline-naddr mirror. |
+| kind | 37520 identifies a Story. |
+| content | JSON carrying `modelVersion: "earthly/2"` (§8), metadata (`title`, `summary`, `image`, `publishedAt`), optional `presentation` (`MapPresentationV1`, §21), and Markdown `content` (which may embed ```` ```earthly-view ```` blocks). |
+| tags | `d` (immutable lineage), optional `slug` (§20), `bbox`/`g`/`t`/`L`/`l` (discovery), `c` (optional Atlas attachment, same semantics as Maps), and `a` (mirrored from inline `nostr:naddr…` references). |
 
-### 4.1 Inline naddr → `a` mirror (Phase 10)
+### 4.1 Inline naddr → `a` mirror
 
-Inline `nostr:naddr…` mentions in the Markdown body SHOULD be mirrored into queryable `a` tags (`<kind>:<pubkey>:<d>`), exactly as the Group curated lane does (§3.3). This lets relays answer "which Stories reference this Dataset?" without parsing Markdown. **The authoring UI that performs the mirror is Phase 10**; Phase 8 ships the Factory+Cast scaffold and the shared `a` seam.
+Inline `nostr:naddr…` mentions in the Markdown body MUST be mirrored into queryable `a` tags (`<kind>:<pubkey>:<d>`), letting relays answer "which Stories reference this Map?" without parsing Markdown.
 
-Feature fragments do not change the mirrored coordinate: both `nostr:naddr…` and `nostr:naddr…#featureId` mirror the parent Dataset's `<kind>:<pubkey>:<d>` exactly once. The Markdown body remains authoritative for the fine-grained selector. `geo:` and OpenStreetMap URLs have no Nostr address coordinate and therefore do not create `a` tags.
+Feature fragments do not change the mirrored coordinate: both `nostr:naddr…` and `nostr:naddr…#featureId` mirror the parent Map's `<kind>:<pubkey>:<d>` once. The Markdown body remains authoritative for feature selectors and view-block order. `geo:` and OpenStreetMap URLs have no Nostr address coordinate and do not create `a` tags.
 
-The Story editor's `$` reference menu SHOULD offer loaded Datasets and their Features, OSM identities discovered on those Features, and an explicit **Pick a coordinate on the map** action. Coordinate picking is a temporary crosshair mode: the next map click inserts the `geo:` reference at the preserved text cursor; Escape or Cancel exits without changing the Story.
+The Story editor's `$` reference menu offers loaded Maps and their Features, OSM identities discovered on those Features, and an explicit **Pick a coordinate on the map** action.
 
 ### 4.2 Guard
 
@@ -359,11 +358,9 @@ The JSON content object carries:
 - `title` — string, article title.
 - `summary` — optional string, short description for previews.
 - `image` — optional string, cover-image URL.
-- `publishedAt` — optional number, **first-publication timestamp in epoch seconds** (NIP-23
-  semantics). Stable across edits: `created_at` moves on every replaceable update,
-  `publishedAt` does not. `ArticleFactory.create()` stamps it automatically; `modify()` never
-  touches it. Readers MUST fall back to `event.created_at` when absent (legacy events).
-- `content` — string, long-form Markdown body.
+- `publishedAt` — optional number, **first-publication timestamp in epoch seconds** (NIP-23 semantics). Stable across edits; readers fall back to `event.created_at` when absent.
+- `presentation` — optional `MapPresentationV1` (§21) defining the opening camera and authorized base layer instances.
+- `content` — string, long-form Markdown body (may contain fenced ```` ```earthly-view ```` `StoryViewBlockV1` blocks).
 
 ---
 
@@ -379,9 +376,7 @@ Kind constant: `src/lib/nostr/kinds.ts:27` (`LIVE_BEACON_KIND = 37521`). Scaffol
 | content | JSON carrying `modelVersion` (§8) + position/status payload. |
 | tags | `d` (lineage), `bbox`/`g` (position), and `expiration` (NIP-40, §10). |
 
-Because 37521 is parameterized-replaceable, a publisher refreshes their Beacon by re-publishing with the same `d` — the relay keeps only the latest. The `expiration` tag bounds how long a Beacon stays "live" even if no replacement arrives; clients always filter expired Beacons on read (§10). The cast exposes `expiresAt` via `getExpirationTimestamp`.
-
-> **Phase 12 note:** the final Beacon lifecycle (replaceable + NIP-40 vs. ephemeral) is confirmed in Phase 12. Phase 8 ships the replaceable + NIP-40 representation and the scaffold.
+Because 37521 is parameterized-replaceable, a publisher refreshes their Beacon by re-publishing with the same `d` — the relay keeps only the latest. The `expiration` tag bounds how long a Beacon stays "live" even if no replacement arrives; clients always filter expired Beacons on read (§10). Live Beacons remain on canonical `/live/<naddr>` links rather than `/s/` shortlinks because they are ephemeral and link-only by default.
 
 ### 5.1 Media attachments (images)
 
@@ -397,15 +392,13 @@ rendering.
 
 A time-bounded observation — "X was seen here, between these times". The Sighting is the entity for ephemeral, time-stamped facts (an animal sighting, a road closure window, a market that runs Saturdays). It carries NIP-52 calendar-style `start`/`end` and a NIP-40 `expiration`.
 
-Kind constant: `src/lib/nostr/kinds.ts:30` (`TEMPORAL_SIGHTING_KIND = 37522`). Scaffold: `src/lib/nostr/temporal-sighting/{helpers,cast,factory,index}.ts`.
+Kind constant: `src/lib/nostr/kinds.ts` (`TEMPORAL_SIGHTING_KIND = 37522`).
 
 | Field | Purpose |
 |-------|---------|
 | kind | 37522 identifies a Temporal Sighting. |
-| content | JSON carrying `modelVersion` (§8) + the observation payload + NIP-52 `start` / optional `end`. |
-| tags | `d` (lineage), `bbox`/`g` (location), and `expiration` (NIP-40, §10). |
-
-> **D-02 representation note:** the kind **number 37522 is assigned and reserved now**, and v2 documents the Sighting as the assigned-and-recommended **dedicated kind**. Phase 11 confirms the final *representation* (dedicated kind vs. a 37515 dataset with a temporal property). The number is reserved regardless, so the Foundation seams (`tags.ts`, the `modelVersion` discriminator) can reference it today.
+| content | JSON carrying `modelVersion: "earthly/2"` (§8) + the observation payload + NIP-52 `start` / optional `end`. |
+| tags | `d` (lineage), optional `slug` (§20), `bbox`/`g` (location), and `expiration` (NIP-40, §10). |
 
 ### 6.1 Media attachments (images)
 
@@ -508,19 +501,19 @@ Live Beacon (§5) and Temporal Sighting (§6) are the expiry-bearing kinds; both
 
 ---
 
-## 11 Geo Edit Proposal Event (kind 37519)
+## 11 Edit Proposal Event (kind 37519)
 
-Edit proposals allow users to suggest changes to another user's GeoJSON dataset. The proposal contains the full replacement FeatureCollection — not a diff. Unchanged from v1.
+Edit proposals allow collaborators to suggest changes to another user's public **Map (`37515`)** or **Story (`37520`)**. **Atlases (`37518`)** do not use kind-37519 proposals — contributors attach Maps via `c`-tags into the Atlas Waiting lane (§3.3).
 
-Kind constant: `src/lib/nostr/kinds.ts:18` (`GEO_EDIT_PROPOSAL_KIND = 37519`).
+Kind constant: `src/lib/nostr/kinds.ts` (`GEO_EDIT_PROPOSAL_KIND = 37519`).
 
 ### 11.1 Event Structure
 
 | Field | Purpose |
 |-------|---------|
 | kind | 37519 identifies an edit proposal (parameterized replaceable). |
-| content | `JSON.stringify(...)` of the proposed RFC 7946 FeatureCollection. Full replacement content. |
-| tags | Target reference, metadata, and discovery. |
+| content | For **Maps (`37515`)**: `JSON.stringify(...)` of the proposed RFC 7946 `FeatureCollection` (full replacement). For **Stories (`37520`)**: proposed Markdown body (`content` string — current wire format; additive JSON-envelope fields for `title`, `summary`, `image`, `presentation`, and `slug` are reserved for future extension). |
+| tags | Target coordinate (`a`), owner (`p`), `base-version`, `description`, and spatial/discovery tags. |
 
 ### 11.2 Tags
 
@@ -565,12 +558,14 @@ Server-signed map-layer configuration (parameterized replaceable). Published by 
 
 ---
 
-## 13 Encrypted / Extended GeoJSON (kind 30078)
+## 13 Private Per-User App Data (NIP-78, kind 30078)
 
-For private datasets or large binary attachments:
-- Publish a kind 30078 event with the same `d` tag as the plaintext event.
-- Encrypt content to the intended readers.
-- Tags SHOULD mirror those of the plaintext stub (except sensitive data).
+*(Retired v1 draft: "Encrypted / Extended GeoJSON" via kind 30078 is superseded by MLS private Circles / Cordn using kinds 37523–37525.)*
+
+`kind 30078` is reserved **strictly for private, self-encrypted per-user application data** keyed by distinct `d`-tags — never for public operator announcements or shared entities:
+- Chat settings (`src/features/chat/settingsRelay.ts`)
+- Maplet user preferences (`src/features/maplets/myMapsPolicy.ts`)
+- Cordn multi-device tip pointer (`d: "cordn-md-tip-v1"`, `src/lib/private-workspace/multi-device.ts`)
 
 ---
 
@@ -653,4 +648,62 @@ records; source announcements do not share those protocols.
 
 ---
 
-*Spec v2 — describes the implemented v1.2 split entity model. Foundation seams shipped Phase 8; per-kind authoring (Group/Story/Sighting/Beacon UIs, governance enum, naddr mirror) lands across Phases 9–13. §18 (relay search) shipped with the geo-search rewrite; §19 adds experimental Maplet source recommendations.*
+## 20 Canonical Web Routes, Pretty Shortlinks (`/s/`), and Shortlink Registry (kind 37527)
+
+### 20.1 Canonical Routes (Permanent, Relay-Portable)
+
+Every public addressable entity has one canonical path owned by its `naddr`:
+
+| Kind | Entity | Canonical Path | Notes |
+|------|--------|----------------|-------|
+| 37515 | Map | `/map/<naddr>` | Legacy `/geoevent/<naddr>` remains inbound-only |
+| 37518 | Atlas | `/atlas/<naddr>` | Legacy `/context/<naddr>` remains inbound-only |
+| 37520 | Story | `/read/<naddr>` | Editorial reader; supports `?stage=1` (fullscreen) and `?stage=1&chrome=0` (clean presentation capture). `/story/<naddr>` opens the Story inside the app Margin. |
+| 37521 | Live Beacon | `/live/<naddr>` | Legacy `/beacon/<naddr>` remains inbound-only; never uses `/s/` |
+| 37522 | Temporal Sighting | `/sighting/<naddr>` | |
+
+### 20.2 Open Pretty Shortlinks (`/s/<slug>-<id6>`)
+
+Every public **Story (`37520`)**, **Map (`37515`)**, **Atlas (`37518`)**, and **Temporal Sighting (`37522`)** automatically receives a collision-free pretty link with zero migration or manual registration:
+
+- **`<id6>`**: deterministic 6-character lowercase base36 suffix derived from `sha256("<kind>:<pubkey>:<dTag>")` (first 48 bits `mod 36^6`, zero-padded to 6 chars). Identical on server and browser (`src/lib/shortlinks.ts`).
+- **`<slug>`**: normalized value of the event's optional `["slug", "<value>"]` tag if present, otherwise `slugify(title)` capped at 48 characters on word boundaries. Authors NEVER mutate their `d`-tag to change a slug.
+- **Resolution & edit safety**: `/s/<anything>-<id6>` resolves strictly by `<id6>` against the public catalog (with a debounced 5-second on-miss relay refresh so newly published entities resolve immediately) and returns HTTP `302` to the canonical route (preserving query parameters such as `?stage=1`). Changing a title or `["slug"]` tag never breaks existing links or orphans comments/proposals.
+- **Separator rule**: open deterministic links MUST carry the `-<id6>` hyphen separator so bare 6-letter vanity slugs (e.g. `/s/bushby`) never collide with hash IDs.
+
+### 20.3 Operator-Signed Shortlink Registry (kind 37527)
+
+Curated bare vanity shortlinks (`/s/bushby`, `/s/exclaves`, `/s/bri`) are published on Nostr as a single public parameterized replaceable event (`SHORTLINK_REGISTRY_KIND = 37527`, `d = "earthly:shortlinks"`), signed by the Earthly operator key (`APP_PRIVATE_KEY` / trusted admin pubkeys) and decoupled from Discover/Featured so un-featuring never breaks printed or video/QR links:
+
+```json
+{
+  "kind": 37527,
+  "tags": [
+    ["d", "earthly:shortlinks"],
+    ["alt", "Earthly curated shortlink alias registry"],
+    ["a", "37520:<pubkey>:Rxh75MBkWbfcxh7HJL2ug", "wss://relay.earthly.city", "bushby"],
+    ["a", "37520:<pubkey>:NYfLggYfQmXDp9APwRFrU", "wss://relay.earthly.city", "exclaves"],
+    ["a", "37520:<pubkey>:DN8FNjmBPdGE7FsBXN2In", "wss://relay.earthly.city", "bri"]
+  ],
+  "content": "{\"modelVersion\":\"earthly/2\",\"description\":\"Earthly curated vanity shortlink aliases (/s/<slug>)\"}"
+}
+```
+
+- Each `a` tag carries `["a", "<kind>:<pubkey>:<dTag>", "<relay>", "<slug>"]` and may target **any** author's public Story (`37520`), Map (`37515`), Atlas (`37518`), or Sighting (`37522`).
+- Multiple `a` tags may target the same coordinate so legacy video/QR aliases remain permanent.
+- Clients and servers verify the event signature and signer pubkey before honoring bare `/s/<slug>` redirects. Publishing helper: `scripts/publish-shortlinks.ts` (`config/shortlinks.json`).
+
+---
+
+## 21 Embedded Map Presentation (`MapPresentationV1`) & Story View Blocks
+
+Stories (`37520`) and Atlases (`37518`) MAY carry an optional `presentation` object (`MapPresentationV1`, `version: 1`) inside their JSON `content` (`src/lib/map-presentation/`):
+
+- `initialView`: optional `{ center: [lng, lat], zoom, bearing?, pitch? }` representing explicit opening camera intent.
+- `layers`: ordered bottom-to-top array of `{ id, source: "37515:<pubkey>:<d>", featureIds?, visible?, opacityMultiplier?, style? }`.
+- **Authorization boundary:** A Story layer's `source` MUST be authorized by a reference in its Markdown body; an Atlas layer's `source` MUST appear in its owner's curated `a` lane. Presentation overrides never mutate the referenced Map.
+- **Story View Blocks (`StoryViewBlockV1`):** Stories MAY embed fenced ```` ```earthly-view ```` JSON blocks (`version: 1`, `type: "view"`, `id`, `title`, `caption?`, `display: "cue" | "figure" | "both"`, `camera?`, `layers?`) inline in Markdown. Driving views (`cue`, `both`) accumulate sparse camera and layer overrides in document order; `figure` blocks render inline live maps without moving the main stage. Unknown future `version` values MUST be preserved losslessly on unrelated edits.
+
+---
+
+*Spec v2 — single authoritative protocol & wire specification for Earthly's split entity model (`37515–37527`, `34444`), embedded presentations, canonical routes, and Nostr-native shortlinks.*

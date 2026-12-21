@@ -8,6 +8,8 @@ import {
 	Layers3,
 	Loader2,
 	MapPinned,
+	Maximize2,
+	Minimize2,
 	Pause,
 	Pencil,
 	Play,
@@ -61,10 +63,20 @@ import {
 	type StoryViewBlockV1,
 	type StoryViewSnapshotV1,
 } from '@/lib/map-presentation'
+import { setMapBackground } from '@/lib/satellite'
+import { useTheme } from '@/lib/theme'
 import { navigateEarthly } from '@/router/navigation'
 import { useEarthlyRouteState } from '@/router/routeState'
 import { PresentationCanvas } from './PresentationCanvas'
 import { DeferredMapFigure } from './DeferredMapFigure'
+import {
+	applyStageRouteOverlay,
+	buildProgressiveRouteData,
+	clearStageRouteOverlay,
+	waitForMapIdle,
+	type EarthlyStageHandle,
+	type StagePinHighlight,
+} from './stageDirector'
 import { useStoryReader } from './useStoryReader'
 import './reader.css'
 
@@ -228,7 +240,22 @@ export function ReadRoute() {
 	const [activeViewIndex, setActiveViewIndex] = useState<number | null>(null)
 	const activeViewIndexRef = useRef<number | null>(null)
 	const [cameraRevision, setCameraRevision] = useState(0)
-	const [followText, setFollowText] = useState(true)
+	const [cameraTransition, setCameraTransition] = useState<{
+		readonly durationMs?: number
+		readonly animated?: boolean
+	}>({})
+	const [stageMode, setStageMode] = useState(Boolean(route.stage))
+	const hideStageChrome = route.chrome === false
+	const [stageCalloutsVisible, setStageCalloutsVisible] = useState(!hideStageChrome)
+	const [layerVisibilityOverrides, setLayerVisibilityOverrides] = useState<
+		Readonly<Record<string, boolean>>
+	>({})
+	const [stagePin, setStagePin] = useState<StagePinHighlight | null>(null)
+	const [stagePinPoint, setStagePinPoint] = useState<{ readonly x: number; readonly y: number } | null>(
+		null,
+	)
+	const [, setTheme] = useTheme()
+	const [followText, setFollowText] = useState(!route.stage)
 	const articleScrollRef = useRef<HTMLDivElement>(null)
 	const mapRef = useRef<maplibregl.Map | null>(null)
 	const mapContainerRef = useRef<HTMLDivElement>(null)
@@ -272,8 +299,16 @@ export function ReadRoute() {
 				opacityMultiplier: 1,
 			})
 		}
-		return Object.freeze([...withAmbient.layers, ...mentions])
-	}, [ambient.sources, effectiveState.layers, referenceLayers])
+		const merged = [...withAmbient.layers, ...mentions]
+		if (Object.keys(layerVisibilityOverrides).length === 0) return Object.freeze(merged)
+		return Object.freeze(
+			merged.map((layer) =>
+				layer.id in layerVisibilityOverrides
+					? { ...layer, visible: Boolean(layerVisibilityOverrides[layer.id]) }
+					: layer,
+			),
+		)
+	}, [ambient.sources, effectiveState.layers, layerVisibilityOverrides, referenceLayers])
 
 	const runtimePresentation = useMemo<MapPresentationParseResult>(
 		() => ({
@@ -352,7 +387,188 @@ export function ReadRoute() {
 	}, [route.id])
 
 	useEffect(() => {
-		if (!followText || !articleScrollRef.current || drivingIndexes.length === 0) return
+		setStageMode(Boolean(route.stage))
+		if (route.stage) setFollowText(false)
+		setStageCalloutsVisible(route.chrome !== false)
+	}, [route.chrome, route.stage])
+
+	useEffect(() => {
+		if (!stagePin || !mapReady || !mapRef.current) {
+			setStagePinPoint(null)
+			return
+		}
+		const map = mapRef.current
+		const sync = () => {
+			const projected = map.project([stagePin.lngLat[0], stagePin.lngLat[1]])
+			setStagePinPoint({ x: projected.x, y: projected.y })
+		}
+		sync()
+		map.on('move', sync)
+		map.on('resize', sync)
+		return () => {
+			map.off('move', sync)
+			map.off('resize', sync)
+		}
+	}, [mapReady, stagePin])
+
+	useEffect(() => {
+		const runtimeLayersRef = runtime.layers
+		const allFeatures = runtimeLayersRef.flatMap((entry) => entry.featureCollection.features)
+		const handle: EarthlyStageHandle = {
+			isReady: () =>
+				Boolean(
+					!loading &&
+						story &&
+						mapReady &&
+						mapRef.current &&
+						runtimeLayersRef.every((entry) => entry.status === 'resolved'),
+				),
+			getStoryInfo: () => ({
+				id: route.id,
+				title: content?.title?.trim() || story?.dTag || 'Untitled Story',
+				...(content?.summary?.trim() ? { summary: content.summary.trim() } : {}),
+				...(content?.image?.trim() ? { image: content.image.trim() } : {}),
+				views: viewReduction.snapshots.map((snapshot, index) => ({
+					index,
+					id: snapshot.view.id,
+					title: snapshot.view.title,
+					...(snapshot.view.caption ? { caption: snapshot.view.caption } : {}),
+					...(snapshot.state.camera ? { camera: snapshot.state.camera } : {}),
+				})),
+				activeViewIndex: activeViewIndexRef.current,
+				layerIds: composedLayers.map((layer) => layer.id),
+			}),
+			setStageMode: (enabled) => {
+				setStageMode(enabled)
+				if (enabled) setFollowText(false)
+			},
+			goToView: (viewIdOrIndex, options) => {
+				setFollowText(false)
+				setCameraTransition({
+					durationMs: options?.durationMs,
+					animated: options?.animated,
+				})
+				if (viewIdOrIndex === null) {
+					activeViewIndexRef.current = null
+					setActiveViewIndex(null)
+					setCameraRevision((revision) => revision + 1)
+					return true
+				}
+				const index =
+					typeof viewIdOrIndex === 'number'
+						? viewIdOrIndex
+						: viewReduction.snapshots.findIndex((snapshot) => snapshot.view.id === viewIdOrIndex)
+				const snapshot = viewReduction.snapshots[index]
+				if (!snapshot) return false
+				activeViewIndexRef.current = index
+				setActiveViewIndex(index)
+				setCameraRevision((revision) => revision + 1)
+				return true
+			},
+			setLayerVisibility: (overrides) => {
+				setLayerVisibilityOverrides((current) => ({ ...current, ...overrides }))
+			},
+			clearLayerOverrides: () => {
+				setLayerVisibilityOverrides({})
+			},
+			setCamera: async (camera) => {
+				const map = mapRef.current
+				if (!map) return
+				const target = {
+					center: [camera.center[0], camera.center[1]] as [number, number],
+					zoom: camera.zoom,
+					bearing: camera.bearing ?? 0,
+					pitch: camera.pitch ?? 0,
+				}
+				if (camera.animated === false || camera.durationMs === 0) {
+					map.jumpTo(target)
+					return
+				}
+				await new Promise<void>((resolve) => {
+					const done = () => {
+						map.off('moveend', done)
+						resolve()
+					}
+					map.once('moveend', done)
+					map.easeTo({ ...target, duration: camera.durationMs ?? 1200 })
+				})
+			},
+			flyTo: async (options) => {
+				const map = mapRef.current
+				if (!map) return
+				await new Promise<void>((resolve) => {
+					const done = () => {
+						map.off('moveend', done)
+						resolve()
+					}
+					map.once('moveend', done)
+					map.flyTo({
+						center: [options.center[0], options.center[1]],
+						zoom: options.zoom,
+						bearing: options.bearing ?? 0,
+						pitch: options.pitch ?? 0,
+						duration: options.durationMs ?? 1800,
+						...(options.curve !== undefined ? { curve: options.curve } : {}),
+						...(options.speed !== undefined ? { speed: options.speed } : {}),
+						essential: true,
+					})
+				})
+			},
+			setProjection: (type) => {
+				const map = mapRef.current
+				if (!map) return
+				map.setProjection({ type })
+			},
+			setTheme: (nextTheme) => {
+				setTheme(nextTheme)
+			},
+			setBackground: (mode) => {
+				setMapBackground(mode)
+			},
+			setCalloutsVisible: (visible) => {
+				setStageCalloutsVisible(visible)
+			},
+			setRouteProgress: (featureIds, progress, options) => {
+				const map = mapRef.current
+				if (!map) return false
+				const ids = Array.isArray(featureIds) ? featureIds : [featureIds]
+				const selected = ids.flatMap((id) =>
+					allFeatures.filter((feature) => String(feature.id ?? '') === id),
+				)
+				if (selected.length === 0) return false
+				const { lines, head } = buildProgressiveRouteData(selected, progress)
+				applyStageRouteOverlay(map, lines, head, options)
+				return true
+			},
+			clearRouteOverlay: () => {
+				clearStageRouteOverlay(mapRef.current)
+			},
+			setPinHighlight: (pin) => {
+				setStagePin(pin)
+			},
+			waitForIdle: (timeoutMs) => waitForMapIdle(mapRef.current, timeoutMs),
+			getMap: () => mapRef.current,
+		}
+		window.__earthlyStage = handle
+		return () => {
+			if (window.__earthlyStage === handle) delete window.__earthlyStage
+		}
+	}, [
+		composedLayers,
+		content?.image,
+		content?.summary,
+		content?.title,
+		loading,
+		mapReady,
+		route.id,
+		runtime.layers,
+		setTheme,
+		story,
+		viewReduction.snapshots,
+	])
+
+	useEffect(() => {
+		if (!followText || stageMode || !articleScrollRef.current || drivingIndexes.length === 0) return
 		const root = articleScrollRef.current
 		let frame: number | undefined
 		const update = () => {
@@ -530,8 +746,13 @@ export function ReadRoute() {
 
 	return (
 		<TooltipProvider>
-			<main className="earthly-reader" data-earthly-route-surface="reader">
-				<section ref={articleScrollRef} className="earthly-reader__article" aria-label="Story">
+			<main
+				className={`earthly-reader${stageMode ? ' earthly-reader--stage' : ''}${stageMode && hideStageChrome ? ' earthly-reader--chromeless' : ''}`}
+				data-earthly-route-surface="reader"
+				data-earthly-stage={stageMode ? 'true' : 'false'}
+			>
+				{!stageMode ? (
+					<section ref={articleScrollRef} className="earthly-reader__article" aria-label="Story">
 					<div className="earthly-reader__chrome">
 						<a href="/" className="earthly-reader__mark" aria-label="Open Earthly">
 							<img src={squareLogoRose} alt="" />
@@ -615,6 +836,21 @@ export function ReadRoute() {
 								>
 									{currentDrivingPosition < 0 ? 'Present' : 'Next'}{' '}
 									<ChevronRight className="size-3.5" />
+								</Button>
+								<span className="earthly-reader__presenter-rule" />
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon-sm"
+									className="rounded-none"
+									onClick={() => {
+										setFollowText(false)
+										setStageMode(true)
+									}}
+									aria-label="Fullscreen map stage"
+									title="Fullscreen map stage"
+								>
+									<Maximize2 className="size-3.5" />
 								</Button>
 							</nav>
 						) : null}
@@ -722,6 +958,7 @@ export function ReadRoute() {
 						</section>
 					</article>
 				</section>
+				) : null}
 
 				<PresentationCanvas
 					carrierId={carrierId}
@@ -730,19 +967,89 @@ export function ReadRoute() {
 					layers={presentationLayers}
 					camera={effectiveState.camera}
 					cameraIntentId={`${activeSnapshot?.view.id ?? 'opening'}:${cameraRevision}`}
+					cameraDuration={cameraTransition.durationMs}
+					cameraAnimated={cameraTransition.animated}
+					showControls={!stageMode}
+					showCallouts={stageMode ? stageCalloutsVisible : true}
 					onMapReadyChange={setMapReady}
 					className="earthly-reader__canvas"
 					overlay={
-						<CommentAnnotationPopup
-							data={annotationPopupData}
-							containerRef={mapContainerRef}
-							placementMode={isMobile ? 'dock' : 'geometry'}
-							toolbarOffset={12}
-							availableFeatures={availableFeatures}
-							onMentionVisibilityToggle={handleMentionVisibilityToggle}
-							onMentionZoomTo={handleMentionZoomTo}
-							onClose={() => setAnnotationPopupData(null)}
-						/>
+						<>
+							{stageMode && !hideStageChrome ? (
+								<div className="earthly-stage-chrome">
+									<div className="earthly-stage-chrome__top">
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onClick={() => setStageMode(false)}
+										>
+											<Minimize2 className="size-3.5" />
+											Back to Story
+										</Button>
+									</div>
+									{drivingIndexes.length > 0 ? (
+										<nav className="earthly-stage-chrome__bar" aria-label="Stage view navigation">
+											<Button
+												type="button"
+												variant="ghost"
+												size="icon-sm"
+												disabled={currentDrivingPosition <= 0}
+												onClick={() => presentView(drivingIndexes[currentDrivingPosition - 1])}
+												aria-label="Previous map view"
+											>
+												<ChevronLeft className="size-4" />
+											</Button>
+											<div className="earthly-stage-chrome__title">
+												<strong>
+													{activeSnapshot?.view.title ?? (content.title?.trim() || 'Opening')}
+												</strong>
+												<span>
+													{currentDrivingPosition < 0 ? 'Opening' : currentDrivingPosition + 1} /{' '}
+													{drivingIndexes.length}
+												</span>
+											</div>
+											<Button
+												type="button"
+												variant="ghost"
+												size="icon-sm"
+												disabled={currentDrivingPosition >= drivingIndexes.length - 1}
+												onClick={() => presentView(drivingIndexes[currentDrivingPosition + 1])}
+												aria-label="Next map view"
+											>
+												<ChevronRight className="size-4" />
+											</Button>
+										</nav>
+									) : null}
+								</div>
+							) : null}
+							{stagePin && stagePinPoint ? (
+								<div
+									className="earthly-stage-pin"
+									style={{
+										left: `${stagePinPoint.x}px`,
+										top: `${stagePinPoint.y}px`,
+										['--stage-pin-color' as string]: stagePin.color ?? '#f59e0b',
+									}}
+								>
+									<span className="earthly-stage-pin__dot" />
+									<div className="earthly-stage-pin__card">
+										<strong>{stagePin.label}</strong>
+										{stagePin.subtitle ? <span>{stagePin.subtitle}</span> : null}
+									</div>
+								</div>
+							) : null}
+							<CommentAnnotationPopup
+								data={annotationPopupData}
+								containerRef={mapContainerRef}
+								placementMode={isMobile ? 'dock' : 'geometry'}
+								toolbarOffset={12}
+								availableFeatures={availableFeatures}
+								onMentionVisibilityToggle={handleMentionVisibilityToggle}
+								onMentionZoomTo={handleMentionZoomTo}
+								onClose={() => setAnnotationPopupData(null)}
+							/>
+						</>
 					}
 				/>
 			</main>

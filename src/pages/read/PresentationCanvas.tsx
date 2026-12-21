@@ -187,8 +187,12 @@ export interface PresentationCanvasProps {
 	readonly layers: readonly PresentationLayerMaterializationInput[]
 	readonly camera?: import('@/lib/map-presentation').MapPresentationCameraV1
 	readonly cameraIntentId: string
+	readonly cameraDuration?: number
+	readonly cameraAnimated?: boolean
 	readonly interactive?: boolean
 	readonly compact?: boolean
+	readonly showControls?: boolean
+	readonly showCallouts?: boolean
 	readonly className?: string
 	readonly ariaLabel?: string
 	readonly overlay?: ReactNode
@@ -203,14 +207,20 @@ export function PresentationCanvas({
 	layers,
 	camera,
 	cameraIntentId,
+	cameraDuration,
+	cameraAnimated,
 	interactive = true,
 	compact = false,
+	showControls,
+	showCallouts,
 	className = '',
 	ariaLabel = compact ? 'Story figure map' : 'Story map',
 	overlay,
 	containerRef,
 	onMapReadyChange,
 }: PresentationCanvasProps) {
+	const controlsVisible = showControls ?? !compact
+	const calloutsVisible = showCallouts ?? !compact
 	const internalContainerRef = useRef<HTMLDivElement>(null)
 	const popupContainerRef = containerRef ?? internalContainerRef
 	const [mounted, setMounted] = useState(false)
@@ -246,7 +256,8 @@ export function PresentationCanvas({
 			carrierId,
 			intentId: cameraIntentId,
 			...(camera ? { camera } : { fitFeatureCollection }),
-			animated: !compact,
+			animated: cameraAnimated ?? !compact,
+			...(cameraDuration !== undefined ? { duration: cameraDuration } : {}),
 			padding: compact ? 14 : 48,
 			fitMaxZoom: compact ? 14 : 16,
 		},
@@ -345,15 +356,15 @@ export function PresentationCanvas({
 		>
 			<GeoEditorMap
 				className="h-full w-full"
-				showControls={!compact}
+				showControls={controlsVisible}
 				showBackgroundControl={false}
 				showFullscreen={false}
-				showLocate={!compact}
-				showPitch={!compact}
-				showGlobe={!compact}
+				showLocate={controlsVisible}
+				showPitch={controlsVisible}
+				showGlobe={controlsVisible}
 				controlsPosition="bottom-right"
 				controlsChildren={
-					!compact ? (
+					controlsVisible ? (
 						<PresentationMapDisplayControls
 							backgroundMode={backgroundMode}
 							onBackgroundModeChange={setMapBackground}
@@ -373,7 +384,7 @@ export function PresentationCanvas({
 			/>
 			{interactive ? (
 				<>
-					{!compact && calloutsEnabled && hasCallouts ? (
+					{calloutsVisible && calloutsEnabled && hasCallouts ? (
 						<Suspense fallback={null}>
 							<LazyMapCallouts
 								mapRef={mapRef}

@@ -6,21 +6,21 @@ import {
 	TEMPORAL_SIGHTING_KIND,
 } from '@/lib/nostr/kinds'
 
-export type EntityShareRouteSegment = 'geoevent' | 'context' | 'read' | 'sighting' | 'beacon'
+export type EntityShareRouteSegment = 'map' | 'atlas' | 'read' | 'sighting' | 'live'
 
-/** Map an event kind to its canonical public share-route segment. */
+/** Map an event kind to its canonical public route segment. */
 export function getEntityShareRouteSegment(kind: number): EntityShareRouteSegment | null {
 	switch (kind) {
 		case GEO_EVENT_KIND:
-			return 'geoevent'
+			return 'map'
 		case MAP_CONTEXT_KIND:
-			return 'context'
+			return 'atlas'
 		case ARTICLE_KIND:
 			return 'read'
 		case TEMPORAL_SIGHTING_KIND:
 			return 'sighting'
 		case LIVE_BEACON_KIND:
-			return 'beacon'
+			return 'live'
 		default:
 			return null
 	}
