@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { AccountManager } from 'applesauce-accounts'
-import { PrivateKeyAccount, registerCommonAccountTypes } from 'applesauce-accounts/accounts'
+import {
+	NostrConnectAccount,
+	PrivateKeyAccount,
+	registerCommonAccountTypes,
+} from 'applesauce-accounts/accounts'
+import { NostrConnectSigner, PrivateKeySigner } from 'applesauce-signers'
 import type { AccountSession, AccountSessionService } from '@/platform/contracts'
 import {
 	createAccountSessionSnapshot,
@@ -93,5 +98,76 @@ describe('native account session persistence', () => {
 		restoreAccountSessionSnapshot(target, snapshot)
 		expect(target.accounts).toHaveLength(1)
 		expect(target.active).toBeUndefined()
+	})
+
+	test('boot-time restore preserves a remembered NIP-46 NostrConnectAccount across reload', async () => {
+		const storage = new Map<string, string>()
+		const previousLocalStorage = globalThis.localStorage
+		const fakeStorage = {
+			getItem: (key: string) => storage.get(key) ?? null,
+			setItem: (key: string, value: string) => {
+				storage.set(key, value)
+			},
+			removeItem: (key: string) => {
+				storage.delete(key)
+			},
+			clear: () => storage.clear(),
+			key: (i: number) => Array.from(storage.keys())[i] ?? null,
+			get length() {
+				return storage.size
+			},
+		} as Storage
+
+		const clientSigner = PrivateKeySigner.fromKey('44'.repeat(32))
+		const userPubkey = '6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4'
+		const remotePubkey = 'aa'.repeat(32)
+		const serialized = [
+			{
+				id: 'nip46-test-session',
+				type: NostrConnectAccount.type,
+				pubkey: userPubkey,
+				metadata: { ephemeral: false },
+				signer: {
+					clientKey: Buffer.from(clientSigner.key).toString('hex'),
+					remote: remotePubkey,
+					relays: ['wss://relay.earthly.city'],
+				},
+			},
+		]
+		storage.set('earthly:accounts', JSON.stringify(serialized))
+		storage.set('earthly:active-account', 'nip46-test-session')
+
+		// Clear any previously set static pool/methods to verify module boot wires pool BEFORE restoreAccounts()
+		const prevPool = NostrConnectSigner.pool
+		const prevSub = NostrConnectSigner.subscriptionMethod
+		const prevPub = NostrConnectSigner.publishMethod
+		NostrConnectSigner.pool = undefined
+		NostrConnectSigner.subscriptionMethod = undefined
+		NostrConnectSigner.publishMethod = undefined
+		Object.defineProperty(globalThis, 'localStorage', {
+			value: fakeStorage,
+			configurable: true,
+			writable: true,
+		})
+
+		try {
+			const nostrMod = await import(`./index.ts?nip46-boot-test=${Date.now()}`)
+			expect(nostrMod.accounts.accounts).toHaveLength(1)
+			expect(nostrMod.accounts.active?.id).toBe('nip46-test-session')
+			expect(nostrMod.accounts.active?.pubkey).toBe(userPubkey)
+			expect(nostrMod.accounts.active).toBeInstanceOf(NostrConnectAccount)
+			// Verify localStorage was not wiped during boot
+			expect(JSON.parse(storage.get('earthly:accounts') ?? '[]')).toHaveLength(1)
+			expect(storage.get('earthly:active-account')).toBe('nip46-test-session')
+		} finally {
+			NostrConnectSigner.pool = prevPool
+			NostrConnectSigner.subscriptionMethod = prevSub
+			NostrConnectSigner.publishMethod = prevPub
+			Object.defineProperty(globalThis, 'localStorage', {
+				value: previousLocalStorage,
+				configurable: true,
+				writable: true,
+			})
+		}
 	})
 })

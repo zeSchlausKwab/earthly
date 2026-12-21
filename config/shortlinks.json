@@ -40,6 +40,14 @@
     {
       "slug": "i-speaker",
       "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:-nlYIzVex28ovDlpS_SHd"
+    },
+    {
+      "slug": "hippie-trail",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:jTgBV2MeNQvkdoCPyUfFz"
+    },
+    {
+      "slug": "hippie",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:jTgBV2MeNQvkdoCPyUfFz"
     }
   ]
 }

@@ -70,7 +70,7 @@ import {
 	pendingOutboxRelays,
 	requiredPublishRelays,
 } from './publishOutbox'
-import { bucketForKind, readRelays$, shouldCollapseWritesToLocal } from './relay-router'
+import { allowRelays, bucketForKind, readRelays$, shouldCollapseWritesToLocal } from './relay-router'
 import { createAccountSessionSnapshot, reconcileAccountSession } from './accountPersistence'
 
 // The single EventStore singleton, constructed in ./store so service modules can
@@ -131,6 +131,13 @@ export interface EarthlyAccountMetadata {
 export const accounts = new AccountManager<EarthlyAccountMetadata>()
 registerCommonAccountTypes(accounts)
 
+/**
+ * NIP-46 Nostr Connect needs a relay transport BEFORE `restoreAccounts()` runs,
+ * otherwise `NostrConnectAccount.fromJSON()` throws during boot and the
+ * persistence subscriber wipes the saved session from localStorage.
+ */
+NostrConnectSigner.pool = pool
+
 const ACCOUNTS_STORAGE_KEY = 'earthly:accounts'
 const ACTIVE_ACCOUNT_STORAGE_KEY = 'earthly:active-account'
 
@@ -138,22 +145,35 @@ const ACTIVE_ACCOUNT_STORAGE_KEY = 'earthly:active-account'
  * Restore saved accounts on boot. Failures are logged but don't block boot —
  * a corrupted entry shouldn't prevent the rest of the app from loading.
  */
-function restoreAccounts() {
-	if (typeof localStorage === 'undefined') return
+function restoreAccounts(): boolean {
+	if (typeof localStorage === 'undefined') return true
 	try {
 		const raw = localStorage.getItem(ACCOUNTS_STORAGE_KEY)
-		if (raw) accounts.fromJSON(JSON.parse(raw), true)
+		if (raw) {
+			const parsed: unknown = JSON.parse(raw)
+			if (Array.isArray(parsed)) {
+				for (const entry of parsed) {
+					const relays = (entry as { signer?: { relays?: unknown } })?.signer?.relays
+					if (Array.isArray(relays)) {
+						allowRelays(relays.filter((r): r is string => typeof r === 'string'))
+					}
+				}
+			}
+			accounts.fromJSON(parsed as Parameters<typeof accounts.fromJSON>[0], true)
+		}
 		const activeId = localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY)
 		if (activeId) {
 			const found = accounts.getAccount(activeId)
 			if (found) accounts.setActive(found)
 		}
+		return true
 	} catch (err) {
 		console.error('[nostr] failed to restore accounts from localStorage', err)
+		return false
 	}
 }
 
-restoreAccounts()
+const restoredAccountsOk = restoreAccounts()
 
 /** Authentication is scoped to the operation's account, never the last account
  * that happened to answer a challenge on a shared connection. */
@@ -168,8 +188,16 @@ export function relayAuthOptions(pubkey = accounts.active?.pubkey) {
 // Persist on every change. BehaviorSubjects emit immediately so the first save
 // is essentially a no-op when storage is already in sync. Ephemeral accounts
 // (rememberMe=false) are filtered out so they only live in memory.
+// If boot restoration threw, skip the synchronous initial BehaviorSubject emit
+// so a transient deserialization error never wipes stored accounts.
+let skipInitialEmptyPersist = !restoredAccountsOk
 const accountListPersistence = accounts.accounts$.subscribe(() => {
 	if (typeof localStorage === 'undefined') return
+	if (skipInitialEmptyPersist && accounts.accounts.length === 0) {
+		skipInitialEmptyPersist = false
+		return
+	}
+	skipInitialEmptyPersist = false
 	try {
 		const persisted = accounts.toJSON(true).filter((acc) => !acc.metadata?.ephemeral)
 		localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(persisted))
@@ -178,8 +206,14 @@ const accountListPersistence = accounts.accounts$.subscribe(() => {
 	}
 })
 
+let skipInitialEmptyActivePersist = !restoredAccountsOk
 const activeAccountPersistence = accounts.active$.subscribe((account) => {
 	if (typeof localStorage === 'undefined') return
+	if (skipInitialEmptyActivePersist && !account) {
+		skipInitialEmptyActivePersist = false
+		return
+	}
+	skipInitialEmptyActivePersist = false
 	if (account) localStorage.setItem(ACTIVE_ACCOUNT_STORAGE_KEY, account.id)
 	else localStorage.removeItem(ACTIVE_ACCOUNT_STORAGE_KEY)
 })
@@ -508,12 +542,6 @@ const routedLoader: UnifiedEventLoader = Object.assign(
 	},
 )
 eventStore.eventLoader = routedLoader
-
-/**
- * NIP-46 Nostr Connect needs a relay transport. Sharing the pool means
- * bunker traffic uses the same connections as everything else.
- */
-NostrConnectSigner.pool = pool
 
 /**
  * Routing strategy for `publish()`.

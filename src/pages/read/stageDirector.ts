@@ -1,11 +1,13 @@
 import { length as turfLength, lineSliceAlong } from '@turf/turf'
 import type { Feature, FeatureCollection, LineString, MultiLineString, Position } from 'geojson'
 import type * as maplibregl from 'maplibre-gl'
+import type { BasemapStyleId } from '@/lib/basemap'
 import type { MapPresentationCameraV1 } from '@/lib/map-presentation'
 import type { MapBackground } from '@/lib/satellite'
 
 const STAGE_ROUTE_SOURCE_ID = 'earthly-stage-route-overlay'
 const STAGE_ROUTE_GLOW_LAYER_ID = 'earthly-stage-route-glow'
+const STAGE_ROUTE_CASING_LAYER_ID = 'earthly-stage-route-casing'
 const STAGE_ROUTE_LINE_LAYER_ID = 'earthly-stage-route-line'
 const STAGE_ROUTE_HEAD_SOURCE_ID = 'earthly-stage-route-head'
 const STAGE_ROUTE_HEAD_HALO_LAYER_ID = 'earthly-stage-route-head-halo'
@@ -43,6 +45,7 @@ export interface StageCameraOptions {
 export interface StageRouteProgressOptions {
 	readonly color?: string
 	readonly glowColor?: string
+	readonly casingColor?: string
 	readonly width?: number
 	readonly showHead?: boolean
 }
@@ -68,6 +71,7 @@ export interface EarthlyStageHandle {
 	flyTo(options: StageCameraOptions): Promise<void>
 	setProjection(type: 'mercator' | 'globe'): void
 	setTheme(theme: 'light' | 'dark'): void
+	setBasemapStyle(style: BasemapStyleId): void
 	setBackground(mode: MapBackground): void
 	setCalloutsVisible(visible: boolean): void
 	setRouteProgress(
@@ -182,6 +186,7 @@ export function applyStageRouteOverlay(
 	if (!map.getStyle()) return
 	const color = options.color ?? '#f59e0b'
 	const glowColor = options.glowColor ?? color
+	const casingColor = options.casingColor ?? '#ffffff'
 	const width = options.width ?? 5
 	const showHead = options.showHead !== false
 
@@ -210,6 +215,23 @@ export function applyStageRouteOverlay(
 	} else {
 		map.setPaintProperty(STAGE_ROUTE_GLOW_LAYER_ID, 'line-color', glowColor)
 		map.setPaintProperty(STAGE_ROUTE_GLOW_LAYER_ID, 'line-width', width * 2.8)
+	}
+
+	if (!map.getLayer(STAGE_ROUTE_CASING_LAYER_ID)) {
+		map.addLayer({
+			id: STAGE_ROUTE_CASING_LAYER_ID,
+			type: 'line',
+			source: STAGE_ROUTE_SOURCE_ID,
+			layout: { 'line-cap': 'round', 'line-join': 'round' },
+			paint: {
+				'line-color': casingColor,
+				'line-width': width + 4,
+				'line-opacity': 0.9,
+			},
+		})
+	} else {
+		map.setPaintProperty(STAGE_ROUTE_CASING_LAYER_ID, 'line-color', casingColor)
+		map.setPaintProperty(STAGE_ROUTE_CASING_LAYER_ID, 'line-width', width + 4)
 	}
 
 	if (!map.getLayer(STAGE_ROUTE_LINE_LAYER_ID)) {
@@ -291,6 +313,7 @@ export function clearStageRouteOverlay(map: maplibregl.Map | null): void {
 		STAGE_ROUTE_HEAD_DOT_LAYER_ID,
 		STAGE_ROUTE_HEAD_HALO_LAYER_ID,
 		STAGE_ROUTE_LINE_LAYER_ID,
+		STAGE_ROUTE_CASING_LAYER_ID,
 		STAGE_ROUTE_GLOW_LAYER_ID,
 	]) {
 		if (map.getLayer(layerId)) map.removeLayer(layerId)

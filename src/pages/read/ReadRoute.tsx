@@ -63,6 +63,7 @@ import {
 	type StoryViewBlockV1,
 	type StoryViewSnapshotV1,
 } from '@/lib/map-presentation'
+import { setBasemapStyle } from '@/lib/basemap'
 import { setMapBackground } from '@/lib/satellite'
 import { useTheme } from '@/lib/theme'
 import { navigateEarthly } from '@/router/navigation'
@@ -521,6 +522,9 @@ export function ReadRoute() {
 			},
 			setTheme: (nextTheme) => {
 				setTheme(nextTheme)
+			},
+			setBasemapStyle: (nextStyle) => {
+				setBasemapStyle(nextStyle)
 			},
 			setBackground: (mode) => {
 				setMapBackground(mode)
