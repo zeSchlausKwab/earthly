@@ -12,6 +12,7 @@ import {
 	getMissingAssetHeaders,
 	isBrowserAssetPath,
 } from './lib/http/staticAssetHeaders'
+import { handleAnalyticsCount, handleAnalyticsScript } from './lib/http/analyticsProxy'
 import {
 	ARTICLE_KIND,
 	GEO_EVENT_KIND,
@@ -1103,6 +1104,8 @@ if (!isProduction) {
 			routes: {
 				...apiRoutes,
 				...ogRoutes,
+				'/_a/s.js': withCanonicalHost(handleAnalyticsScript),
+				'/_a/c': withCanonicalHost(handleAnalyticsCount),
 				// Explicit static file route for stable URLs
 				'/static/*': withCanonicalHost(serveStaticFile),
 				'/*': async (req) => {

@@ -11,6 +11,7 @@ import {
 	type RouteComponent,
 } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
+import { trackPageview } from '../lib/analytics'
 import { WebMcpSessionHost } from '../features/webmcp/WebMcpSessionHost'
 import { normalizeEarthlySearch, parseEarthlyRoute } from './routeContract'
 import { EarthlyRouteStateProvider } from './routeState'
@@ -70,6 +71,7 @@ function RootLayout() {
 	)
 	useEffect(() => {
 		syncClientRouteHead(location.pathname, routeState)
+		trackPageview(location.pathname)
 	}, [location.pathname, routeState])
 	return (
 		<EarthlyRouteStateProvider state={routeState}>
