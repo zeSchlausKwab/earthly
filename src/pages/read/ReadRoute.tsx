@@ -477,11 +477,18 @@ export function ReadRoute() {
 			setCamera: async (camera) => {
 				const map = mapRef.current
 				if (!map) return
+				const padding = {
+					top: camera.padding?.top ?? 0,
+					bottom: camera.padding?.bottom ?? 0,
+					left: camera.padding?.left ?? 0,
+					right: camera.padding?.right ?? 0,
+				}
 				const target = {
 					center: [camera.center[0], camera.center[1]] as [number, number],
 					zoom: camera.zoom,
 					bearing: camera.bearing ?? 0,
 					pitch: camera.pitch ?? 0,
+					padding,
 				}
 				if (camera.animated === false || camera.durationMs === 0) {
 					map.jumpTo(target)
@@ -499,6 +506,12 @@ export function ReadRoute() {
 			flyTo: async (options) => {
 				const map = mapRef.current
 				if (!map) return
+				const padding = {
+					top: options.padding?.top ?? 0,
+					bottom: options.padding?.bottom ?? 0,
+					left: options.padding?.left ?? 0,
+					right: options.padding?.right ?? 0,
+				}
 				await new Promise<void>((resolve) => {
 					const done = () => {
 						map.off('moveend', done)
@@ -510,6 +523,7 @@ export function ReadRoute() {
 						zoom: options.zoom,
 						bearing: options.bearing ?? 0,
 						pitch: options.pitch ?? 0,
+						padding,
 						duration: options.durationMs ?? 1800,
 						...(options.curve !== undefined ? { curve: options.curve } : {}),
 						...(options.speed !== undefined ? { speed: options.speed } : {}),

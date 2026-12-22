@@ -88,11 +88,19 @@ export interface StageStoryInfo {
 	readonly layerIds: readonly string[]
 }
 
+export interface StageCameraPadding {
+	readonly top?: number
+	readonly bottom?: number
+	readonly left?: number
+	readonly right?: number
+}
+
 export interface StageCameraOptions {
 	readonly center: readonly [number, number]
 	readonly zoom: number
 	readonly bearing?: number
 	readonly pitch?: number
+	readonly padding?: StageCameraPadding
 	readonly durationMs?: number
 	readonly animated?: boolean
 	readonly curve?: number
