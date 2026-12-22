@@ -88,6 +88,14 @@
     {
       "slug": "ad30",
       "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:5SOrc94EV8aYWrL6IdKI1"
+    },
+    {
+      "slug": "chokepoints",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:hMvyFCwanD3bnNrYbe7c6"
+    },
+    {
+      "slug": "leverage",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:hMvyFCwanD3bnNrYbe7c6"
     }
   ]
 }
