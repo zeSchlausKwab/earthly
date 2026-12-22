@@ -96,6 +96,14 @@
     {
       "slug": "leverage",
       "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:hMvyFCwanD3bnNrYbe7c6"
+    },
+    {
+      "slug": "mali",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:UUas3puPfHGcyn6eTdsVy"
+    },
+    {
+      "slug": "mali-2026",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:UUas3puPfHGcyn6eTdsVy"
     }
   ]
 }
