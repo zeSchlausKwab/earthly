@@ -104,6 +104,14 @@
     {
       "slug": "mali-2026",
       "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:UUas3puPfHGcyn6eTdsVy"
+    },
+    {
+      "slug": "bosnia",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:BhDZWz2zmVMoohvahnBpQ"
+    },
+    {
+      "slug": "dayton",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:BhDZWz2zmVMoohvahnBpQ"
     }
   ]
 }
