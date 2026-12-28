@@ -15,7 +15,7 @@ import {
 	Play,
 } from 'lucide-react'
 import { nip19 } from 'nostr-tools'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import squareLogoRose from '@/assets/square_logo_rose.svg'
 import { RichContentRenderer } from '@/components/editor'
 import { UserProfile } from '@/components/user-profile'
@@ -76,6 +76,9 @@ import {
 	buildProgressiveRouteData,
 	clearStageMarkups,
 	clearStageRouteOverlay,
+	computeStagePinLayout,
+	estimateStagePinCardSize,
+	STAGE_PIN_DOT_RADIUS_PX,
 	waitForMapIdle,
 	type EarthlyStageHandle,
 	type StagePinHighlight,
@@ -254,9 +257,17 @@ export function ReadRoute() {
 		Readonly<Record<string, boolean>>
 	>({})
 	const [stagePin, setStagePin] = useState<StagePinHighlight | null>(null)
-	const [stagePinPoint, setStagePinPoint] = useState<{ readonly x: number; readonly y: number } | null>(
-		null,
-	)
+	const [stagePinPoint, setStagePinPoint] = useState<{
+		readonly x: number
+		readonly y: number
+		readonly containerWidth: number
+		readonly containerHeight: number
+	} | null>(null)
+	const [stagePinCardSize, setStagePinCardSize] = useState<{
+		readonly width: number
+		readonly height: number
+	} | null>(null)
+	const stagePinCardRef = useRef<HTMLDivElement>(null)
 	const [, setTheme] = useTheme()
 	const [followText, setFollowText] = useState(!route.stage)
 	const articleScrollRef = useRef<HTMLDivElement>(null)
@@ -403,7 +414,20 @@ export function ReadRoute() {
 		const map = mapRef.current
 		const sync = () => {
 			const projected = map.project([stagePin.lngLat[0], stagePin.lngLat[1]])
-			setStagePinPoint({ x: projected.x, y: projected.y })
+			if (!Number.isFinite(projected.x) || !Number.isFinite(projected.y)) {
+				setStagePinPoint(null)
+				return
+			}
+			const container = mapContainerRef.current
+			const canvas = map.getCanvas()
+			const containerWidth = container?.clientWidth || canvas.clientWidth || 0
+			const containerHeight = container?.clientHeight || canvas.clientHeight || 0
+			setStagePinPoint({
+				x: projected.x,
+				y: projected.y,
+				containerWidth,
+				containerHeight,
+			})
 		}
 		sync()
 		map.on('move', sync)
@@ -413,6 +437,35 @@ export function ReadRoute() {
 			map.off('resize', sync)
 		}
 	}, [mapReady, stagePin])
+
+	useLayoutEffect(() => {
+		if (!stagePin || !stagePinPoint) {
+			setStagePinCardSize(null)
+			return
+		}
+		const el = stagePinCardRef.current
+		if (!el) return
+		const width = Math.ceil(el.offsetWidth)
+		const height = Math.ceil(el.offsetHeight)
+		if (width <= 0 || height <= 0) return
+		setStagePinCardSize((prev) =>
+			prev && prev.width === width && prev.height === height ? prev : { width, height },
+		)
+	}, [stagePin, stagePinPoint])
+
+	const stagePinLayout = useMemo(() => {
+		if (!stagePin || !stagePinPoint) return null
+		const fallbackSize = estimateStagePinCardSize(stagePin)
+		return computeStagePinLayout({
+			x: stagePinPoint.x,
+			y: stagePinPoint.y,
+			containerWidth: stagePinPoint.containerWidth,
+			containerHeight: stagePinPoint.containerHeight,
+			placement: stagePin.placement,
+			cardWidth: stagePinCardSize?.width ?? fallbackSize.width,
+			cardHeight: stagePinCardSize?.height ?? fallbackSize.height,
+		})
+	}, [stagePin, stagePinCardSize, stagePinPoint])
 
 	useEffect(() => {
 		const runtimeLayersRef = runtime.layers
@@ -1051,17 +1104,24 @@ export function ReadRoute() {
 									) : null}
 								</div>
 							) : null}
-							{stagePin && stagePinPoint ? (
+							{stagePin && stagePinPoint && stagePinLayout ? (
 								<div
-									className="earthly-stage-pin"
+									className={`earthly-stage-pin earthly-stage-pin--${stagePinLayout.placement}`}
+									data-placement={stagePinLayout.placement}
 									style={{
 										left: `${stagePinPoint.x}px`,
 										top: `${stagePinPoint.y}px`,
 										['--stage-pin-color' as string]: stagePin.color ?? '#f59e0b',
+										['--stage-pin-dot-radius' as string]: `${STAGE_PIN_DOT_RADIUS_PX}px`,
+										['--stage-pin-offset' as string]: `${stagePinLayout.offsetPx}px`,
+										['--stage-pin-stem' as string]: `${stagePinLayout.stemLengthPx}px`,
+										['--stage-pin-shift-x' as string]: `${stagePinLayout.shiftX}px`,
+										['--stage-pin-shift-y' as string]: `${stagePinLayout.shiftY}px`,
 									}}
 								>
 									<span className="earthly-stage-pin__dot" />
-									<div className="earthly-stage-pin__card">
+									{stagePinLayout.showStem ? <span className="earthly-stage-pin__stem" /> : null}
+									<div ref={stagePinCardRef} className="earthly-stage-pin__card">
 										<strong>{stagePin.label}</strong>
 										{stagePin.subtitle ? <span>{stagePin.subtitle}</span> : null}
 									</div>
