@@ -25,7 +25,10 @@ import {
 	getStoryEditorTarget,
 	subscribeStoryEditorOpenRequests,
 } from '@/features/geo-editor/storyEditorBridge'
-import { getAtlasEditorOpenRequest, subscribeAtlasEditorOpenRequests } from '@/features/groups/atlasEditorBridge'
+import {
+	getAtlasEditorOpenRequest,
+	subscribeAtlasEditorOpenRequests,
+} from '@/features/groups/atlasEditorBridge'
 import { acknowledgeAiOutput, useAiOutputAttention } from '@/features/chat/outputAttention'
 import {
 	AI_OUTPUT_ATTENTION_CLASS,
@@ -134,6 +137,16 @@ function isWorkMode(mode: SidebarContentMode): mode is WorkViewMode {
 
 function isMetaMode(mode: SidebarContentMode): mode is MetaViewMode {
 	return (META_VIEW_MODES as SidebarContentMode[]).includes(mode)
+}
+
+function workContentContainerClassName(mode: WorkViewMode, split = false): string {
+	// ListPanel owns scrolling; a second stable gutter leaves a blank strip beside it.
+	const ownsScroll = ['datasets', 'contexts', 'stories', 'sightings', 'beacons'].includes(mode)
+	return cn(
+		'h-full min-h-0 min-w-0',
+		ownsScroll ? 'overflow-hidden' : 'overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]',
+		!ownsScroll && split && 'pr-2',
+	)
 }
 
 /**
@@ -1581,7 +1594,7 @@ export function AppSidebar({
 					</ResizablePanel>
 					<ResizableHandle withHandle />
 					<ResizablePanel id={`${activeWorkMode}-panel`} defaultSize={48} minSize={20}>
-						<div className="h-full min-w-0 overflow-x-hidden overflow-y-auto pr-2 [scrollbar-gutter:stable]">
+						<div className={workContentContainerClassName(activeWorkMode, true)}>
 							{renderWorkContent(activeWorkMode)}
 						</div>
 					</ResizablePanel>
@@ -1604,7 +1617,10 @@ export function AppSidebar({
 			return (
 				<div className="flex h-full min-h-0 flex-col">
 					{showEntityAsFullPanel &&
-					!(['geometry', 'story', 'context'].includes(activeEntity) && currentEntityIntent === 'inspect')
+					!(
+						['geometry', 'story', 'context'].includes(activeEntity) &&
+						currentEntityIntent === 'inspect'
+					)
 						? renderBackToCatalogBar()
 						: null}
 					<div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pr-2 [scrollbar-gutter:stable]">
@@ -1614,10 +1630,9 @@ export function AppSidebar({
 			)
 		}
 
+		const workMode = isWorkMode(contentMode) ? contentMode : activeWorkMode
 		return (
-			<div className="h-full min-h-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]">
-				{renderWorkContent(isWorkMode(contentMode) ? contentMode : activeWorkMode)}
-			</div>
+			<div className={workContentContainerClassName(workMode)}>{renderWorkContent(workMode)}</div>
 		)
 	}
 
@@ -1763,7 +1778,7 @@ export function AppSidebar({
 					) : null}
 				</div>
 			) : null}
-			<div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 pr-3 [scrollbar-gutter:stable]">
+			<div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2">
 				{browseKind ? (
 					<BrowseEntityTabs
 						activeKind={browseKind}
