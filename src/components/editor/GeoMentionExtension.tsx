@@ -22,7 +22,7 @@ import {
 	stringifyGeoReference,
 } from '@/lib/geo/reference'
 import { stringifyNostrAddressReference } from '@/lib/nostr/references'
-import { ARTICLE_KIND, MAP_CONTEXT_KIND } from '@/lib/nostr/kinds'
+import { ARTICLE_KIND, MAP_CONTEXT_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import {
 	parseStoryMarkdown,
 	parseStoryViewBlock,
@@ -55,21 +55,31 @@ export type GeoMentionReferenceType =
 	| 'coordinate'
 	| 'osm'
 
-function inferNostrReferenceType(address: string, featureId?: string): GeoMentionReferenceType {
-	if (featureId) return 'feature'
+function decodeNaddrKind(address: string): number | null {
+	const bareAddress = address.split('#', 1)[0] ?? address
 	try {
-		const decoded = nip19.decode(address)
-		if (decoded.type !== 'naddr') return 'dataset'
-		switch (decoded.data.kind) {
-			case MAP_CONTEXT_KIND:
-				return 'context'
-			case ARTICLE_KIND:
-				return 'story'
-			default:
-				return 'dataset'
-		}
+		const decoded = nip19.decode(bareAddress)
+		return decoded.type === 'naddr' ? decoded.data.kind : null
 	} catch {
-		return 'dataset'
+		return null
+	}
+}
+
+function isTimeMapStepFragment(fragment: string | null | undefined): boolean {
+	return Boolean(fragment && /^(?:at|step)=/i.test(fragment))
+}
+
+function inferNostrReferenceType(address: string, featureId?: string): GeoMentionReferenceType {
+	const kind = decodeNaddrKind(address)
+	if (kind === TIME_MAP_KIND) return 'dataset'
+	if (featureId) return 'feature'
+	switch (kind) {
+		case MAP_CONTEXT_KIND:
+			return 'context'
+		case ARTICLE_KIND:
+			return 'story'
+		default:
+			return 'dataset'
 	}
 }
 
@@ -413,9 +423,17 @@ function resolveMentionDisplayName(
 		return `Feature: ${featureId}`
 	}
 	if (nameResolver) {
-		return nameResolver(address) ?? 'Map'
+		const resolved = nameResolver(address)
+		if (resolved) return resolved
 	}
-	return 'Map'
+	const hashIndex = address.indexOf('#')
+	if (hashIndex > 0 && decodeNaddrKind(address) === TIME_MAP_KIND) {
+		const fragment = address.slice(hashIndex + 1)
+		const baseTitle = nameResolver?.(address.slice(0, hashIndex)) ?? 'Time Map'
+		if (/^at=/i.test(fragment)) return `${baseTitle} · ${fragment.slice(3)}`
+		if (/^step=/i.test(fragment)) return `${baseTitle} · ${fragment.slice(5)}`
+	}
+	return decodeNaddrKind(address) === TIME_MAP_KIND ? 'Time Map' : 'Map'
 }
 
 function parseInlineContent(
@@ -428,11 +446,20 @@ function parseInlineContent(
 	let lastIndex = 0
 	for (const match of extractGeoReferences(text)) {
 		const matchIndex = match.start
+		const isTimeMapStep =
+			match.reference.kind === 'nostr' &&
+			decodeNaddrKind(match.reference.address) === TIME_MAP_KIND &&
+			isTimeMapStepFragment(match.reference.featureId)
 		const address =
 			match.reference.kind === 'nostr'
-				? match.reference.address
+				? isTimeMapStep
+					? `${match.reference.address}#${match.reference.featureId}`
+					: match.reference.address
 				: stringifyGeoReference(match.reference)
-		const featureId = match.reference.kind === 'nostr' ? (match.reference.featureId ?? null) : null
+		const featureId =
+			match.reference.kind === 'nostr' && !isTimeMapStep
+				? (match.reference.featureId ?? null)
+				: null
 
 		if (matchIndex > lastIndex) {
 			content.push({

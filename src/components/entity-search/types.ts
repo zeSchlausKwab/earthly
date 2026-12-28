@@ -3,6 +3,7 @@ import type { GeoDataset } from '@/lib/nostr/geo-event'
 import type { LiveBeacon } from '@/lib/nostr/live-beacon'
 import type { MapContext } from '@/lib/nostr/map-context'
 import type { TemporalSighting } from '@/lib/nostr/temporal-sighting'
+import { formatTemporalRange, type TimeMap } from '@/lib/nostr/time-map'
 import type { SearchLocationOutput } from '@/ctxcn'
 import type { GeoFeatureItem } from '@/components/editor/GeoRichTextEditor'
 import type { FilterConfig } from '@/components/data-filter/types'
@@ -14,6 +15,7 @@ import type { NostrEvent } from 'nostr-tools'
 
 export type EntityType =
 	| 'dataset'
+	| 'timemap'
 	| 'context'
 	| 'feature'
 	| 'story'
@@ -24,6 +26,7 @@ export type EntityType =
 
 export const ENTITY_TYPE_LABELS: Record<EntityType, string> = {
 	dataset: 'Maps',
+	timemap: 'Time Maps',
 	context: 'Atlases',
 	feature: 'Features',
 	story: 'Stories',
@@ -68,6 +71,7 @@ export interface EntitySearchResult {
 	/** Original entity reference for callbacks */
 	entity:
 		| GeoDataset
+		| TimeMap
 		| MapContext
 		| GeoFeatureItem
 		| Article
@@ -89,6 +93,7 @@ export interface EntitySearchResultGroup {
 
 export interface EntitySearchSources {
 	datasets?: GeoDataset[]
+	timeMaps?: TimeMap[]
 	contexts?: MapContext[]
 	features?: GeoFeatureItem[]
 	stories?: Article[]
@@ -141,6 +146,27 @@ export function datasetToSearchResult(
 		pubkey: event.pubkey,
 		createdAt: event.created_at,
 		entity: event,
+	}
+}
+
+export function timeMapToSearchResult(timeMap: TimeMap): EntitySearchResult {
+	const steps = timeMap.steps
+	const span =
+		steps.length > 0
+			? formatTemporalRange(steps[0]!.at, steps[steps.length - 1]!.end ?? steps[steps.length - 1]!.at)
+			: undefined
+	const stepSummary =
+		steps.length > 0
+			? `${steps.length} step${steps.length === 1 ? '' : 's'}${span ? ` · ${span}` : ''}`
+			: undefined
+	return {
+		id: timeMap.id ?? timeMap.dTag ?? '',
+		name: timeMap.title.trim() || timeMap.dTag || 'Untitled Time Map',
+		type: 'timemap',
+		subtitle: timeMap.summary?.trim() || stepSummary,
+		pubkey: timeMap.pubkey,
+		createdAt: timeMap.created_at,
+		entity: timeMap,
 	}
 }
 
@@ -279,6 +305,21 @@ export function createDatasetFilterConfig(
 		getTaxonomy: (event) => event.taxonomy,
 		isSnapshot: (event) => Boolean(event.event && isSnapshotDataset(event.event)),
 	}
+}
+
+export const timeMapFilterConfig: FilterConfig<TimeMap> = {
+	getSearchableText: (timeMap) => [
+		timeMap.title,
+		timeMap.summary,
+		timeMap.dTag,
+		timeMap.id,
+		...timeMap.topics,
+		...timeMap.regions,
+		...timeMap.hashtags,
+		...timeMap.steps.map((step) => step.label),
+	],
+	getName: (timeMap) => timeMap.title.trim() || timeMap.dTag || timeMap.id || 'Untitled Time Map',
+	getTaxonomy: (timeMap) => timeMap.taxonomy,
 }
 
 export const contextFilterConfig: FilterConfig<MapContext> = {

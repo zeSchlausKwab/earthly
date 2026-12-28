@@ -3,6 +3,7 @@ import type { EarthlyBrowseKind } from '@/router/routeContract'
 
 export const MOBILE_BROWSE_PANEL_TABS = {
 	maps: 'datasets',
+	timemaps: 'timemaps',
 	stories: 'stories',
 	atlases: 'contexts',
 	sightings: 'sightings',

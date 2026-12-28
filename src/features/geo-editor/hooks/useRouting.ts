@@ -12,6 +12,7 @@ export type { SidebarViewMode }
 const SIDEBAR_VIEW_MODES: SidebarViewMode[] = [
 	'drafts',
 	'datasets',
+	'timemaps',
 	'map-stack',
 	'contexts',
 	'field-sessions',
@@ -38,6 +39,7 @@ const VIEW_ALIASES: Record<string, SidebarViewMode> = {
 
 const BROWSE_VIEW_ALIASES: Record<string, SidebarViewMode> = {
 	maps: 'datasets',
+	timemaps: 'timemaps',
 	stories: 'stories',
 	atlases: 'contexts',
 	sightings: 'sightings',
@@ -48,6 +50,7 @@ const BROWSE_VIEW_ALIASES: Record<string, SidebarViewMode> = {
 
 const CANONICAL_VIEW_PATHS: Partial<Record<SidebarViewMode, string>> = {
 	datasets: '/browse/maps',
+	timemaps: '/browse/timemaps',
 	stories: '/browse/stories',
 	contexts: '/browse/atlases',
 	sightings: '/browse/sightings',

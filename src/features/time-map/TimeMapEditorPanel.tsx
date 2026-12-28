@@ -4,7 +4,6 @@ import {
 	ArrowDown,
 	ArrowUp,
 	Camera,
-	Check,
 	GitPullRequest,
 	Layers3,
 	Loader2,
@@ -17,10 +16,16 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import {
+	EMPTY_TAXONOMY_SELECTION,
+	EntityTaxonomyPicker,
+	collectStoreCatalogHashtags,
+	normalizeTaxonomySelection,
+	type TaxonomySelection,
+} from '@/components/taxonomy'
 import { Button } from '@/components/ui/button'
 import { useGeoDatasets } from '@/lib/hooks/useGeoDatasets'
 import {
-	MAP_PRESENTATION_VERSION,
 	type MapPresentationCameraV1,
 	type MapPresentationLayerV1,
 	type MapPresentationSource,
@@ -31,11 +36,6 @@ import { GeoDataset, GeoDatasetFactory, type GeoBoundingBox } from '@/lib/nostr/
 import { GeoProposalFactory } from '@/lib/nostr/geo-proposal'
 import { GEO_EVENT_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
-import {
-	EARTHLY_TOPIC_VOCAB,
-	normalizeHashtag,
-	normalizeIsoCountryCode,
-} from '@/lib/nostr/tags'
 import {
 	compareTemporalKeys,
 	formatTemporalRange,
@@ -236,11 +236,16 @@ export function TimeMapEditorPanel({
 	const [defaultLanding, setDefaultLanding] = useState<TimeMapLanding>(
 		() => timeMap?.defaultLanding ?? 'latest',
 	)
-	const [topics, setTopics] = useState<string[]>(() => timeMap?.topics ?? [])
-	const [regions, setRegions] = useState<string[]>(() => timeMap?.regions ?? [])
-	const [regionInput, setRegionInput] = useState('')
-	const [hashtags, setHashtags] = useState<string[]>(() => timeMap?.hashtags ?? [])
-	const [hashtagInput, setHashtagInput] = useState('')
+	const [taxonomy, setTaxonomy] = useState<TaxonomySelection>(() =>
+		timeMap
+			? normalizeTaxonomySelection({
+					topics: timeMap.topics,
+					regions: timeMap.regions,
+					hashtags: timeMap.hashtags,
+				})
+			: EMPTY_TAXONOMY_SELECTION,
+	)
+	const suggestedHashtags = useMemo(() => collectStoreCatalogHashtags(eventStore), [])
 	const [baseLayerSources, setBaseLayerSources] = useState<string[]>(() =>
 		(timeMap?.baseLayers ?? [])
 			.map((layer) => (typeof layer.source === 'string' ? layer.source : ''))
@@ -342,38 +347,6 @@ export function TimeMapEditorPanel({
 		return map
 	}, [availableDatasets])
 
-	const toggleTopic = (topic: string) => {
-		setTopics((prev) =>
-			prev.includes(topic) ? prev.filter((item) => item !== topic) : [...prev, topic],
-		)
-	}
-
-	const addRegion = () => {
-		const normalized = normalizeIsoCountryCode(regionInput)
-		if (!normalized) {
-			toast.error('Enter a 2-letter ISO-3166-1 country code (e.g. CU, US, DE).')
-			return
-		}
-		setRegions((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]))
-		setRegionInput('')
-	}
-
-	const addHashtag = () => {
-		const normalized = normalizeHashtag(hashtagInput)
-		if (!normalized) return
-		const controlledOverlap =
-			topics.includes(normalized) ||
-			regions.some((r) => r.toLowerCase() === normalized) ||
-			normalized === 'snapshot'
-		if (controlledOverlap) {
-			toast.info(`"${normalized}" is already covered by a structured topic/region facet.`)
-			setHashtagInput('')
-			return
-		}
-		setHashtags((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]))
-		setHashtagInput('')
-	}
-
 	const updateStep = (key: string, patch: Partial<EditableTimeMapStep>) => {
 		setSteps((prev) => prev.map((step) => (step.key === key ? { ...step, ...patch } : step)))
 	}
@@ -429,6 +402,7 @@ export function TimeMapEditorPanel({
 					? `${TIME_MAP_KIND}:${currentUser.pubkey}:${parentDTag}`
 					: undefined
 
+			const normalizedTaxonomy = normalizeTaxonomySelection(taxonomy)
 			const fc = {
 				type: 'FeatureCollection' as const,
 				name: snapshotName,
@@ -436,10 +410,10 @@ export function TimeMapEditorPanel({
 				features: [],
 			}
 			let factory = GeoDatasetFactory.create(fc)
-				.topics(topics)
-				.regions(regions)
+				.topics(normalizedTaxonomy.topics)
+				.regions(normalizedTaxonomy.regions)
 				.roles(['snapshot'])
-				.hashtags(hashtags)
+				.hashtags(normalizedTaxonomy.hashtags)
 				.withDerivedMetadata()
 
 			if (parentAddress) {
@@ -556,6 +530,7 @@ export function TimeMapEditorPanel({
 				Array.from(allSources).map((source) => datasetsByCoordinate.get(source)?.boundingBox),
 			)
 
+			const normalizedTaxonomy = normalizeTaxonomySelection(taxonomy)
 			const dTagValue = timeMap?.dTag ?? (slug.trim() || generateShortDTag())
 			let factory = timeMap
 				? TimeMapFactory.modify(timeMap.event).timeMap(payload)
@@ -564,9 +539,9 @@ export function TimeMapEditorPanel({
 			factory = factory
 				.slug(slug.trim() || undefined)
 				.bbox(unionBbox)
-				.topics(topics)
-				.regions(regions)
-				.hashtags(hashtags)
+				.topics(normalizedTaxonomy.topics)
+				.regions(normalizedTaxonomy.regions)
+				.hashtags(normalizedTaxonomy.hashtags)
 
 			if (unionBbox) {
 				factory = factory.geohash([
@@ -587,10 +562,14 @@ export function TimeMapEditorPanel({
 				for (const source of snapshotSources) {
 					const dataset = datasetsByCoordinate.get(source)
 					if (!dataset || dataset.pubkey !== currentUser.pubkey) continue
-					const mergedTopics = Array.from(new Set([...dataset.topics, ...topics]))
-					const mergedRegions = Array.from(new Set([...dataset.regions, ...regions]))
+					const mergedTopics = Array.from(new Set([...dataset.topics, ...normalizedTaxonomy.topics]))
+					const mergedRegions = Array.from(
+						new Set([...dataset.regions, ...normalizedTaxonomy.regions]),
+					)
 					const mergedRoles = Array.from(new Set([...dataset.roles, 'snapshot']))
-					const mergedHashtags = Array.from(new Set([...dataset.hashtags, ...hashtags]))
+					const mergedHashtags = Array.from(
+						new Set([...dataset.hashtags, ...normalizedTaxonomy.hashtags]),
+					)
 
 					const updatedSnapshot = await GeoDatasetFactory.modify(dataset.event)
 						.topics(mergedTopics)
@@ -815,152 +794,16 @@ export function TimeMapEditorPanel({
 						</div>
 					</fieldset>
 
-					{/* Taxonomy (local chips/inputs backed by src/lib/nostr/tags.ts) */}
-					<fieldset className="space-y-3 border border-border p-3">
-						<legend className="px-1 text-xs font-semibold text-foreground">
-							Topics, regions &amp; hashtags
-						</legend>
-
-						{/* Topics */}
-						<div className="space-y-1.5">
-							<span className="block text-[11px] font-medium text-muted-foreground">
-								Topics (`earthly:topic`)
-							</span>
-							<div className="flex flex-wrap gap-1.5">
-								{EARTHLY_TOPIC_VOCAB.map((topic) => {
-									const active = topics.includes(topic)
-									return (
-										<button
-											key={topic}
-											type="button"
-											aria-pressed={active}
-											onClick={() => toggleTopic(topic)}
-											className={cn(
-												'inline-flex min-h-7 items-center gap-1 border px-2 py-0.5 text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
-												active
-													? 'border-primary bg-primary/15 font-medium text-primary'
-													: 'border-border bg-background text-muted-foreground hover:text-foreground',
-											)}
-										>
-											{active ? <Check className="h-3 w-3" aria-hidden="true" /> : null}
-											<span>{topic}</span>
-										</button>
-									)
-								})}
-							</div>
-						</div>
-
-						{/* Regions (ISO-3166-1) */}
-						<div className="space-y-1">
-							<label htmlFor={`${formId}-region`} className="block text-[11px] font-medium text-muted-foreground">
-								Country/region codes (`ISO-3166-1`, e.g. CU, US, VE)
-							</label>
-							<div className="flex gap-1.5">
-								<input
-									id={`${formId}-region`}
-									type="text"
-									maxLength={2}
-									autoCorrect="off"
-									autoCapitalize="characters"
-									spellCheck={false}
-									value={regionInput}
-									onChange={(e) => setRegionInput(e.target.value)}
-									onKeyDown={(e) => {
-										if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-											e.preventDefault()
-											addRegion()
-										}
-									}}
-									placeholder="CU"
-									className="tm-field-input min-h-8 w-24 border border-border bg-background px-2 font-mono text-xs uppercase text-foreground"
-								/>
-								<Button
-									type="button"
-									variant="outline"
-									size="sm"
-									onClick={addRegion}
-									className="min-h-8 rounded-none px-2.5 text-xs"
-								>
-									Add region
-								</Button>
-							</div>
-							{regions.length > 0 ? (
-								<div className="flex flex-wrap gap-1 pt-1">
-									{regions.map((code) => (
-										<span
-											key={code}
-											className="inline-flex items-center gap-1 border border-info/40 bg-info/10 px-1.5 py-0.5 font-mono text-[11px] text-info"
-										>
-											{code}
-											<button
-												type="button"
-												onClick={() => setRegions((prev) => prev.filter((item) => item !== code))}
-												aria-label={`Remove region ${code}`}
-												className="inline-flex min-h-5 min-w-5 items-center justify-center hover:text-foreground"
-											>
-												<X className="h-3 w-3" aria-hidden="true" />
-											</button>
-										</span>
-									))}
-								</div>
-							) : null}
-						</div>
-
-						{/* Freeform #t Hashtags */}
-						<div className="space-y-1">
-							<label htmlFor={`${formId}-hashtag`} className="block text-[11px] font-medium text-muted-foreground">
-								Freeform hashtags (`#t`, normalized kebab-case)
-							</label>
-							<div className="flex gap-1.5">
-								<input
-									id={`${formId}-hashtag`}
-									type="text"
-									autoCorrect="off"
-									autoCapitalize="none"
-									spellCheck={false}
-									value={hashtagInput}
-									onChange={(e) => setHashtagInput(e.target.value)}
-									onKeyDown={(e) => {
-										if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-											e.preventDefault()
-											addHashtag()
-										}
-									}}
-									placeholder="energy-grid"
-									className="tm-field-input min-h-8 flex-1 border border-border bg-background px-2 font-mono text-xs text-foreground"
-								/>
-								<Button
-									type="button"
-									variant="outline"
-									size="sm"
-									onClick={addHashtag}
-									className="min-h-8 rounded-none px-2.5 text-xs"
-								>
-									Add tag
-								</Button>
-							</div>
-							{hashtags.length > 0 ? (
-								<div className="flex flex-wrap gap-1 pt-1">
-									{hashtags.map((tag) => (
-										<span
-											key={tag}
-											className="inline-flex items-center gap-1 border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-foreground"
-										>
-											#{tag}
-											<button
-												type="button"
-												onClick={() => setHashtags((prev) => prev.filter((item) => item !== tag))}
-												aria-label={`Remove hashtag ${tag}`}
-												className="inline-flex min-h-5 min-w-5 items-center justify-center hover:text-destructive"
-											>
-												<X className="h-3 w-3" aria-hidden="true" />
-											</button>
-										</span>
-									))}
-								</div>
-							) : null}
-						</div>
-					</fieldset>
+					{/* Unified NIP-32 + #t taxonomy picker */}
+					<div className="border border-border p-3">
+						<EntityTaxonomyPicker
+							value={taxonomy}
+							onChange={setTaxonomy}
+							suggestedHashtags={suggestedHashtags}
+							disabled={isSaving}
+							idPrefix={`${formId}-taxonomy`}
+						/>
+					</div>
 
 					{/* Persistent Base Layers */}
 					<fieldset className="space-y-2 border border-border p-3">

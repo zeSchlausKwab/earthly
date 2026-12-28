@@ -1,4 +1,4 @@
-import { BookOpen, Database, Eye, Globe, MapPin, RadioTower, UserRound } from 'lucide-react'
+import { BookOpen, Clock, Database, Eye, Globe, MapPin, RadioTower, UserRound } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { EntitySearchResult, EntityType } from './types'
 import { Button } from '@/components/ui/button'
@@ -7,6 +7,7 @@ import { transferFromResult } from '@/components/entity-list/entityTransfer'
 
 const TYPE_ICONS: Record<EntityType, typeof Database> = {
 	dataset: Database,
+	timemap: Clock,
 	context: Globe,
 	feature: MapPin,
 	story: BookOpen,
@@ -18,6 +19,7 @@ const TYPE_ICONS: Record<EntityType, typeof Database> = {
 
 const TYPE_COLORS: Record<EntityType, string> = {
 	dataset: 'text-info',
+	timemap: 'text-primary',
 	context: 'text-primary',
 	feature: 'text-muted-foreground',
 	story: 'text-info',

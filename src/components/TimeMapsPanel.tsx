@@ -14,7 +14,17 @@ import {
 	RowBadge,
 } from '@/components/entity-list'
 import { CatalogPagination, useCatalogFilterReach } from '@/components/entity-list/CatalogPagination'
+import { transferFromResult } from '@/components/entity-list/entityTransfer'
+import { timeMapToSearchResult } from '@/components/entity-search/types'
 import { ConfirmDeleteAction } from '@/components/info-panel/ConfirmDeleteAction'
+import {
+	EntityTaxonomyChips,
+	collectCatalogHashtags,
+	countActiveTaxonomyFacets,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+} from '@/components/taxonomy'
 import { UserProfile } from '@/components/user-profile'
 import { GeoSocialActions } from '@/features/social/comments/GeoSocialActions'
 import { encodeTimeMapNaddr, useTimeMaps } from '@/features/time-map/useTimeMapData'
@@ -56,6 +66,7 @@ const timeMapFilterConfig: FilterConfig<TimeMap> = {
 		...timeMap.steps.map((step) => step.label),
 	],
 	getName: (timeMap) => timeMap.title?.trim() || timeMap.dTag || 'Untitled Time Map',
+	getTaxonomy: (timeMap) => timeMap.taxonomy,
 }
 
 function getTimeMapPath(timeMap: TimeMap): string | null {
@@ -85,12 +96,16 @@ export function TimeMapsPanel({
 	onDeleteTimeMap,
 	deletingKey,
 }: TimeMapsPanelProps) {
-	const filterState = useFilterState()
+	const filterState = useFilterState({ syncUrl: true })
 	useCatalogFilterReach(TIME_MAP_KIND, filterState)
 	const { events: timeMaps, eose } = useTimeMaps()
 
 	const result = useSortedFilteredItems(timeMaps, timeMapFilterConfig, filterState)
 	const displayed = result.items
+	const suggestedHashtags = useMemo(
+		() => collectCatalogHashtags(timeMaps.map((timeMap) => timeMap.hashtags)),
+		[timeMaps],
+	)
 
 	const openTimeMap = (timeMap: TimeMap) => {
 		if (onOpenTimeMap) {
@@ -131,6 +146,7 @@ export function TimeMapsPanel({
 
 					return (
 						<ListRow
+							dragItem={transferFromResult(timeMapToSearchResult(timeMap))}
 							leading={
 								<CoverThumb
 									src={image}
@@ -155,13 +171,19 @@ export function TimeMapsPanel({
 											className="border border-border bg-transparent font-mono text-muted-foreground"
 										/>
 									) : null}
-									{timeMap.topics.slice(0, 2).map((topic) => (
-										<RowBadge
-											key={topic}
-											label={topic}
-											className="bg-muted text-muted-foreground"
-										/>
-									))}
+									<EntityTaxonomyChips
+										topics={timeMap.topics}
+										regions={timeMap.regions}
+										hashtags={timeMap.hashtags}
+										compact
+										maxItems={4}
+										onSelectTopic={toggleSharedTaxonomyTopic}
+										onSelectRegion={toggleSharedTaxonomyRegion}
+										onSelectTag={toggleSharedTaxonomyHashtag}
+										activeTopics={filterState.topics}
+										activeRegions={filterState.regions}
+										activeTags={filterState.hashtags}
+									/>
 								</>
 							}
 							meta={
@@ -219,7 +241,14 @@ export function TimeMapsPanel({
 				},
 			},
 		],
-		[onDeleteTimeMap, onEditTimeMap, onOpenTimeMap],
+		[
+			filterState.hashtags,
+			filterState.regions,
+			filterState.topics,
+			onDeleteTimeMap,
+			onEditTimeMap,
+			onOpenTimeMap,
+		],
 	)
 
 	const rows: TimeMapRowData[] = useMemo(
@@ -235,7 +264,8 @@ export function TimeMapsPanel({
 		[currentUserPubkey, deletingKey, displayed],
 	)
 
-	const hasSearch = filterState.searchQuery.trim().length > 0
+	const hasSearch =
+		filterState.searchQuery.trim().length > 0 || countActiveTaxonomyFacets(filterState) > 0
 
 	return (
 		<ListPanel
@@ -252,6 +282,7 @@ export function TimeMapsPanel({
 					displayedCount={result.displayedCount}
 					hasMore={result.hasMore}
 					placeholder="Search time maps…"
+					suggestedHashtags={suggestedHashtags}
 				/>
 			}
 			footerLeft={`${rows.length} shown · ${timeMaps.length} loaded`}

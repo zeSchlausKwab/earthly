@@ -13,11 +13,12 @@ describe('BrowseEntityTabs', () => {
 		expect(activeTab?.textContent).toContain('Atlases')
 	})
 
-	test('includes Maplets in canonical Browse destinations outside a lens', () => {
+	test('includes Time Maps and Maplets in canonical Browse destinations outside a lens', () => {
 		expect(getBrowseTabDefinitions().map((tab) => tab.label)).toEqual([
 			'Stories',
 			'Atlases',
 			'Maps',
+			'Time Maps',
 			'Sightings',
 			'Maplets',
 			'People',
@@ -48,6 +49,7 @@ describe('BrowseEntityTabs', () => {
 	test('uses canonical singular labels for the one tab-level create action', () => {
 		for (const [kind, label] of [
 			['maps', 'New Map'],
+			['timemaps', 'New Time Map'],
 			['stories', 'New Story'],
 			['atlases', 'New Atlas'],
 			['sightings', 'New Sighting'],

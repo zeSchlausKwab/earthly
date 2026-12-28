@@ -1,5 +1,6 @@
 export const EARTHLY_BROWSE_KINDS = [
 	'maps',
+	'timemaps',
 	'stories',
 	'atlases',
 	'sightings',

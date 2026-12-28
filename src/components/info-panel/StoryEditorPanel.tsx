@@ -22,10 +22,14 @@
  * (Publish Story / Save changes).
  */
 
-import { useActiveAccount } from 'applesauce-react/hooks'
+import { use$, useActiveAccount } from 'applesauce-react/hooks'
 import { useEditorStore } from '@/features/geo-editor/store'
 import { localMapPresentationLabel } from '@/features/geo-editor/map-presentation/localSources'
-import { Camera, Layers3, MessageSquare, Trash2 } from 'lucide-react'
+import {
+	buildStoryTimeMapRequests,
+	indexStoryTimeMaps,
+} from '@/features/geo-editor/map-presentation/storySource'
+import { Camera, Clock, Layers3, MessageSquare, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { publishFailureMessage } from '@/features/geo-editor/hooks/publishFailure'
@@ -37,6 +41,11 @@ import {
 	RichContentRenderer,
 	type StoryViewCapture,
 } from '@/components/editor'
+import { TimeMapStepSelector } from '@/components/editor/StoryViewBlockEditor'
+import {
+	acceptPresentationEdit,
+	updatePresentationTimeMapLayerTarget,
+} from '@/components/editor/storyViewEditing'
 import {
 	EntityPanelSectionHeader,
 	EntityPanelShell,
@@ -98,6 +107,9 @@ import { localMapReference, localStoryReferences } from '@/lib/nostr/story/local
 import { getCurrentPubkey } from '@/lib/wallet/currentUser'
 import type { StoryViewDraftContext } from '@/components/editor/StoryViewDraftContext'
 import { accounts, eventStore } from '@/lib/nostr'
+import { useTimelineWithEose } from '@/lib/nostr/hooks'
+import { TIME_MAP_KIND } from '@/lib/nostr/kinds'
+import type { TimeMapContentV1 } from '@/lib/nostr/time-map'
 import {
 	EMPTY_TAXONOMY_SELECTION,
 	EntityTaxonomyPicker,
@@ -116,6 +128,7 @@ import {
 } from '@/lib/nostr/article'
 import {
 	deriveStoryPresentationAuthorization,
+	isTimeMapPresentationSource,
 	mapPresentationSourceKey,
 	resolveLocalMapPresentationSource,
 	getUsableMapPresentation,
@@ -350,6 +363,7 @@ function storySourceOptions(
 	body: string,
 	availableFeatures: GeoFeatureItem[],
 	localLabels: ReadonlyMap<string, string>,
+	storyTimeMaps: ReadonlyMap<string, TimeMapContentV1>,
 ): PresentationSourceOption[] {
 	const authorization = deriveStoryPresentationAuthorization(body, {
 		allowLocalDraftReferences: true,
@@ -363,10 +377,15 @@ function storySourceOptions(
 	}
 	return [...authorization.values()].map((grant) => {
 		const parsed = parseMapPresentationSource(grant.source)
+		const key = mapPresentationSourceKey(grant.source)
+		const timeMap = isTimeMapPresentationSource(grant.source)
+			? storyTimeMaps.get(grant.source)
+			: undefined
 		return {
 			source: grant.source,
 			label:
-				labels.get(mapPresentationSourceKey(grant.source)) ??
+				(timeMap?.title?.trim() ? `Time Map · ${timeMap.title.trim()}` : undefined) ??
+				labels.get(key) ??
 				parsed?.identifier ??
 				(typeof grant.source === 'string'
 					? grant.source
@@ -379,12 +398,14 @@ function StoryPresentationEditor({
 	value,
 	body,
 	availableFeatures,
+	storyTimeMaps,
 	onChange,
 	captureMapPresentation,
 }: {
 	value: unknown
 	body: string
 	availableFeatures: GeoFeatureItem[]
+	storyTimeMaps: ReadonlyMap<string, TimeMapContentV1>
 	onChange: (value: unknown) => void
 	captureMapPresentation?: StoryEditorPanelProps['captureMapPresentation']
 }) {
@@ -405,8 +426,8 @@ function StoryPresentationEditor({
 		[body],
 	)
 	const options = useMemo(
-		() => storySourceOptions(body, availableFeatures, localLabels),
-		[body, availableFeatures, localLabels],
+		() => storySourceOptions(body, availableFeatures, localLabels, storyTimeMaps),
+		[body, availableFeatures, localLabels, storyTimeMaps],
 	)
 	const { parsed, presentation, future, invalid, captureError, capturePresentation } =
 		useMapPresentationEditor({
@@ -482,6 +503,33 @@ function StoryPresentationEditor({
 				options={options}
 				onChange={onChange}
 				idPrefix="story-presentation"
+				renderLayerExtra={(layer) => {
+					if (!isTimeMapPresentationSource(layer.source)) return null
+					const timeMap = storyTimeMaps.get(layer.source)
+					return (
+						<div className="space-y-2 border border-primary/25 bg-primary/5 p-2">
+							<div className="flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground">
+								<Clock className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+								<span className="truncate">
+									{timeMap?.title?.trim() ? `Time Map · ${timeMap.title.trim()}` : 'Time Map layer'}
+								</span>
+							</div>
+							<TimeMapStepSelector
+								mode="presentation-layer"
+								value={layer}
+								timeMap={timeMap}
+								onChange={(target) => {
+									const next = acceptPresentationEdit(
+										updatePresentationTimeMapLayerTarget(presentation, layer.id, target),
+									)
+									if (!next) return false
+									onChange(next)
+									return true
+								}}
+							/>
+						</div>
+					)
+				}}
 				labels={{
 					sourcePlaceholder: 'Add a Map referenced in the body…',
 					sourceSelect: 'Map referenced in the Story body',
@@ -647,6 +695,25 @@ export function StoryEditorPanel({
 	const openingPresentation = useMemo(
 		() => getUsableMapPresentation(parseMapPresentation(presentation)),
 		[presentation],
+	)
+	const storyAuthorization = useMemo(
+		() => deriveStoryPresentationAuthorization(body, { allowLocalDraftReferences: true }),
+		[body],
+	)
+	const timeMapFilters = useMemo(
+		() =>
+			buildStoryTimeMapRequests(body, openingPresentation ?? undefined, storyAuthorization).map(
+				(request) => request.filter,
+			),
+		[body, openingPresentation, storyAuthorization],
+	)
+	const { events: fetchedTimeMapEvents } = useTimelineWithEose(
+		timeMapFilters.length > 0 ? timeMapFilters : null,
+	)
+	const storeTimeMapEvents = use$(() => eventStore.timeline({ kinds: [TIME_MAP_KIND] }), []) ?? []
+	const storyTimeMaps = useMemo<ReadonlyMap<string, TimeMapContentV1>>(
+		() => indexStoryTimeMaps([...storeTimeMapEvents, ...fetchedTimeMapEvents]).contentBySource,
+		[fetchedTimeMapEvents, storeTimeMapEvents],
 	)
 	const viewReduction = useMemo(() => {
 		const base = openingPresentation ?? { version: 1 as const, layers: [] }
@@ -1161,6 +1228,7 @@ export function StoryEditorPanel({
 					value={presentation}
 					body={body}
 					availableFeatures={availableFeatures}
+					storyTimeMaps={storyTimeMaps}
 					onChange={setPresentation}
 					captureMapPresentation={captureMapPresentation}
 				/>
@@ -1288,11 +1356,12 @@ export function StoryEditorPanel({
 								onChange={setBody}
 								availableFeatures={availableFeatures}
 								placeholder={`Start writing…
-Type $ to reference a Map, feature, OSM element, or coordinate.`}
+Type $ to reference a Map, Time Map, feature, OSM element, or coordinate.`}
 								rows={12}
 								className="min-h-[320px] w-full"
 								enableStoryViews
 								storyViewLayers={openingPresentation?.layers}
+								storyViewTimeMaps={storyTimeMaps}
 								captureStoryView={captureStoryView}
 								onStoryViewActivate={(view) => activateStoryView(view)}
 							/>

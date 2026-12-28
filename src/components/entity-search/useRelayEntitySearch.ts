@@ -8,6 +8,7 @@ import {
 	LIVE_BEACON_KIND,
 	MAP_CONTEXT_KIND,
 	TEMPORAL_SIGHTING_KIND,
+	TIME_MAP_KIND,
 } from '@/lib/nostr/kinds'
 import { eventStore, pool, readRelaysFor, relayAuthOptions } from '@/lib/nostr'
 import { Article } from '@/lib/nostr/article'
@@ -16,6 +17,7 @@ import { GeoDataset } from '@/lib/nostr/geo-event'
 import { LiveBeacon } from '@/lib/nostr/live-beacon'
 import { MapContext } from '@/lib/nostr/map-context'
 import { TemporalSighting } from '@/lib/nostr/temporal-sighting'
+import { isTimeMap, TimeMap } from '@/lib/nostr/time-map'
 import {
 	extractTaxonomy,
 	isSnapshotDataset,
@@ -32,6 +34,7 @@ import {
 	datasetToSearchResult,
 	sightingToSearchResult,
 	storyToSearchResult,
+	timeMapToSearchResult,
 	personToSearchResult,
 } from './types'
 
@@ -39,6 +42,7 @@ const PROFILE_KIND = 0
 
 const TYPE_TO_KIND: Partial<Record<EntityType, number>> = {
 	dataset: GEO_EVENT_KIND,
+	timemap: TIME_MAP_KIND,
 	context: MAP_CONTEXT_KIND,
 	story: ARTICLE_KIND,
 	beacon: LIVE_BEACON_KIND,
@@ -48,6 +52,7 @@ const TYPE_TO_KIND: Partial<Record<EntityType, number>> = {
 
 const KIND_TO_TYPE: Partial<Record<number, EntityType>> = {
 	[GEO_EVENT_KIND]: 'dataset',
+	[TIME_MAP_KIND]: 'timemap',
 	[MAP_CONTEXT_KIND]: 'context',
 	[ARTICLE_KIND]: 'story',
 	[LIVE_BEACON_KIND]: 'beacon',
@@ -295,6 +300,10 @@ export function useRelayEntitySearch({
 					if (entityType === 'dataset') {
 						const wrapped = castEvent(event, GeoDataset, eventStore)
 						result = datasetToSearchResult(wrapped, getDatasetName)
+					} else if (entityType === 'timemap') {
+						if (!isTimeMap(event)) return
+						const wrapped = castEvent(event, TimeMap, eventStore)
+						result = timeMapToSearchResult(wrapped)
 					} else if (entityType === 'context') {
 						const wrapped = castEvent(event, MapContext, eventStore)
 						result = contextToSearchResult(wrapped)

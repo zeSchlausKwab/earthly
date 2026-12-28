@@ -232,6 +232,7 @@ export function GeoEditorView() {
 				<EntitySearchPopover
 					sources={{
 						datasets: catalog.scopedGeoEvents,
+						timeMaps: catalog.timeMaps,
 						contexts: catalog.mapContextEvents,
 						features: catalog.availableFeatures,
 						stories: catalog.stories,
@@ -240,6 +241,7 @@ export function GeoEditorView() {
 					}}
 					entityTypes={[
 						'dataset',
+						'timemap',
 						'story',
 						'context',
 						'sighting',
@@ -253,7 +255,7 @@ export function GeoEditorView() {
 					placeholder={
 						catalog.routedLensAtlas
 							? `Search in ${catalog.routedLensAtlas.group.name || 'this atlas'}…`
-							: 'Search maps, stories, atlases, places…'
+							: 'Search maps, time maps, stories, atlases, places…'
 					}
 					searchMode="both"
 					compact
@@ -736,6 +738,7 @@ export function GeoEditorView() {
 					onShowMobileBrowse={shell.showMobileBrowse}
 					onStartCreate={shell.startCreate}
 					onStartNewDataset={authoring.startNewDataset}
+					onCreateTimeMap={() => navigateToRoute('/timemap/new/edit')}
 					onCreateContext={contextEditor.handleCreateContext}
 					onCreateStory={storyEditor.handleCreateStory}
 					onCreateSighting={sightingEditor.handleCreateSighting}

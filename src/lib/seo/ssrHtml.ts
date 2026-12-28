@@ -22,6 +22,10 @@ const BROWSE_COPY: Record<EarthlyBrowseKind, { title: string; lead: string }> = 
 		title: 'GeoJSON Maps & Datasets on Earthly',
 		lead: 'Public collaborative GeoJSON maps, trails, historical boundaries, and field datasets published on Nostr.',
 	},
+	timemaps: {
+		title: 'Time Maps on Earthly',
+		lead: 'Chronological map series showing how places evolve over time on Nostr.',
+	},
 	atlases: {
 		title: 'Atlases on Earthly',
 		lead: 'Curated geographic collections bringing related maps and stories together.',

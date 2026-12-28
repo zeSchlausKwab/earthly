@@ -4,20 +4,24 @@ import {
 	Check,
 	Clock,
 	GitPullRequest,
-	Globe2,
-	Hash,
 	Link2,
 	ListOrdered,
 	MessageCircle,
 	PanelLeftClose,
 	Pencil,
 	Share2,
-	Tag,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import squareLogoRose from '@/assets/square_logo_rose.svg'
 import { RichContentRenderer, type GeoFeatureItem } from '@/components/editor'
+import {
+	EntityTaxonomyChips,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+	useSharedTaxonomyFilter,
+} from '@/components/taxonomy'
 import { Button } from '@/components/ui/button'
 import {
 	DropdownMenu,
@@ -33,6 +37,7 @@ import { formatRelativeDate } from '@/lib/nostr/temporal-sighting'
 import { formatTemporalRange, type TimeMap, type TimeMapStepV1 } from '@/lib/nostr/time-map'
 import { cn } from '@/lib/utils'
 import { earthlyPublicUrl } from '@/platform/publicUrl'
+import { navigateEarthly } from '@/router/navigation'
 import { buildTimeMapSharePaths } from './useTimeMapData'
 
 export type TimeMapMarginTab = 'briefing' | 'steps' | 'comments' | 'proposals'
@@ -92,6 +97,7 @@ export function TimeMapMarginPanel({
 	className,
 }: TimeMapMarginPanelProps) {
 	const currentUser = useActiveAccount()
+	const sharedTaxonomyFilter = useSharedTaxonomyFilter()
 	const [activeTab, setActiveTab] = useState<TimeMapMarginTab>(
 		focusCommentId ? 'comments' : initialTab,
 	)
@@ -252,37 +258,28 @@ export function TimeMapMarginPanel({
 					<span>Updated {formatRelativeDate(timeMap.created_at)}</span>
 				</div>
 
-				{/* Taxonomy chips (backed by src/lib/nostr/tags.ts; Wave 2 integrator swaps in EntityTaxonomyChips) */}
+				{/* Unified NIP-32 + #t taxonomy chips */}
 				{hasTaxonomy ? (
-					<ul className="flex flex-wrap items-center gap-1.5" aria-label="Time map tags">
-						{taxonomy.topics.map((topic) => (
-							<li
-								key={`topic:${topic}`}
-								className="inline-flex items-center gap-1 border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary"
-							>
-								<Tag className="h-2.5 w-2.5" aria-hidden="true" />
-								<span>{topic}</span>
-							</li>
-						))}
-						{taxonomy.regions.map((region) => (
-							<li
-								key={`region:${region}`}
-								className="inline-flex items-center gap-1 border border-info/35 bg-info/10 px-1.5 py-0.5 font-mono text-[11px] text-info"
-							>
-								<Globe2 className="h-2.5 w-2.5" aria-hidden="true" />
-								<span>{region}</span>
-							</li>
-						))}
-						{taxonomy.hashtags.map((tag) => (
-							<li
-								key={`tag:${tag}`}
-								className="inline-flex items-center gap-0.5 border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-							>
-								<Hash className="h-2.5 w-2.5" aria-hidden="true" />
-								<span>{tag}</span>
-							</li>
-						))}
-					</ul>
+					<EntityTaxonomyChips
+						topics={taxonomy.topics}
+						regions={taxonomy.regions}
+						hashtags={taxonomy.hashtags}
+						onSelectTopic={(topic) => {
+							toggleSharedTaxonomyTopic(topic)
+							navigateEarthly(`/browse/timemaps?topic=${encodeURIComponent(topic)}`)
+						}}
+						onSelectRegion={(region) => {
+							toggleSharedTaxonomyRegion(region)
+							navigateEarthly(`/browse/timemaps?region=${encodeURIComponent(region)}`)
+						}}
+						onSelectTag={(tag) => {
+							toggleSharedTaxonomyHashtag(tag)
+							navigateEarthly(`/browse/timemaps?tag=${encodeURIComponent(tag)}`)
+						}}
+						activeTopics={sharedTaxonomyFilter.topics}
+						activeRegions={sharedTaxonomyFilter.regions}
+						activeTags={sharedTaxonomyFilter.hashtags}
+					/>
 				) : null}
 
 				{/* Reactions, Zap, Share (latest + this date), Comment jump */}

@@ -38,6 +38,7 @@ function syncClientRouteHead(pathname: string, routeState: ReturnType<typeof par
 		const labelByKind: Record<string, string> = {
 			stories: 'Map Stories on Earthly',
 			maps: 'GeoJSON Maps & Datasets on Earthly',
+			timemaps: 'Time Maps on Earthly',
 			atlases: 'Atlases on Earthly',
 			sightings: 'Temporal Sightings on Earthly',
 			maplets: 'Maplets on Earthly',
@@ -174,6 +175,7 @@ const NEW_APP_PATHS = [
 const LEGACY_SIDEBAR_PATHS = [
 	'drafts',
 	'datasets',
+	'timemaps',
 	'map-stack',
 	'contexts',
 	'field-sessions',

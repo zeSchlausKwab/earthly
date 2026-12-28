@@ -19,6 +19,7 @@ import {
 	Bold,
 	ChevronDown,
 	ChevronUp,
+	Clock,
 	Code2,
 	Crosshair,
 	FileText,
@@ -41,7 +42,11 @@ import {
 	serializeToText,
 	type StoryViewCapture,
 } from './GeoMentionExtension'
-import { mergeMentionItems, searchMentionEntities } from './mentionSearch'
+import {
+	mergeMentionItems,
+	searchLoadedTimeMapMentions,
+	searchMentionEntities,
+} from './mentionSearch'
 import { stringifyGeoReference } from '@/lib/geo/reference'
 import { requestCoordinateReferencePick } from '@/features/geo-editor/coordinateReferencePickerBridge'
 import {
@@ -49,8 +54,10 @@ import {
 	type StoryViewBlockV1,
 	type MapPresentationLayerV1,
 } from '@/lib/map-presentation'
-import { StoryViewLayersContext } from './StoryViewBlockEditor'
-import { insertStoryViewAtSelection } from './storyViewEditing'
+import { naddrToCoordinate } from '@/lib/nostr/references'
+import type { TimeMapContentV1 } from '@/lib/nostr/time-map'
+import { StoryViewLayersContext, StoryViewTimeMapsContext } from './StoryViewBlockEditor'
+import { formatTimeMapTargetLabel, insertStoryViewAtSelection } from './storyViewEditing'
 
 export interface GeoFeatureItem {
 	/** Unique identifier */
@@ -116,6 +123,8 @@ export interface GeoRichTextEditorProps {
 	enableStoryViews?: boolean
 	/** Stable instances from this Story's opening presentation, never ambient layers. */
 	storyViewLayers?: readonly MapPresentationLayerV1[]
+	/** Loaded Time Map contents keyed by `37528:<pubkey>:<d>` for inline view step selectors. */
+	storyViewTimeMaps?: ReadonlyMap<string, TimeMapContentV1> | null
 	/** Explicit map snapshot used only after the author presses Capture/Add view. */
 	captureStoryView?: () => StoryViewCapture | null | undefined
 	/** Apply a view to the shared canvas without changing the body. */
@@ -166,6 +175,8 @@ export function replaceGeoRichTextEditorContent(
 }
 
 export function getGeoReferenceTypeLabel(item: GeoFeatureItem): string {
+	if (item.geometryType === 'Time Map') return 'Time Map'
+	if (item.geometryType === 'Time Map Step') return 'Time Map Step'
 	switch (item.entityType) {
 		case 'coordinate-picker':
 		case 'coordinate':
@@ -224,6 +235,7 @@ export const GeoRichTextEditor = forwardRef<GeoRichTextEditorRef, GeoRichTextEdi
 			defaultToolbarExpanded,
 			enableStoryViews = false,
 			storyViewLayers = [],
+			storyViewTimeMaps = null,
 			captureStoryView,
 			onStoryViewActivate,
 		},
@@ -266,6 +278,10 @@ export const GeoRichTextEditor = forwardRef<GeoRichTextEditorRef, GeoRichTextEdi
 		useEffect(() => {
 			availableFeaturesRef.current = availableFeatures
 		}, [availableFeatures])
+		const storyViewTimeMapsRef = useRef(storyViewTimeMaps)
+		useEffect(() => {
+			storyViewTimeMapsRef.current = storyViewTimeMaps
+		}, [storyViewTimeMaps])
 		const searchRelayMentionsRef = useRef(searchRelayMentions)
 		useEffect(() => {
 			searchRelayMentionsRef.current = searchRelayMentions
@@ -282,14 +298,33 @@ export const GeoRichTextEditor = forwardRef<GeoRichTextEditorRef, GeoRichTextEdi
 					const exactDataset = availableFeaturesRef.current.find(
 						(item) => item.address === address && !item.featureId,
 					)
-					return exactDataset?.name
+					if (exactDataset?.name) return exactDataset.name
+					const hashIndex = address.indexOf('#')
+					const bareAddress = hashIndex > 0 ? address.slice(0, hashIndex) : address
+					const fragment = hashIndex > 0 ? address.slice(hashIndex + 1) : undefined
+					const coordinate = naddrToCoordinate(bareAddress)
+					const timeMap = coordinate ? storyViewTimeMapsRef.current?.get(coordinate) : undefined
+					if (timeMap) {
+						const title = timeMap.title.trim() || 'Time Map'
+						if (fragment && /^at=/i.test(fragment)) {
+							return `${title} · ${formatTimeMapTargetLabel({ at: fragment.slice(3) }, timeMap)}`
+						}
+						if (fragment && /^step=/i.test(fragment)) {
+							return `${title} · ${formatTimeMapTargetLabel({ step: fragment.slice(5) }, timeMap)}`
+						}
+						return title
+					}
+					return undefined
 				},
 			[],
 		)
 
-		// Filter features based on query
+		// Filter features based on query (including loaded Time Maps + #at= step sub-items)
 		const filterFeatures = useCallback((query: string): GeoFeatureItem[] => {
 			const features = availableFeaturesRef.current
+			const loadedTimeMaps = searchLoadedTimeMapMentions(query, undefined, {
+				maxStepsPerTimeMap: query.trim() ? 8 : 4,
+			})
 			const coordinatePicker: GeoFeatureItem = {
 				id: 'action:pick-coordinate',
 				name: 'Pick a coordinate on the map',
@@ -297,7 +332,9 @@ export const GeoRichTextEditor = forwardRef<GeoRichTextEditorRef, GeoRichTextEdi
 				entityType: 'coordinate-picker',
 				geometryType: 'Coordinate',
 			}
-			if (!query) return [coordinatePicker, ...features.slice(0, 9)]
+			if (!query) {
+				return mergeMentionItems([coordinatePicker, ...features.slice(0, 9)], loadedTimeMaps, 14)
+			}
 			const lowerQuery = query.toLowerCase()
 			const matches = features
 				.filter(
@@ -310,7 +347,8 @@ export const GeoRichTextEditor = forwardRef<GeoRichTextEditorRef, GeoRichTextEdi
 			const pickerMatches = ['coordinate', 'location', 'point', 'map'].some((term) =>
 				term.includes(lowerQuery),
 			)
-			return pickerMatches ? [coordinatePicker, ...matches] : matches
+			const baseItems = pickerMatches ? [coordinatePicker, ...matches] : matches
+			return mergeMentionItems(baseItems, loadedTimeMaps, 14)
 		}, [])
 
 		// Relay entity suggestions: local matches render instantly (sync
@@ -575,6 +613,9 @@ export const GeoRichTextEditor = forwardRef<GeoRichTextEditorRef, GeoRichTextEdi
 		}, [])
 
 		const getSuggestionIcon = (item: GeoFeatureItem) => {
+			if (item.geometryType === 'Time Map' || item.geometryType === 'Time Map Step') {
+				return <Clock className="h-4 w-4 flex-shrink-0 text-primary" />
+			}
 			if (item.entityType === 'coordinate-picker' || item.entityType === 'coordinate') {
 				return <Crosshair className="h-4 w-4 flex-shrink-0 text-primary" />
 			}
@@ -950,22 +991,24 @@ export const GeoRichTextEditor = forwardRef<GeoRichTextEditorRef, GeoRichTextEdi
 						</>
 					)}
 					<StoryViewLayersContext.Provider value={storyViewLayers}>
-						<EditorContent
-							editor={editor}
-							style={{ '--editor-min-height': `${editorMinHeight}px` } as CSSProperties}
-							className={cn(
-								'min-h-0 flex-1 prose prose-sm max-w-none text-sm',
-								'[&_.ProseMirror]:outline-none',
-								readOnly ? '[&_.ProseMirror]:h-auto [&_.ProseMirror]:p-0' : '[&_.ProseMirror]:h-full [&_.ProseMirror]:min-h-[var(--editor-min-height)] [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2.5',
-								'[&_.ProseMirror]:whitespace-pre-wrap',
-								'[&_.ProseMirror_p]:my-0',
-								'[&_.ProseMirror_.is-editor-empty:first-child::before]:content-[attr(data-placeholder)]',
-								'[&_.ProseMirror_.is-editor-empty:first-child::before]:text-muted-foreground',
-								'[&_.ProseMirror_.is-editor-empty:first-child::before]:float-left',
-								'[&_.ProseMirror_.is-editor-empty:first-child::before]:h-0',
-								'[&_.ProseMirror_.is-editor-empty:first-child::before]:pointer-events-none',
-							)}
-						/>
+						<StoryViewTimeMapsContext.Provider value={storyViewTimeMaps}>
+							<EditorContent
+								editor={editor}
+								style={{ '--editor-min-height': `${editorMinHeight}px` } as CSSProperties}
+								className={cn(
+									'min-h-0 flex-1 prose prose-sm max-w-none text-sm',
+									'[&_.ProseMirror]:outline-none',
+									readOnly ? '[&_.ProseMirror]:h-auto [&_.ProseMirror]:p-0' : '[&_.ProseMirror]:h-full [&_.ProseMirror]:min-h-[var(--editor-min-height)] [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2.5',
+									'[&_.ProseMirror]:whitespace-pre-wrap',
+									'[&_.ProseMirror_p]:my-0',
+									'[&_.ProseMirror_.is-editor-empty:first-child::before]:content-[attr(data-placeholder)]',
+									'[&_.ProseMirror_.is-editor-empty:first-child::before]:text-muted-foreground',
+									'[&_.ProseMirror_.is-editor-empty:first-child::before]:float-left',
+									'[&_.ProseMirror_.is-editor-empty:first-child::before]:h-0',
+									'[&_.ProseMirror_.is-editor-empty:first-child::before]:pointer-events-none',
+								)}
+							/>
+						</StoryViewTimeMapsContext.Provider>
 					</StoryViewLayersContext.Provider>
 
 					{/* Drop zone indicator */}

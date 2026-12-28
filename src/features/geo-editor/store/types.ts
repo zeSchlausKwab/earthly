@@ -13,6 +13,7 @@ import type { CollectionMeta, EditorBlobReference, GeoSearchResult } from '../ty
 
 export type SidebarViewMode =
 	| 'datasets'
+	| 'timemaps'
 	| 'drafts'
 	| 'map-stack'
 	| 'contexts'
@@ -221,6 +222,7 @@ export interface MapStackEntry {
 
 export type MobilePanelTab =
 	| 'datasets'
+	| 'timemaps'
 	| 'drafts'
 	| 'map-stack'
 	| 'contexts'

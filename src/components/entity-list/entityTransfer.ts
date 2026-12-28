@@ -4,6 +4,7 @@ import type { ThreadWorkTarget } from '@/features/chat/workingSet'
 import { nip19 } from 'nostr-tools'
 import {
 	GEO_EVENT_KIND,
+	TIME_MAP_KIND,
 	ARTICLE_KIND,
 	MAP_CONTEXT_KIND,
 	LIVE_BEACON_KIND,
@@ -19,6 +20,7 @@ export function registerEntityConversationContext(reader: () => ConversationCont
 export const getEntityConversationContext = () => conversationContext?.() ?? null
 const kinds: Partial<Record<EntityType, number>> = {
 	dataset: GEO_EVENT_KIND,
+	timemap: TIME_MAP_KIND,
 	story: ARTICLE_KIND,
 	context: MAP_CONTEXT_KIND,
 	beacon: LIVE_BEACON_KIND,

@@ -1,4 +1,4 @@
-import { BookOpen, Eye, Globe, Layers2, Plus, UserRound } from 'lucide-react'
+import { BookOpen, Clock, Eye, Globe, Layers2, Plus, UserRound } from 'lucide-react'
 import type { ComponentType, SVGProps } from 'react'
 import type { EarthlyBrowseKind } from '@/router/routeContract'
 import { cn } from '@/lib/utils'
@@ -17,6 +17,7 @@ const FULL_BROWSE_TABS: readonly BrowseTabDefinition[] = [
 	{ kind: 'stories', label: 'Stories', icon: BookOpen },
 	{ kind: 'atlases', label: 'Atlases', icon: Globe },
 	{ kind: 'maps', label: 'Maps', icon: DatasetGlyphIcon },
+	{ kind: 'timemaps', label: 'Time Maps', icon: Clock },
 	{ kind: 'sightings', label: 'Sightings', icon: Eye },
 	{ kind: 'maplets', label: 'Maplets', icon: Layers2 },
 	{ kind: 'people', label: 'People', icon: UserRound },
@@ -24,6 +25,7 @@ const FULL_BROWSE_TABS: readonly BrowseTabDefinition[] = [
 
 const CREATE_LABELS: Record<Exclude<EarthlyBrowseKind, 'people' | 'maplets'>, string> = {
 	maps: 'New Map',
+	timemaps: 'New Time Map',
 	stories: 'New Story',
 	atlases: 'New Atlas',
 	sightings: 'New Sighting',

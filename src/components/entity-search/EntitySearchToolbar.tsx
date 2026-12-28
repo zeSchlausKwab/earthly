@@ -245,6 +245,7 @@ interface EntityReferenceToolbarProps {
 
 const ENTITY_TYPE_ICONS: Record<EntityType, typeof Database> = {
 	dataset: Database,
+	timemap: Clock,
 	context: Globe,
 	feature: MapPin,
 	story: BookOpen,

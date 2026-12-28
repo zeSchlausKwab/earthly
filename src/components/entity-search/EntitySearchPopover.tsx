@@ -44,6 +44,7 @@ interface EntitySearchPopoverProps {
 
 const SEARCH_GROUP_ORDER: readonly EntityType[] = [
 	'dataset',
+	'timemap',
 	'story',
 	'context',
 	'sighting',

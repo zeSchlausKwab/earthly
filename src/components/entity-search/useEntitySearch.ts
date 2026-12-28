@@ -22,6 +22,8 @@ import {
 	sightingToSearchResult,
 	storyFilterConfig,
 	storyToSearchResult,
+	timeMapFilterConfig,
+	timeMapToSearchResult,
 } from './types'
 
 interface UseEntitySearchOptions {
@@ -49,6 +51,7 @@ export function useEntitySearch({
 	)
 
 	const datasets = sources.datasets ?? []
+	const timeMaps = sources.timeMaps ?? []
 	const contexts = sources.contexts ?? []
 	const features = sources.features ?? []
 	const stories = sources.stories ?? []
@@ -60,6 +63,12 @@ export function useEntitySearch({
 	const datasetResult = useSortedFilteredItems(
 		activeTypes.includes('dataset') ? datasets : [],
 		datasetFilterConfig,
+		filterState,
+	)
+
+	const timeMapResult = useSortedFilteredItems(
+		activeTypes.includes('timemap') ? timeMaps : [],
+		timeMapFilterConfig,
 		filterState,
 	)
 
@@ -150,6 +159,16 @@ export function useEntitySearch({
 				results: datasetResult.items.map((e) => datasetToSearchResult(e, getDatasetName)),
 				totalCount: datasetResult.totalCount,
 				filteredCount: datasetResult.filteredCount,
+			})
+		}
+
+		if (activeTypes.includes('timemap') && timeMapResult.totalCount > 0) {
+			groups.push({
+				type: 'timemap',
+				label: ENTITY_TYPE_LABELS.timemap,
+				results: timeMapResult.items.map(timeMapToSearchResult),
+				totalCount: timeMapResult.totalCount,
+				filteredCount: timeMapResult.filteredCount,
 			})
 		}
 
@@ -245,5 +264,6 @@ export function useEntitySearch({
 		placeResult,
 		sightingResult,
 		storyResult,
+		timeMapResult,
 	])
 }

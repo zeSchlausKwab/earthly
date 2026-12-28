@@ -633,7 +633,7 @@ export function useEarthlyShellController({
 				id: 'browse',
 				label: 'Browse',
 				icon: createElement(Globe),
-				active: ['datasets', 'stories', 'contexts', 'sightings', 'beacons'].includes(
+				active: ['datasets', 'timemaps', 'stories', 'contexts', 'sightings', 'beacons'].includes(
 					route.sidebarView,
 				),
 				onActivate: () => {

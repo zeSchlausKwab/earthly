@@ -33,6 +33,7 @@ import { useGeoDatasets, useMapContexts } from '@/lib/hooks/useGeoDatasets'
 import { useGroups } from '@/lib/hooks/useGroups'
 import { useSightings } from '@/lib/hooks/useSightings'
 import { useStories } from '@/lib/hooks/useStories'
+import { encodeTimeMapNaddr, useTimeMaps } from '@/features/time-map/useTimeMapData'
 import { eventStore } from '@/lib/nostr'
 import type { Article } from '@/lib/nostr/article'
 import { GeoDataset } from '@/lib/nostr/geo-event'
@@ -40,6 +41,7 @@ import { LIVE_BEACON_KIND } from '@/lib/nostr/kinds'
 import type { LiveBeacon } from '@/lib/nostr/live-beacon'
 import type { MapContext } from '@/lib/nostr/map-context'
 import type { TemporalSighting } from '@/lib/nostr/temporal-sighting'
+import type { TimeMap } from '@/lib/nostr/time-map'
 import { projectPrivateWorkspaceDatasets } from '@/lib/private-workspace'
 import { getPendingNativeDeepLink } from '@/platform/registry'
 import { useBlobResolution, useDatasetManagement, useViewMode, type useRouting } from '../hooks'
@@ -242,6 +244,7 @@ export function useEarthlyCatalogController({
 	const { events: mapContextEvents, eose: mapContextsSettled } = useMapContexts()
 	const { events: groups } = useGroups()
 	const { events: stories, eose: storiesSettled } = useStories()
+	const { events: timeMaps } = useTimeMaps()
 	const { events: sightings } = useSightings()
 	const sightingsRef = useRef<TemporalSighting[]>([])
 	useEffect(() => {
@@ -616,6 +619,7 @@ export function useEarthlyCatalogController({
 		groups,
 		stories,
 		storiesSettled,
+		timeMaps,
 		sightings,
 		sightingsRef,
 		beacons,
@@ -966,13 +970,20 @@ export function useEarthlyCatalogRouteSync({
 
 	const handleGlobalEntitySearchSelect = useCallback(
 		(result: EntitySearchResult) => {
-			if (result.type !== 'place') expandDesktopMargin()
+			if (result.type !== 'place' && result.type !== 'timemap') expandDesktopMargin()
 			switch (result.type) {
 				case 'dataset': {
 					const dataset = result.entity as GeoDataset
 					addDatasetToMapStack(dataset, 'manual')
 					handleInspectDatasetWithModeSwitch(dataset)
 					zoomToDataset(dataset)
+					break
+				}
+				case 'timemap': {
+					const timeMap = result.entity as TimeMap
+					if (timeMap.pubkey && timeMap.dTag) {
+						navigateToRoute(`/timemap/${encodeTimeMapNaddr(timeMap.pubkey, timeMap.dTag)}`)
+					}
 					break
 				}
 				case 'context':

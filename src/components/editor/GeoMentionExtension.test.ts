@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'bun:test'
+import { nip19 } from 'nostr-tools'
 import { parseFromText, serializeToText } from './GeoMentionExtension'
 import { stringifyStoryViewMarkdownBlock } from '@/lib/map-presentation'
+import { TIME_MAP_KIND } from '@/lib/nostr/kinds'
 
 const NADDR = `naddr1${'x'.repeat(80)}`
+const TIME_MAP_NADDR = nip19.naddrEncode({
+	kind: TIME_MAP_KIND,
+	pubkey: 'a'.repeat(64),
+	identifier: 'cuba-crisis-2026',
+})
 
 describe('GeoMentionExtension spatial reference round-trips', () => {
 	it('decodes and re-encodes arbitrary feature ids', () => {
@@ -19,6 +26,24 @@ describe('GeoMentionExtension spatial reference round-trips', () => {
 		const parsed = parseFromText(input)
 		const mentions = parsed.content?.[0]?.content?.filter((node) => node.type === 'geoMention')
 		expect(mentions?.map((mention) => mention.attrs?.referenceType)).toEqual(['coordinate', 'osm'])
+		expect(serializeToText(parsed)).toBe(input)
+	})
+
+	it('round-trips Time Map #at= and #step= mentions without percent-encoding temporal keys', () => {
+		const input = `Track nostr:${TIME_MAP_NADDR}#at=2026-12-27T14:00Z and nostr:${TIME_MAP_NADDR}#step=day-14.`
+		const parsed = parseFromText(input)
+		const mentions = parsed.content?.[0]?.content?.filter((node) => node.type === 'geoMention')
+		expect(mentions).toHaveLength(2)
+		expect(mentions?.[0]?.attrs).toMatchObject({
+			address: `${TIME_MAP_NADDR}#at=2026-12-27T14:00Z`,
+			featureId: null,
+			referenceType: 'dataset',
+		})
+		expect(mentions?.[1]?.attrs).toMatchObject({
+			address: `${TIME_MAP_NADDR}#step=day-14`,
+			featureId: null,
+			referenceType: 'dataset',
+		})
 		expect(serializeToText(parsed)).toBe(input)
 	})
 })

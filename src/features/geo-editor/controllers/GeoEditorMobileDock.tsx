@@ -1,5 +1,6 @@
 import {
 	BookOpen,
+	Clock,
 	Database,
 	Eye,
 	Globe,
@@ -33,6 +34,7 @@ export interface GeoEditorMobileDockProps {
 	onShowMobileBrowse: () => void
 	onStartCreate: (create: () => void) => void
 	onStartNewDataset: () => void
+	onCreateTimeMap?: () => void
 	onCreateContext: () => void
 	onCreateStory: () => void
 	onCreateSighting: () => void
@@ -55,6 +57,7 @@ export function GeoEditorMobileDock({
 	onShowMobileBrowse,
 	onStartCreate,
 	onStartNewDataset,
+	onCreateTimeMap,
 	onCreateContext,
 	onCreateStory,
 	onCreateSighting,
@@ -127,6 +130,17 @@ export function GeoEditorMobileDock({
 							</span>
 						</span>
 					</DropdownMenuItem>
+					{onCreateTimeMap ? (
+						<DropdownMenuItem aria-label="Time Map" onSelect={() => onStartCreate(onCreateTimeMap)}>
+							<Clock className="size-5" />
+							<span className="min-w-0">
+								<span className="block text-base font-medium">Time Map</span>
+								<span className="block text-xs text-muted-foreground">
+									Track how a place changes over time
+								</span>
+							</span>
+						</DropdownMenuItem>
+					) : null}
 					<DropdownMenuItem aria-label="Atlas" onSelect={() => onStartCreate(onCreateContext)}>
 						<Globe className="size-5" />
 						<span className="min-w-0">

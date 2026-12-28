@@ -39,6 +39,7 @@ import { ShoutboxPanel } from './optionalSurfaces.tsx'
 import { GeoDatasetsPanelContent } from './GeoDatasetsPanel'
 import { EmbeddedListPanelContext } from './entity-list'
 import { StoriesPanelContent } from './StoriesPanel'
+import { TimeMapsPanel } from './TimeMapsPanel'
 import { SightingsPanelContent } from './SightingsPanel'
 import { BeaconsPanelContent } from './BeaconsPanel'
 import { UserProfilePanel } from './optionalSurfaces.tsx'
@@ -95,6 +96,7 @@ type WorkViewMode =
 	| 'drafts'
 	| 'map-stack'
 	| 'datasets'
+	| 'timemaps'
 	| 'contexts'
 	| 'field-sessions'
 	| 'private-groups'
@@ -108,6 +110,7 @@ const WORK_VIEW_MODES: WorkViewMode[] = [
 	'drafts',
 	'map-stack',
 	'datasets',
+	'timemaps',
 	'contexts',
 	'field-sessions',
 	'private-groups',
@@ -122,6 +125,7 @@ const WORK_VIEW_LABELS: Record<WorkViewMode, string> = {
 	drafts: 'Local drafts',
 	'map-stack': 'Shelf',
 	datasets: 'Maps',
+	timemaps: 'Time Maps',
 	contexts: 'Atlases',
 	'field-sessions': 'Nearby',
 	'private-groups': 'Circles',
@@ -141,7 +145,9 @@ function isMetaMode(mode: SidebarContentMode): mode is MetaViewMode {
 
 function workContentContainerClassName(mode: WorkViewMode, split = false): string {
 	// ListPanel owns scrolling; a second stable gutter leaves a blank strip beside it.
-	const ownsScroll = ['datasets', 'contexts', 'stories', 'sightings', 'beacons'].includes(mode)
+	const ownsScroll = ['datasets', 'timemaps', 'contexts', 'stories', 'sightings', 'beacons'].includes(
+		mode,
+	)
 	return cn(
 		'h-full min-h-0 min-w-0',
 		ownsScroll ? 'overflow-hidden' : 'overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable]',
@@ -1343,6 +1349,13 @@ export function AppSidebar({
 				)
 			case 'datasets':
 				return <GeoDatasetsPanelContent mode="datasets" {...datasetsPanelProps} />
+			case 'timemaps':
+				return (
+					<TimeMapsPanel
+						currentUserPubkey={currentUserPubkey}
+						showCreateAction={!browseKind}
+					/>
+				)
 			case 'contexts':
 				return <GeoDatasetsPanelContent mode="contexts" {...datasetsPanelProps} />
 			case 'field-sessions':
@@ -1564,10 +1577,13 @@ export function AppSidebar({
 	// hidden editor autosaving the same draft as the visible mobile sheet.
 	const renderEntityContent = () =>
 		isMobile ? null : <GeoEditorInfoPanelContent {...editorPanelProps} />
-	const handleBrowseCreate = (kind: 'maps' | 'stories' | 'atlases' | 'sightings') => {
+	const handleBrowseCreate = (kind: 'maps' | 'timemaps' | 'stories' | 'atlases' | 'sightings') => {
 		switch (kind) {
 			case 'maps':
 				handleStartNewDataset?.()
+				break
+			case 'timemaps':
+				navigateToRoute('/timemap/new/edit')
 				break
 			case 'stories':
 				handleCreateStory()

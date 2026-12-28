@@ -13,6 +13,7 @@ import type { FeatureCollection } from 'geojson'
 import {
 	BookOpen,
 	ArrowLeft,
+	Clock,
 	CloudUpload,
 	Compass,
 	Database,
@@ -45,6 +46,8 @@ import { MapStackPanel } from '@/components/MapStackPanel'
 import { SightingsPanelContent, type SightingsPanelProps } from '@/components/SightingsPanel'
 import { BeaconsPanelContent, type BeaconsPanelProps } from '@/components/BeaconsPanel'
 import { StoriesPanelContent, type StoriesPanelProps } from '@/components/StoriesPanel'
+import { TimeMapsPanel } from '@/components/TimeMapsPanel'
+import { encodeTimeMapNaddr } from '@/features/time-map/useTimeMapData'
 import { UserProfilePanel } from '../../../components/optionalSurfaces.tsx'
 import { ShoutboxPanel } from '../../../components/optionalSurfaces.tsx'
 import { PrivateGroupsPanel } from '../../../components/optionalSurfaces.tsx'
@@ -133,6 +136,7 @@ import {
 export type MobilePanelTab =
 	| 'drafts'
 	| 'datasets'
+	| 'timemaps'
 	| 'map-stack'
 	| 'contexts'
 	| 'field-sessions'
@@ -314,6 +318,7 @@ const TAB_CONFIG: { id: MobilePanelTab; label: string; icon: typeof Database }[]
 	{ id: 'beacons', label: 'Live positions', icon: Radio },
 	{ id: 'stories', label: 'Stories', icon: BookOpen },
 	{ id: 'datasets', label: 'Maps', icon: Database },
+	{ id: 'timemaps', label: 'Time Maps', icon: Clock },
 	{ id: 'map-stack', label: 'On the map', icon: Layers },
 	{ id: 'contexts', label: 'Atlases', icon: Globe },
 	{ id: 'field-sessions', label: 'Nearby', icon: RadioTower },
@@ -344,6 +349,7 @@ const SIDEBAR_GROUPS: { label: string; tabs: MobilePanelTab[] }[] = [
 		label: 'Explore',
 		tabs: [
 			'datasets',
+			'timemaps',
 			'map-stack',
 			'contexts',
 			'field-sessions',
@@ -1672,6 +1678,10 @@ export function MobilePanel(props: MobilePanelProps) {
 													onKindChange={(kind) => navigateToRoute(`/browse/${kind}`)}
 													onCreate={(kind) => {
 														if (kind === 'maps') onStartNewDataset?.()
+														if (kind === 'timemaps') {
+															leaveSidebar()
+															navigateToRoute('/timemap/new/edit')
+														}
 														if (kind === 'atlases') onCreateContext?.()
 														if (kind === 'stories') storiesPanelProps?.onCreateStory()
 														if (kind === 'sightings') sightingsPanelProps?.onCreateSighting()
@@ -1851,6 +1861,25 @@ export function MobilePanel(props: MobilePanelProps) {
 															isFocused={isFocused}
 															onExitFocus={onExitFocus}
 															onFilteredDatasetKeysChange={onFilteredDatasetKeysChange}
+														/>
+													) : null}
+
+													{mobilePanelTab === 'timemaps' ? (
+														<TimeMapsPanel
+															currentUserPubkey={currentUserPubkey}
+															showCreateAction={!browseKind}
+															onOpenTimeMap={(timeMap) => {
+																leaveSidebar()
+																if (timeMap.pubkey && timeMap.dTag) {
+																	navigateToRoute(
+																		`/timemap/${encodeTimeMapNaddr(timeMap.pubkey, timeMap.dTag)}`,
+																	)
+																}
+															}}
+															onCreateTimeMap={() => {
+																leaveSidebar()
+																navigateToRoute('/timemap/new/edit')
+															}}
 														/>
 													) : null}
 

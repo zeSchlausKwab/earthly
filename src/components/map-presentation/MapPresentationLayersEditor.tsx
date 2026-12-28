@@ -50,6 +50,7 @@ export function MapPresentationLayersEditor({
 	idPrefix,
 	labels,
 	layerDescription,
+	renderLayerExtra,
 }: {
 	presentation: MapPresentationV1
 	authorization: MapPresentationAuthorization
@@ -58,6 +59,7 @@ export function MapPresentationLayersEditor({
 	idPrefix: string
 	labels: PresentationLayerLabels
 	layerDescription?: (layer: MapPresentationLayerV1, index: number) => ReactNode
+	renderLayerExtra?: (layer: MapPresentationLayerV1, index: number) => ReactNode
 }) {
 	const [selectedSource, setSelectedSource] = useState('')
 	const updateLayer = (index: number, layer: MapPresentationLayerV1) => {
@@ -205,6 +207,8 @@ export function MapPresentationLayersEditor({
 									{labels.unauthorized}
 								</p>
 							)}
+
+							{renderLayerExtra?.(layer, index)}
 
 							<div className="grid gap-3 sm:grid-cols-2">
 								<label className="space-y-1 text-[10px] text-muted-foreground">

@@ -24,7 +24,7 @@ const OSM_PATTERN = /^https?:\/\/(?:www\.)?openstreetmap\.org\/(node|way|relatio
 // Kept intentionally conservative: every canonical serializer emits one of
 // these shapes, and boundaries remain predictable inside Markdown prose.
 const INLINE_REFERENCE_PATTERN =
-	/nostr:naddr1[a-z0-9]+(?:#[a-zA-Z0-9_%~-]+)?|geo:[+-]?(?:\d+(?:\.\d+)?|\.\d+),[+-]?(?:\d+(?:\.\d+)?|\.\d+)|https?:\/\/(?:www\.)?openstreetmap\.org\/(?:node|way|relation)\/\d+\/?/gi
+	/nostr:naddr1[a-z0-9]+(?:#(?:(?:at|step)=[a-zA-Z0-9_%~.:+-]*[a-zA-Z0-9_%~+-]|[a-zA-Z0-9_%~-]+))?|geo:[+-]?(?:\d+(?:\.\d+)?|\.\d+),[+-]?(?:\d+(?:\.\d+)?|\.\d+)|https?:\/\/(?:www\.)?openstreetmap\.org\/(?:node|way|relation)\/\d+\/?/gi
 
 function normalizedNumber(value: number): number {
 	return Object.is(value, -0) ? 0 : value

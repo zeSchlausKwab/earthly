@@ -14,6 +14,7 @@ import type { MobilePanelTab, SidebarViewMode } from './types'
 const ALL_TABS: MobilePanelTab[] = [
 	'drafts',
 	'datasets',
+	'timemaps',
 	'map-stack',
 	'contexts',
 	'field-sessions',
@@ -35,6 +36,7 @@ const ALL_TABS: MobilePanelTab[] = [
 const ALL_VIEWS: SidebarViewMode[] = [
 	'drafts',
 	'datasets',
+	'timemaps',
 	'map-stack',
 	'contexts',
 	'field-sessions',
