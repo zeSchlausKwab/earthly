@@ -10,7 +10,18 @@ import { getOrComputeCachedValue } from 'applesauce-core/helpers/cache'
 import { getTagValue, type KnownEvent, type NostrEvent } from 'applesauce-core/helpers/event'
 import { MAP_CONTEXT_KIND } from '@/lib/nostr/kinds'
 import type { GeoBoundingBox } from '@/lib/nostr/geo-event'
-import { getBbox, getContextRefs, getHashtags, getReferencedAddresses } from '@/lib/nostr/tags'
+import {
+	extractTaxonomy,
+	getBbox,
+	getContextRefs,
+	getHashtags,
+	getLabels,
+	getReferencedAddresses,
+	getRegions,
+	getRoles,
+	getTopics,
+	type EntityTaxonomy,
+} from '@/lib/nostr/tags'
 
 export type MapContextEvent = KnownEvent<typeof MAP_CONTEXT_KIND>
 
@@ -99,6 +110,26 @@ export function getContextRelayHints(event: NostrEvent): string[] {
 
 export function getContextHashtags(event: NostrEvent): string[] {
 	return getHashtags(event)
+}
+
+export function getContextLabels(event: NostrEvent): string[] {
+	return getLabels(event)
+}
+
+export function getContextTopics(event: NostrEvent): string[] {
+	return getTopics(event)
+}
+
+export function getContextRegions(event: NostrEvent): string[] {
+	return getRegions(event)
+}
+
+export function getContextRoles(event: NostrEvent): string[] {
+	return getRoles(event)
+}
+
+export function getContextTaxonomy(event: NostrEvent): EntityTaxonomy {
+	return extractTaxonomy(event)
 }
 
 export function getContextVersion(event: NostrEvent): string | undefined {

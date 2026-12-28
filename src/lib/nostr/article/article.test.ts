@@ -123,4 +123,33 @@ describe('article — SPEC-02 Article cast', () => {
 		const article = new Article(makeArticleEvent(), undefined as never)
 		expect(article.dTag).toBe('story-1')
 	})
+
+	test('round-trips topics, regions, roles, labels, and normalized hashtags through ArticleFactory + Article', async () => {
+		const event = await ArticleFactory.create({ title: 'Cuba Briefing' })
+			.labels(['boundary'])
+			.topics(['geopolitics', 'osint'])
+			.regions(['cu', 've'])
+			.roles(['snapshot'])
+			.hashtags(['#Cuba', 'Caribbean Sea', 'osint'])
+			.sign(async (e) => ({
+				...e,
+				id: 'a'.repeat(64),
+				pubkey: 'b'.repeat(64),
+				sig: 'c'.repeat(128),
+			}))
+
+		const article = new Article(event, undefined as never)
+		expect(article.labels).toEqual(['boundary'])
+		expect(article.topics).toEqual(['geopolitics', 'osint'])
+		expect(article.regions).toEqual(['CU', 'VE'])
+		expect(article.roles).toEqual(['snapshot'])
+		expect(article.hashtags).toEqual(['cuba', 'caribbean-sea'])
+		expect(article.taxonomy).toEqual({
+			categories: ['boundary'],
+			topics: ['geopolitics', 'osint'],
+			regions: ['CU', 'VE'],
+			roles: ['snapshot'],
+			hashtags: ['cuba', 'caribbean-sea'],
+		})
+	})
 })

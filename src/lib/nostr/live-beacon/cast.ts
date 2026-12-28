@@ -19,6 +19,10 @@ import {
 	getLiveBeaconImages,
 	getLiveBeaconLabels,
 	getLiveBeaconReferencedAddresses,
+	getLiveBeaconRegions,
+	getLiveBeaconRoles,
+	getLiveBeaconTaxonomy,
+	getLiveBeaconTopics,
 	isLiveBeacon,
 	type LiveBeaconContent,
 	type LiveBeaconEvent,
@@ -82,6 +86,18 @@ export class LiveBeacon extends EventCast<LiveBeaconEvent> {
 	}
 	get labels() {
 		return getLiveBeaconLabels(this.event)
+	}
+	get topics() {
+		return getLiveBeaconTopics(this.event)
+	}
+	get regions() {
+		return getLiveBeaconRegions(this.event)
+	}
+	get roles() {
+		return getLiveBeaconRoles(this.event)
+	}
+	get taxonomy() {
+		return getLiveBeaconTaxonomy(this.event)
 	}
 	get contextReferences() {
 		return getLiveBeaconContextReferences(this.event)

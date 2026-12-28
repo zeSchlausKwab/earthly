@@ -28,7 +28,10 @@ import {
 	setHashtags,
 	setLabels,
 	setReferencedAddresses,
+	setRegions,
+	setRoles,
 	setSchemaHash,
+	setTopics,
 } from '@/lib/nostr/tags'
 import {
 	DEFAULT_GROUP_CONTENT,
@@ -113,6 +116,18 @@ export class GroupFactory extends EntityFactory<typeof MAP_CONTEXT_KIND> {
 
 	labels(values: string[]): this {
 		return this.modifyPublicTags((tags: string[][]) => setLabels(tags, values))
+	}
+
+	topics(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setTopics(tags, values))
+	}
+
+	regions(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRegions(tags, values))
+	}
+
+	roles(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRoles(tags, values))
 	}
 
 	/** Foreign (`c`) contribution-lane references. */

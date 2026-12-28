@@ -21,6 +21,10 @@ import {
 	getTemporalSightingLabels,
 	getTemporalSightingPrimaryImage,
 	getTemporalSightingReferencedAddresses,
+	getTemporalSightingRegions,
+	getTemporalSightingRoles,
+	getTemporalSightingTaxonomy,
+	getTemporalSightingTopics,
 	isTemporalSighting,
 	type TemporalSightingContent,
 	type TemporalSightingEvent,
@@ -76,6 +80,18 @@ export class TemporalSighting extends EventCast<TemporalSightingEvent> {
 	}
 	get labels() {
 		return getTemporalSightingLabels(this.event)
+	}
+	get topics() {
+		return getTemporalSightingTopics(this.event)
+	}
+	get regions() {
+		return getTemporalSightingRegions(this.event)
+	}
+	get roles() {
+		return getTemporalSightingRoles(this.event)
+	}
+	get taxonomy() {
+		return getTemporalSightingTaxonomy(this.event)
 	}
 	get contextReferences() {
 		return getTemporalSightingContextReferences(this.event)

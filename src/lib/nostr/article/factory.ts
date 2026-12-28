@@ -21,6 +21,9 @@ import {
 	setHashtags,
 	setLabels,
 	setReferencedAddresses,
+	setRegions,
+	setRoles,
+	setTopics,
 } from '@/lib/nostr/tags'
 import {
 	type ArticleContent,
@@ -107,6 +110,18 @@ export class ArticleFactory extends EntityFactory<typeof ARTICLE_KIND> {
 
 	labels(values: string[]): this {
 		return this.modifyPublicTags((tags: string[][]) => setLabels(tags, values))
+	}
+
+	topics(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setTopics(tags, values))
+	}
+
+	regions(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRegions(tags, values))
+	}
+
+	roles(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRoles(tags, values))
 	}
 
 	contextReferences(values: string[]): this {

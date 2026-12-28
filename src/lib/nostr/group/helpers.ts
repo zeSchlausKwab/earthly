@@ -21,7 +21,18 @@ import { parseMapPresentation, type MapPresentationParseResult } from '@/lib/map
 import type { GeoBoundingBox } from '@/lib/nostr/geo-event'
 import { MAP_CONTEXT_KIND } from '@/lib/nostr/kinds'
 import { hasCurrentModelVersion } from '@/lib/nostr/modelVersion'
-import { getBbox, getContextRefs, getHashtags, getReferencedAddresses } from '@/lib/nostr/tags'
+import {
+	extractTaxonomy,
+	getBbox,
+	getContextRefs,
+	getHashtags,
+	getLabels,
+	getReferencedAddresses,
+	getRegions,
+	getRoles,
+	getTopics,
+	type EntityTaxonomy,
+} from '@/lib/nostr/tags'
 
 export type GroupEvent = KnownEvent<typeof MAP_CONTEXT_KIND>
 
@@ -136,6 +147,26 @@ export function getGroupBoundingBox(event: NostrEvent): GeoBoundingBox | undefin
 
 export function getGroupHashtags(event: NostrEvent): string[] {
 	return getHashtags(event)
+}
+
+export function getGroupLabels(event: NostrEvent): string[] {
+	return getLabels(event)
+}
+
+export function getGroupTopics(event: NostrEvent): string[] {
+	return getTopics(event)
+}
+
+export function getGroupRegions(event: NostrEvent): string[] {
+	return getRegions(event)
+}
+
+export function getGroupRoles(event: NostrEvent): string[] {
+	return getRoles(event)
+}
+
+export function getGroupTaxonomy(event: NostrEvent): EntityTaxonomy {
+	return extractTaxonomy(event)
 }
 
 /** Foreign (`c`) contribution-lane references attached to this Group. */

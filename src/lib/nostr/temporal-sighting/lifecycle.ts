@@ -70,6 +70,16 @@ export interface SightingPublishOptions {
 	 * existing tags untouched on edit; pass [] to strip.
 	 */
 	images?: MediaAttachment[]
+	/** Optional freeform `#t` hashtags (normalized via `tags.ts`). Undefined leaves existing untouched on edit. */
+	hashtags?: string[]
+	/** Optional `earthly` feature-category labels. Undefined leaves existing untouched on edit. */
+	labels?: string[]
+	/** Optional `earthly:topic` domain facets. Undefined leaves existing untouched on edit. */
+	topics?: string[]
+	/** Optional `ISO-3166-1` country/region codes. Undefined leaves existing untouched on edit. */
+	regions?: string[]
+	/** Optional `earthly:role` catalog roles. Undefined leaves existing untouched on edit. */
+	roles?: string[]
 }
 
 /**
@@ -112,7 +122,8 @@ export async function publishSighting(
 	options: SightingPublishOptions,
 	signer: SignerLike,
 ): Promise<NostrEvent> {
-	const { content, expiration, groupCoords, images } = options
+	const { content, expiration, groupCoords, images, hashtags, labels, topics, regions, roles } =
+		options
 
 	let factory = TemporalSightingFactory.create(content)
 		.bbox(deriveBbox(content))
@@ -120,6 +131,11 @@ export async function publishSighting(
 		.expiration(expiration)
 		.contextReferences(groupCoords ?? [])
 	if (images !== undefined) factory = factory.images(images)
+	if (labels !== undefined) factory = factory.labels(labels)
+	if (topics !== undefined) factory = factory.topics(topics)
+	if (regions !== undefined) factory = factory.regions(regions)
+	if (roles !== undefined) factory = factory.roles(roles)
+	if (hashtags !== undefined) factory = factory.hashtags(hashtags)
 	const signed = await factory.sign(signer)
 
 	await publish(signed, { routing: 'outbox' })
@@ -136,7 +152,8 @@ export async function editSighting(
 	options: SightingPublishOptions,
 	signer: SignerLike,
 ): Promise<NostrEvent> {
-	const { content, expiration, groupCoords, images } = options
+	const { content, expiration, groupCoords, images, hashtags, labels, topics, regions, roles } =
+		options
 
 	if (!isTemporalSighting(existingEvent)) throw new Error('Event is not a Temporal Sighting')
 	let factory = TemporalSightingFactory.modify(existingEvent)
@@ -146,6 +163,14 @@ export async function editSighting(
 		.expiration(expiration)
 		.contextReferences(groupCoords ?? [])
 	if (images !== undefined) factory = factory.images(images)
+	// When hashtags are being replaced on an edit, clear prior `t` tags first so
+	// promoting a prior hashtag into a controlled `l` axis does not trip TAX-01.
+	if (hashtags !== undefined) factory = factory.hashtags([])
+	if (labels !== undefined) factory = factory.labels(labels)
+	if (topics !== undefined) factory = factory.topics(topics)
+	if (regions !== undefined) factory = factory.regions(regions)
+	if (roles !== undefined) factory = factory.roles(roles)
+	if (hashtags !== undefined) factory = factory.hashtags(hashtags)
 	const signed = await factory.sign(signer)
 
 	await publish(signed, { routing: 'outbox' })

@@ -19,6 +19,10 @@ import {
 	getArticleId,
 	getArticleLabels,
 	getArticleReferencedAddresses,
+	getArticleRegions,
+	getArticleRoles,
+	getArticleTaxonomy,
+	getArticleTopics,
 	isArticle,
 } from './helpers'
 
@@ -65,6 +69,18 @@ export class Article extends EventCast<ArticleEvent> {
 	}
 	get labels() {
 		return getArticleLabels(this.event)
+	}
+	get topics() {
+		return getArticleTopics(this.event)
+	}
+	get regions() {
+		return getArticleRegions(this.event)
+	}
+	get roles() {
+		return getArticleRoles(this.event)
+	}
+	get taxonomy() {
+		return getArticleTaxonomy(this.event)
 	}
 	get contextReferences() {
 		return getArticleContextReferences(this.event)

@@ -16,6 +16,7 @@ import { LIVE_BEACON_KIND } from '@/lib/nostr/kinds'
 import { hasCurrentModelVersion } from '@/lib/nostr/modelVersion'
 import type { MediaAttachment } from 'applesauce-common/helpers/file-metadata'
 import {
+	extractTaxonomy,
 	getBbox,
 	getContextRefs,
 	getGeohash,
@@ -23,6 +24,10 @@ import {
 	getImages,
 	getLabels,
 	getReferencedAddresses,
+	getRegions,
+	getRoles,
+	getTopics,
+	type EntityTaxonomy,
 } from '@/lib/nostr/tags'
 
 export { LIVE_BEACON_KIND }
@@ -97,6 +102,22 @@ export function getLiveBeaconHashtags(event: NostrEvent): string[] {
 
 export function getLiveBeaconLabels(event: NostrEvent): string[] {
 	return getLabels(event)
+}
+
+export function getLiveBeaconTopics(event: NostrEvent): string[] {
+	return getTopics(event)
+}
+
+export function getLiveBeaconRegions(event: NostrEvent): string[] {
+	return getRegions(event)
+}
+
+export function getLiveBeaconRoles(event: NostrEvent): string[] {
+	return getRoles(event)
+}
+
+export function getLiveBeaconTaxonomy(event: NostrEvent): EntityTaxonomy {
+	return extractTaxonomy(event)
 }
 
 export function getLiveBeaconContextReferences(event: NostrEvent): string[] {

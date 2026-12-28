@@ -28,9 +28,15 @@ import {
 	getFeatureCollection,
 	getGeohash,
 	getHashtags,
+	getLabels,
+	getRegions,
 	getRelayHints,
+	getRoles,
+	getTaxonomy,
+	getTopics,
 	getVersion,
 	isGeoDataset,
+	isSnapshotDataset,
 	type GeoDatasetEvent,
 } from './helpers'
 
@@ -93,6 +99,24 @@ export class GeoDataset extends EventCast<GeoDatasetEvent> {
 	}
 	get hashtags() {
 		return getHashtags(this.event)
+	}
+	get labels() {
+		return getLabels(this.event)
+	}
+	get topics() {
+		return getTopics(this.event)
+	}
+	get regions() {
+		return getRegions(this.event)
+	}
+	get roles() {
+		return getRoles(this.event)
+	}
+	get taxonomy() {
+		return getTaxonomy(this.event)
+	}
+	get isSnapshot() {
+		return isSnapshotDataset(this.event)
 	}
 	get collectionReferences() {
 		return getCollectionReferences(this.event)

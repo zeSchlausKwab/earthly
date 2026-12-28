@@ -12,7 +12,15 @@
  *     await GeoDatasetFactory.create(fc).as(signer).hashtags(['nature']).sign()
  */
 
-import { geohashPrefixes, setImages } from '../tags'
+import {
+	geohashPrefixes,
+	setHashtags,
+	setImages,
+	setLabels,
+	setRegions,
+	setRoles,
+	setTopics,
+} from '../tags'
 import { blankEventTemplate, EventFactory, toEventTemplate } from 'applesauce-core/factories'
 import type { FeatureCollection } from 'geojson'
 import { generateShortDTag } from '@/lib/nostr/dTag'
@@ -173,12 +181,29 @@ export class GeoDatasetFactory extends EventFactory<typeof GEO_EVENT_KIND> {
 		})
 	}
 
-	/** Replace all `t` (hashtag) tags. */
+	/** Replace all `t` (hashtag) tags via the shared `tags.ts` seam. */
 	hashtags(values: string[]): this {
-		return this.modifyPublicTags((tags: string[][]) => [
-			...tags.filter((t) => t[0] !== 't'),
-			...values.map((value) => ['t', value]),
-		])
+		return this.modifyPublicTags((tags: string[][]) => setHashtags(tags, values))
+	}
+
+	/** Replace `earthly` NIP-32 feature-category labels. */
+	labels(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setLabels(tags, values))
+	}
+
+	/** Replace `earthly:topic` NIP-32 domain/topic facets. */
+	topics(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setTopics(tags, values))
+	}
+
+	/** Replace `ISO-3166-1` NIP-32 country/region facets. */
+	regions(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRegions(tags, values))
+	}
+
+	/** Replace `earthly:role` NIP-32 catalog role labels (e.g. `snapshot`). */
+	roles(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRoles(tags, values))
 	}
 
 	/** Replace all `c` (context) reference tags. */

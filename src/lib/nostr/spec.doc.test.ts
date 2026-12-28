@@ -21,7 +21,15 @@
 
 import { describe, expect, it } from 'bun:test'
 import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
-import { EARTHLY_LABEL_NAMESPACE, FEATURE_CATEGORY_VOCAB } from '@/lib/nostr/tags'
+import {
+	EARTHLY_LABEL_NAMESPACE,
+	EARTHLY_ROLE_NAMESPACE,
+	EARTHLY_ROLE_VOCAB,
+	EARTHLY_TOPIC_NAMESPACE,
+	EARTHLY_TOPIC_VOCAB,
+	FEATURE_CATEGORY_VOCAB,
+	ISO_COUNTRY_NAMESPACE,
+} from '@/lib/nostr/tags'
 
 const SPEC = await Bun.file('SPEC.md').text()
 
@@ -72,6 +80,23 @@ describe('SPEC.md v2 doc-assertion (SPEC-01)', () => {
 		for (const value of FEATURE_CATEGORY_VOCAB) {
 			expect(specHas(value)).toBe(true)
 		}
+	})
+
+	it('documents the hybrid NIP-32 namespaces, topic/role vocabularies, and #t normalization (§7 & §18)', () => {
+		expect(specHas(EARTHLY_TOPIC_NAMESPACE)).toBe(true)
+		for (const topic of EARTHLY_TOPIC_VOCAB) {
+			expect(specHas(topic)).toBe(true)
+		}
+		expect(specHas(ISO_COUNTRY_NAMESPACE)).toBe(true)
+		expect(specHas(EARTHLY_ROLE_NAMESPACE)).toBe(true)
+		for (const role of EARTHLY_ROLE_VOCAB) {
+			expect(specHas(role)).toBe(true)
+		}
+		expect(specHas('normalizeHashtag')).toBe(true)
+		expect(specHas('48')).toBe(true)
+		expect(specHas('earthly:topic/geopolitics')).toBe(true)
+		expect(specHas('ISO-3166-1/CU')).toBe(true)
+		expect(specHas('earthly:role/snapshot')).toBe(true)
 	})
 
 	it('documents the schema governance dialect (draft-2020-12, no $data, no external $ref)', () => {

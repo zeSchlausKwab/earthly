@@ -15,12 +15,17 @@ import type { GeoBoundingBox } from '@/lib/nostr/geo-event'
 import { ARTICLE_KIND } from '@/lib/nostr/kinds'
 import { hasCurrentModelVersion } from '@/lib/nostr/modelVersion'
 import {
+	extractTaxonomy,
 	getBbox,
 	getContextRefs,
 	getGeohash,
 	getHashtags,
 	getLabels,
 	getReferencedAddresses,
+	getRegions,
+	getRoles,
+	getTopics,
+	type EntityTaxonomy,
 } from '@/lib/nostr/tags'
 
 export { ARTICLE_KIND }
@@ -104,6 +109,22 @@ export function getArticleHashtags(event: NostrEvent): string[] {
 
 export function getArticleLabels(event: NostrEvent): string[] {
 	return getLabels(event)
+}
+
+export function getArticleTopics(event: NostrEvent): string[] {
+	return getTopics(event)
+}
+
+export function getArticleRegions(event: NostrEvent): string[] {
+	return getRegions(event)
+}
+
+export function getArticleRoles(event: NostrEvent): string[] {
+	return getRoles(event)
+}
+
+export function getArticleTaxonomy(event: NostrEvent): EntityTaxonomy {
+	return extractTaxonomy(event)
 }
 
 export function getArticleContextReferences(event: NostrEvent): string[] {

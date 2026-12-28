@@ -14,10 +14,17 @@ import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
 import { normalizeRenderableFeatureCollection } from '@/lib/geo/normalizeGeoJSON'
 import { extractNip30EmojiTags, type CustomSymbolEntry } from '@/lib/geo/symbolPacks'
 import {
+	extractTaxonomy,
 	getBbox,
 	getContextRefs,
 	getGeohash as getGeohashShared,
 	getHashtags as getHashtagsShared,
+	getLabels as getLabelsShared,
+	getRegions as getRegionsShared,
+	getRoles as getRolesShared,
+	getTopics as getTopicsShared,
+	isSnapshotDataset as isSnapshotDatasetShared,
+	type EntityTaxonomy,
 } from '@/lib/nostr/tags'
 
 export type GeoDatasetEvent = KnownEvent<typeof GEO_EVENT_KIND>
@@ -93,6 +100,30 @@ export function getVersion(event: NostrEvent): string | undefined {
 
 export function getHashtags(event: NostrEvent): string[] {
 	return getHashtagsShared(event)
+}
+
+export function getLabels(event: NostrEvent): string[] {
+	return getLabelsShared(event)
+}
+
+export function getTopics(event: NostrEvent): string[] {
+	return getTopicsShared(event)
+}
+
+export function getRegions(event: NostrEvent): string[] {
+	return getRegionsShared(event)
+}
+
+export function getRoles(event: NostrEvent): string[] {
+	return getRolesShared(event)
+}
+
+export function getTaxonomy(event: NostrEvent): EntityTaxonomy {
+	return extractTaxonomy(event)
+}
+
+export function isSnapshotDataset(event: NostrEvent): boolean {
+	return isSnapshotDatasetShared(event)
 }
 
 export function getCollectionReferences(event: NostrEvent): string[] {

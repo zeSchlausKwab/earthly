@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { FeatureCollection } from 'geojson'
 import { EARTHLY_SYMBOLS_PROPERTY } from '@/lib/geo/symbolPacks'
+import { GeoDataset } from './cast'
 import { getDatasetEmojiSymbols, type GeoDatasetEvent } from './helpers'
 import { GeoDatasetFactory } from './factory'
 import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
@@ -132,5 +133,36 @@ describe('GeoDatasetFactory.update', () => {
 		expect(replaced.tags.filter((tag) => tag[0] === 'emoji')).toEqual([
 			['emoji', 'flag_post', 'https://blossom.example/flag.svg'],
 		])
+	})
+
+	test('wires labels, topics, regions, roles, and normalized hashtags through the shared tags.ts seam', async () => {
+		const created = await GeoDatasetFactory.create(featureCollection)
+			.labels(['infrastructure'])
+			.topics(['geopolitics', 'energy'])
+			.regions(['cu', 'us'])
+			.roles(['snapshot'])
+			.hashtags(['#Cuba', 'Energy Grid', 'geopolitics', 'cu'])
+
+		const signedEvent = {
+			...created,
+			id: '1'.repeat(64),
+			pubkey: '2'.repeat(64),
+			sig: '3'.repeat(128),
+		} satisfies GeoDatasetEvent
+
+		const dataset = new GeoDataset(signedEvent, undefined as never)
+		expect(dataset.labels).toEqual(['infrastructure'])
+		expect(dataset.topics).toEqual(['geopolitics', 'energy'])
+		expect(dataset.regions).toEqual(['CU', 'US'])
+		expect(dataset.roles).toEqual(['snapshot'])
+		expect(dataset.hashtags).toEqual(['cuba', 'energy-grid'])
+		expect(dataset.isSnapshot).toBe(true)
+		expect(dataset.taxonomy).toEqual({
+			categories: ['infrastructure'],
+			topics: ['geopolitics', 'energy'],
+			regions: ['CU', 'US'],
+			roles: ['snapshot'],
+			hashtags: ['cuba', 'energy-grid'],
+		})
 	})
 })

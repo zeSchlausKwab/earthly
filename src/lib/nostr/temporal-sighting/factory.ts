@@ -22,6 +22,9 @@ import {
 	setImages,
 	setLabels,
 	setReferencedAddresses,
+	setRegions,
+	setRoles,
+	setTopics,
 } from '@/lib/nostr/tags'
 import {
 	DEFAULT_TEMPORAL_SIGHTING_CONTENT,
@@ -99,6 +102,18 @@ export class TemporalSightingFactory extends EntityFactory<typeof TEMPORAL_SIGHT
 
 	labels(values: string[]): this {
 		return this.modifyPublicTags((tags: string[][]) => setLabels(tags, values))
+	}
+
+	topics(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setTopics(tags, values))
+	}
+
+	regions(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRegions(tags, values))
+	}
+
+	roles(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRoles(tags, values))
 	}
 
 	contextReferences(values: string[]): this {

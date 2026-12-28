@@ -418,26 +418,32 @@ v2 makes the discovery/attachment axes **disjoint** — each lane has one job an
 |-----|------|------|--------------|
 | `bbox` | spatial | Bounding box `[w,s,e,n]`. | — |
 | `g` | spatial | Geohash of centroid, multi-precision (one tag per prefix 1–N, see §1.2). | — |
-| `L` / `l` | **controlled vocabulary** | NIP-32 labels: enforceable, queryable categories. | — |
-| `t` | **freeform discovery** | User hashtags. Open set, never enforced. | A value governed by an `l` label MUST NOT also appear as a `t`. |
+| `L` / `l` | **controlled vocabulary** | NIP-32 structured facets across explicit namespaces (`earthly`, `earthly:topic`, `ISO-3166-1`, `earthly:role`). | — |
+| `t` | **freeform discovery** | Normalized lowercase kebab-case user hashtags. Open set, never enforced. | A value governed by a controlled `l` label MUST NOT also appear as a `t`. |
 | `c` | **entity attach** | Coordinate (`<kind>:<pubkey>:<d>`) attaching one entity to a Group. | — |
 | `a` | curated reference | Coordinate pin (author-controlled, mirrored from inline naddr). | — |
 
 **The three-way split is the heart of v2's taxonomy.** `L`/`l` (controlled, enforceable) · `t` (freeform, discovery) · `c` (entity-backed attach) are **disjoint axes** — they never overlap. This replaces v1's `t`-tag carrying both freeform hashtags and pseudo-taxonomy.
 
-### 7.1 NIP-32 `L`/`l` controlled labels
+### 7.1 NIP-32 `L`/`l` controlled labels (multi-axis hybrid facets)
 
-Controlled labels are emitted as a paired set — exactly one `["L", "earthly"]` namespace marker plus one `["l", <value>, "earthly"]` per value (`setLabels` in `tags.ts:167`; `getLabels` in `tags.ts:188`). An `l` is never published without its matching `L`.
+Controlled labels are emitted as namespace-scoped paired sets — one `["L", <namespace>]` namespace marker plus one `["l", <value>, <namespace>]` per unique value (`setScopedLabels` / `getScopedLabels` in `src/lib/nostr/tags.ts`). Writing one namespace MUST NOT clobber `L`/`l` pairs belonging to other namespaces. An `l` is never published without its matching `L`.
 
-- **Namespace = flat `earthly`** (`EARTHLY_LABEL_NAMESPACE`, `tags.ts:137`). This is a **deliberate tradeoff** (D-06): a flat `earthly` namespace is simpler than a reverse-DNS scheme (`org.earthly.category`) at the cost of cross-app collision-resistance. Reverse-DNS namespacing was considered and explicitly rejected for v1.2 — the owner accepts the lower collision-resistance for the simpler scheme. Revisit only if a second controlled axis is introduced.
+| Namespace (`L` tag) | Mark on `l` tag | Constant & Controlled Values / Format | Role |
+|---|---|---|---|
+| `earthly` *(existing)* | `earthly` | `EARTHLY_LABEL_NAMESPACE` / `FEATURE_CATEGORY_VOCAB`: `natural`, `infrastructure`, `amenity`, `route`, `boundary` | Feature-category axis (unchanged, backward-compatible via `getLabels` / `setLabels`). |
+| `earthly:topic` | `earthly:topic` | `EARTHLY_TOPIC_NAMESPACE` / `EARTHLY_TOPIC_VOCAB`: `geopolitics`, `conflict`, `history`, `osint`, `energy`, `maritime`, `infrastructure`, `transit`, `urban`, `nature`, `environment`, `economy`, `climate`, `culture` | Primary domain/topic facet across Maps, Stories, Atlases, Sightings, Time Maps (`getTopics` / `setTopics`). |
+| `ISO-3166-1` *(optional)* | `ISO-3166-1` | `ISO_COUNTRY_NAMESPACE`: uppercase ISO-3166-1 alpha-2 country codes (e.g. `CU`, `US`, `VE`, `DE`) | Standardized country/region facet (direct NIP-32 precedent; `getRegions` / `setRegions`). |
+| `earthly:role` *(optional)* | `earthly:role` | `EARTHLY_ROLE_NAMESPACE` / `EARTHLY_ROLE_VOCAB`: `snapshot` | Catalog organization — lets Browse/Explore collapse component `37515` Time Map snapshots under their parent Time Map by default (`getRoles` / `setRoles` / `isSnapshotDataset`). |
 
-- **Starter vocabulary** (`FEATURE_CATEGORY_VOCAB`, `tags.ts:140`, axis = feature category, D-07):
-  `natural` · `infrastructure` · `amenity` · `route` · `boundary`.
-  A schema-Group (§3.2 `governance: schema`) can later enforce that attachments carry an allowed `l` value from this set. The vocabulary is intentionally small and concrete (enough to test the enforce path in Phase 9), not a guessed full taxonomy.
+- **Flat `earthly` base namespace** (`EARTHLY_LABEL_NAMESPACE`, D-06): the feature-category axis retains the flat `earthly` namespace as a **deliberate tradeoff** over reverse-DNS (`org.earthly.category`) — simpler wire tags at lower cross-app collision-resistance — while additional Earthly-specific axes use colon-scoped sub-namespaces (`earthly:topic`, `earthly:role`) alongside standard NIP-32 namespaces (`ISO-3166-1`).
+- **Starter feature-category vocabulary** (`FEATURE_CATEGORY_VOCAB`, D-07): `natural` · `infrastructure` · `amenity` · `route` · `boundary`. A schema-Group (§3.2 `governance: schema`) can enforce that attachments carry an allowed `l` value from this set.
+- **Unified extraction:** `extractTaxonomy(event)` projects all four controlled axes plus freeform hashtags into `{ categories, topics, regions, roles, hashtags }`.
 
-### 7.2 `t` / `l` disjointness enforcement
+### 7.2 `#t` normalization & `t` / `l` disjointness enforcement
 
-The disjointness rule is enforced at write time, not merely documented: `setLabels` **throws** if a requested label value already exists as a freeform `t` hashtag (`tags.ts:167-185`), and `setHashtags` **strips** any value already governed by an `l` label (`tags.ts:110-114`). The two lanes can never overlap — `L`/`l` = controlled/enforceable; `t` = freeform discovery; `c` = entity-backed attach.
+- **`#t` Freeform Normalization (`normalizeHashtag` in `src/lib/nostr/tags.ts`):** trim → strip leading `#` → lowercase → collapse whitespace, underscores, and repeated punctuation to a single `-` → strip leading/trailing `-` → cap at 48 characters (re-stripping any trailing `-`) → return `null` if empty.
+- **TAX-01 write-time disjointness:** `setScopedLabels` (and `setLabels`, `setTopics`, `setRegions`, `setRoles`) **throws** if a requested label value already exists as a freeform `t` hashtag (case-insensitive), and `setHashtags` normalizes, deduplicates preserving first-seen order, drops empty values, and **strips** any value already governed by a controlled `l` label across all controlled namespaces (`earthly`, `earthly:topic`, `ISO-3166-1`, `earthly:role`). The two lanes can never overlap — `L`/`l` = controlled/enforceable; `t` = freeform discovery; `c` = entity-backed attach.
 
 ### 7.3 Media attachments (NIP-92 `imeta`)
 
@@ -621,6 +627,11 @@ field: spatial constraints (`bbox:`, `point:`, `rel:intersects|contains|within`,
 - **Design + full token table:** `docs/GEO_SEARCH_REWRITE.md` §4.
 - **Capability discovery:** `GET /earthly-search` on the relay host returns
   `{version, extensions[]}`; clients strip extension tokens for relays without it.
+- **Hybrid NIP-32 `label:` facets (§7.1):** `label:` accepts both bare legacy values
+  (`label:natural`) and namespaced `<namespace>/<value>` tokens
+  (`label:earthly:topic/geopolitics`, `label:ISO-3166-1/CU`, `label:earthly:role/snapshot`).
+  Relay indexing stores both the bare `tag[1]` and namespaced `<tag[2]>/<tag[1]>` forms when
+  an `l` tag carries a namespace mark.
 - **Viewport lane:** automated map queries use plain NIP-01 `#g` filters against the
   multi-precision `g` tags (§1.2), not the search grammar.
 

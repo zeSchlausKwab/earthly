@@ -181,6 +181,30 @@ describe('group — GROUP-01 content + coordinate views', () => {
 		const group = new Group(event, undefined as never)
 		expect(group.group.governance).toBe('schema')
 	})
+
+	test('GroupFactory + Group cast round-trip topics, regions, roles, labels, and normalized hashtags', async () => {
+		const event = await GroupFactory.create({ name: 'Atlas', governance: 'open' })
+			.labels(['route'])
+			.topics(['maritime', 'economy'])
+			.regions(['de', 'us'])
+			.roles(['snapshot'])
+			.hashtags(['#Shipping Lanes', 'maritime'])
+			.sign(bareSign)
+
+		const group = new Group(event, undefined as never)
+		expect(group.labels).toEqual(['route'])
+		expect(group.topics).toEqual(['maritime', 'economy'])
+		expect(group.regions).toEqual(['DE', 'US'])
+		expect(group.roles).toEqual(['snapshot'])
+		expect(group.hashtags).toEqual(['shipping-lanes'])
+		expect(group.taxonomy).toEqual({
+			categories: ['route'],
+			topics: ['maritime', 'economy'],
+			regions: ['DE', 'US'],
+			roles: ['snapshot'],
+			hashtags: ['shipping-lanes'],
+		})
+	})
 })
 
 describe('group — useGroups defensive-skip contract (SPEC-03)', () => {
@@ -198,7 +222,7 @@ describe('group — useGroups defensive-skip contract (SPEC-03)', () => {
 		const cast = batch.filter(isGroup).map((e) => new Group(e, undefined as never))
 
 		expect(cast).toHaveLength(1)
-		expect(cast[0].group.name).toBe('Live')
+		expect(cast[0]?.group.name).toBe('Live')
 	})
 
 	test('casting a legacy 37518 event WITHOUT the isGroup filter throws (guard is load-bearing)', () => {

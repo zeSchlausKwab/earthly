@@ -9,10 +9,15 @@ import {
 	getContextCoordinate,
 	getContextHashtags,
 	getContextId,
+	getContextLabels,
 	getContextRelayHints,
 	getContextReferencedAddresses,
 	getContextReferencesOnContext,
+	getContextRegions,
+	getContextRoles,
 	getContextSchemaHash,
+	getContextTaxonomy,
+	getContextTopics,
 	getContextVersion,
 	getMapContextContent,
 	getParentContextCoordinate,
@@ -68,6 +73,21 @@ export class MapContext extends EventCast<MapContextEvent> {
 	}
 	get hashtags() {
 		return getContextHashtags(this.event)
+	}
+	get labels() {
+		return getContextLabels(this.event)
+	}
+	get topics() {
+		return getContextTopics(this.event)
+	}
+	get regions() {
+		return getContextRegions(this.event)
+	}
+	get roles() {
+		return getContextRoles(this.event)
+	}
+	get taxonomy() {
+		return getContextTaxonomy(this.event)
 	}
 	get version() {
 		return getContextVersion(this.event)

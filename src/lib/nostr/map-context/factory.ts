@@ -17,6 +17,7 @@ import type { NostrEvent } from 'nostr-tools'
 import { generateShortDTag } from '@/lib/nostr/dTag'
 import { MAP_CONTEXT_KIND } from '@/lib/nostr/kinds'
 import { assertCanDeleteOwnedEntity } from '@/lib/nostr/deletion'
+import { setHashtags, setLabels, setRegions, setRoles, setTopics } from '@/lib/nostr/tags'
 import { publish } from '..'
 import {
 	DEFAULT_CONTEXT_CONTENT,
@@ -72,10 +73,23 @@ export class MapContextFactory extends EventFactory<typeof MAP_CONTEXT_KIND> {
 	}
 
 	hashtags(values: string[]): this {
-		return this.modifyPublicTags((tags: string[][]) => [
-			...tags.filter((t) => t[0] !== 't'),
-			...values.map((value) => ['t', value]),
-		])
+		return this.modifyPublicTags((tags: string[][]) => setHashtags(tags, values))
+	}
+
+	labels(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setLabels(tags, values))
+	}
+
+	topics(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setTopics(tags, values))
+	}
+
+	regions(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRegions(tags, values))
+	}
+
+	roles(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRoles(tags, values))
 	}
 
 	relayHints(values: string[]): this {

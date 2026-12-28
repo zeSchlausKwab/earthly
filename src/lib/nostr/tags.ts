@@ -28,6 +28,37 @@ const BboxSymbol = Symbol.for('earthly-tag-bbox')
 const HashtagsSymbol = Symbol.for('earthly-tag-hashtags')
 const ContextRefsSymbol = Symbol.for('earthly-tag-context-refs')
 const ReferencedAddrsSymbol = Symbol.for('earthly-tag-referenced-addrs')
+const ScopedLabelsSymbol = Symbol.for('earthly-tag-scoped-labels')
+const TaxonomySymbol = Symbol.for('earthly-tag-taxonomy')
+
+/** Maximum character length of a normalized freeform `#t` hashtag (SPEC §7.2). */
+export const MAX_HASHTAG_LENGTH = 48
+
+/**
+ * Normalize a freeform `#t` hashtag into canonical lowercase kebab-case (SPEC §7.2):
+ * trim → strip leading `#` → lowercase → collapse whitespace/underscores/repeated
+ * punctuation to `-` → strip leading/trailing `-` → cap at 48 chars → null if empty.
+ */
+export function normalizeHashtag(raw: string): string | null {
+	if (typeof raw !== 'string') return null
+	const collapsed = raw
+		.normalize('NFC')
+		.trim()
+		.replace(/^[\s#]+/, '')
+		.toLowerCase()
+		.replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+		.replace(/^-+|-+$/g, '')
+	if (!collapsed) return null
+	const capped = Array.from(collapsed).slice(0, MAX_HASHTAG_LENGTH).join('').replace(/-+$/g, '')
+	return capped.length > 0 ? capped : null
+}
+
+/** Normalize an ISO-3166-1 alpha-2 country/region code to uppercase 2-letter form. */
+export function normalizeIsoCountryCode(raw: string): string | null {
+	if (typeof raw !== 'string') return null
+	const code = raw.trim().toUpperCase()
+	return /^[A-Z]{2}$/.test(code) ? code : null
+}
 
 // =====================================================================
 // Read getters (pure, cached) — every kind routes through these.
@@ -138,13 +169,24 @@ export function geohashPrefixes(hash: string): string[] {
 /**
  * Replace freeform `t` hashtags.
  *
- * TAX-01 disjointness: a value already governed by a controlled `l` label MUST
- * NOT also be encoded as a freeform `t` hashtag (no double-encoding). Such values
- * are stripped from the incoming set so the two lanes never overlap.
+ * Normalizes via `normalizeHashtag`, deduplicates (preserving first-seen order),
+ * drops null/empty values, and enforces TAX-01 disjointness against ALL
+ * controlled `l` label values across controlled NIP-32 namespaces (`earthly`,
+ * `earthly:topic`, `ISO-3166-1`, `earthly:role`). Governed values are stripped
+ * from the incoming set so the two lanes never overlap.
  */
 export function setHashtags(tags: string[][], values: string[]): string[][] {
-	const governed = labelValuesIn(tags)
-	const allowed = values.filter((value) => !governed.has(value))
+	const governed = controlledLabelValuesIn(tags)
+	const seen = new Set<string>()
+	const allowed: string[] = []
+	for (const raw of values) {
+		const normalized = normalizeHashtag(raw)
+		if (!normalized) continue
+		if (governed.has(normalized)) continue
+		if (seen.has(normalized)) continue
+		seen.add(normalized)
+		allowed.push(normalized)
+	}
 	return [...tags.filter((t) => t[0] !== 't'), ...allowed.map((value) => ['t', value])]
 }
 
@@ -176,10 +218,10 @@ export function setSchemaHash(tags: string[][], value: string | undefined): stri
 }
 
 // =====================================================================
-// NIP-32 controlled-vocabulary labels (TAX-01)
+// NIP-32 controlled-vocabulary labels (TAX-01 / SPEC §7.1)
 // =====================================================================
 
-/** Flat Earthly label namespace (D-06) for the `L`/`l` pair. */
+/** Flat Earthly feature-category label namespace (D-06) for the `L`/`l` pair. */
 export const EARTHLY_LABEL_NAMESPACE = 'earthly'
 
 /** Starter controlled vocabulary for feature categories (D-07). */
@@ -191,50 +233,253 @@ export const FEATURE_CATEGORY_VOCAB = [
 	'boundary',
 ] as const
 
-/** The `earthly`-namespaced `l` label values currently present on a tag array. */
-function labelValuesIn(tags: string[][]): Set<string> {
-	return new Set(
-		tags
-			.filter((t) => t[0] === 'l' && t[2] === EARTHLY_LABEL_NAMESPACE && typeof t[1] === 'string')
-			.map((t) => t[1] as string),
-	)
+export type FeatureCategory = (typeof FEATURE_CATEGORY_VOCAB)[number]
+
+/** Primary domain/topic facet namespace across Maps, Stories, Atlases, Sightings, Time Maps. */
+export const EARTHLY_TOPIC_NAMESPACE = 'earthly:topic'
+
+/** Starter controlled vocabulary for `earthly:topic` domain facets. */
+export const EARTHLY_TOPIC_VOCAB = [
+	'geopolitics',
+	'conflict',
+	'history',
+	'osint',
+	'energy',
+	'maritime',
+	'infrastructure',
+	'transit',
+	'urban',
+	'nature',
+	'environment',
+	'economy',
+	'climate',
+	'culture',
+] as const
+
+export type EarthlyTopic = (typeof EARTHLY_TOPIC_VOCAB)[number]
+
+/** Standardized ISO-3166-1 alpha-2 country/region facet namespace (direct NIP-32 precedent). */
+export const ISO_COUNTRY_NAMESPACE = 'ISO-3166-1'
+
+/** Catalog organization role namespace (e.g. Time Map child `37515` snapshots). */
+export const EARTHLY_ROLE_NAMESPACE = 'earthly:role'
+
+/** Controlled vocabulary for `earthly:role` catalog roles. */
+export const EARTHLY_ROLE_VOCAB = ['snapshot'] as const
+
+export type EarthlyRole = (typeof EARTHLY_ROLE_VOCAB)[number]
+
+/** All Earthly-governed NIP-32 label namespaces enforced for TAX-01 disjointness. */
+export const CONTROLLED_LABEL_NAMESPACES = [
+	EARTHLY_LABEL_NAMESPACE,
+	EARTHLY_TOPIC_NAMESPACE,
+	ISO_COUNTRY_NAMESPACE,
+	EARTHLY_ROLE_NAMESPACE,
+] as const
+
+export type ControlledLabelNamespace = (typeof CONTROLLED_LABEL_NAMESPACES)[number]
+
+const CONTROLLED_NAMESPACE_SET = new Set<string>(CONTROLLED_LABEL_NAMESPACES)
+const LOWERCASE_CONTROLLED_NAMESPACES = new Set<string>([
+	EARTHLY_LABEL_NAMESPACE,
+	EARTHLY_TOPIC_NAMESPACE,
+	EARTHLY_ROLE_NAMESPACE,
+])
+
+/** Unified taxonomy projection across all controlled NIP-32 axes + freeform `#t`. */
+export interface EntityTaxonomy {
+	categories: string[]
+	topics: string[]
+	regions: string[]
+	roles: string[]
+	hashtags: string[]
+}
+
+function normalizeScopedLabelValue(namespace: string, raw: string): string | null {
+	if (typeof raw !== 'string') return null
+	if (namespace === ISO_COUNTRY_NAMESPACE) {
+		return normalizeIsoCountryCode(raw)
+	}
+	const trimmed = raw.trim()
+	if (!trimmed) return null
+	if (LOWERCASE_CONTROLLED_NAMESPACES.has(namespace)) {
+		return trimmed.toLowerCase()
+	}
+	return trimmed
 }
 
 /**
- * Replace the NIP-32 `L`/`l` label pair (TAX-01).
- *
- * Emits exactly one `['L','earthly']` namespace marker plus one
- * `['l', value, 'earthly']` per value, after stripping any existing `L`/`l`. An
- * empty set strips all labels. Enforces `t`/`l` disjointness: a value that already
- * lives in the freeform `t` lane cannot be promoted to a controlled `l` label
- * (the caller must drop it from `t` first) — this throws rather than silently
- * double-encoding.
+ * Lowercased values of all controlled `l` labels across Earthly's controlled
+ * NIP-32 namespaces (`earthly`, `earthly:topic`, `ISO-3166-1`, `earthly:role`).
  */
-export function setLabels(tags: string[][], values: string[]): string[][] {
-	const existingHashtags = new Set(
-		tags.filter((t) => t[0] === 't' && typeof t[1] === 'string').map((t) => t[1] as string),
-	)
-	for (const value of values) {
-		if (existingHashtags.has(value)) {
+function controlledLabelValuesIn(tags: string[][]): Set<string> {
+	const values = new Set<string>()
+	for (const tag of tags) {
+		if (
+			tag[0] !== 'l' ||
+			typeof tag[1] !== 'string' ||
+			!tag[1] ||
+			typeof tag[2] !== 'string' ||
+			!CONTROLLED_NAMESPACE_SET.has(tag[2])
+		) {
+			continue
+		}
+		values.add(tag[1].trim().toLowerCase())
+		const normalized = normalizeHashtag(tag[1])
+		if (normalized) values.add(normalized)
+	}
+	return values
+}
+
+function getScopedLabelsMap(event: NostrEvent): Map<string, string[]> {
+	return getOrComputeCachedValue(event, ScopedLabelsSymbol, () => {
+		const byNamespace = new Map<string, string[]>()
+		for (const tag of event.tags) {
+			if (tag[0] !== 'l' || typeof tag[1] !== 'string' || typeof tag[2] !== 'string' || !tag[2]) {
+				continue
+			}
+			const ns = tag[2]
+			const normalized = normalizeScopedLabelValue(ns, tag[1])
+			if (!normalized) continue
+			let list = byNamespace.get(ns)
+			if (!list) {
+				list = []
+				byNamespace.set(ns, list)
+			}
+			if (!list.includes(normalized)) {
+				list.push(normalized)
+			}
+		}
+		return byNamespace
+	})
+}
+
+/**
+ * Read back `l` label values scoped to a single NIP-32 namespace without mixing
+ * values from other namespaces.
+ */
+export function getScopedLabels(event: NostrEvent, namespace: string): string[] {
+	const map = getScopedLabelsMap(event)
+	const existing = map.get(namespace)
+	if (existing) return existing
+	const empty: string[] = []
+	map.set(namespace, empty)
+	return empty
+}
+
+/**
+ * Replace a single NIP-32 `L`/`l` namespace slice without clobbering OTHER
+ * namespaces (TAX-01 / SPEC §7.1).
+ *
+ * Emits exactly one `['L', namespace]` marker plus one `['l', value, namespace]`
+ * per normalized unique value (preserving order). An empty normalized set strips
+ * ONLY that namespace's `L`/`l` tags. Normalizes `ISO-3166-1` values to uppercase
+ * 2-letter codes and Earthly-controlled namespaces to lowercase. Enforces `t`/`l`
+ * disjointness against existing freeform `t` tags (throws on overlap).
+ */
+export function setScopedLabels(tags: string[][], namespace: string, values: string[]): string[][] {
+	const trimmedNamespace = namespace.trim()
+	if (!trimmedNamespace) {
+		throw new Error('setScopedLabels: namespace must be non-empty')
+	}
+
+	const normalizedValues: string[] = []
+	const seen = new Set<string>()
+	for (const raw of values) {
+		const normalized = normalizeScopedLabelValue(trimmedNamespace, raw)
+		if (!normalized || seen.has(normalized)) continue
+		seen.add(normalized)
+		normalizedValues.push(normalized)
+	}
+
+	const existingHashtags = new Set<string>()
+	for (const tag of tags) {
+		if (tag[0] !== 't' || typeof tag[1] !== 'string') continue
+		existingHashtags.add(tag[1].trim().toLowerCase())
+		const normalizedTag = normalizeHashtag(tag[1])
+		if (normalizedTag) existingHashtags.add(normalizedTag)
+	}
+
+	for (const value of normalizedValues) {
+		const lower = value.toLowerCase()
+		const normalizedAsTag = normalizeHashtag(value)
+		if (existingHashtags.has(lower) || (normalizedAsTag && existingHashtags.has(normalizedAsTag))) {
 			throw new Error(
 				`Label "${value}" is already a freeform t hashtag — t/l disjointness violated (TAX-01)`,
 			)
 		}
 	}
-	const cleaned = tags.filter((t) => t[0] !== 'L' && t[0] !== 'l')
-	if (values.length === 0) return cleaned
+
+	const cleaned = tags.filter(
+		(t) =>
+			!(t[0] === 'L' && t[1] === trimmedNamespace) && !(t[0] === 'l' && t[2] === trimmedNamespace),
+	)
+	if (normalizedValues.length === 0) return cleaned
 	return [
 		...cleaned,
-		['L', EARTHLY_LABEL_NAMESPACE],
-		...values.map((value) => ['l', value, EARTHLY_LABEL_NAMESPACE]),
+		['L', trimmedNamespace],
+		...normalizedValues.map((value) => ['l', value, trimmedNamespace]),
 	]
+}
+
+/**
+ * Replace the `earthly` feature-category NIP-32 `L`/`l` label pair (TAX-01).
+ * Backward-compatible alias over `setScopedLabels(tags, EARTHLY_LABEL_NAMESPACE, values)`
+ * — operates on `earthly` ONLY without clobbering other namespaces.
+ */
+export function setLabels(tags: string[][], values: string[]): string[][] {
+	return setScopedLabels(tags, EARTHLY_LABEL_NAMESPACE, values)
 }
 
 /** Read back only `earthly`-namespaced `l` label values. */
 export function getLabels(event: NostrEvent): string[] {
-	return event.tags
-		.filter((t) => t[0] === 'l' && t[2] === EARTHLY_LABEL_NAMESPACE && typeof t[1] === 'string')
-		.map((t) => t[1] as string)
+	return getScopedLabels(event, EARTHLY_LABEL_NAMESPACE)
+}
+
+/** Replace `earthly:topic` NIP-32 domain/topic facet labels. */
+export function setTopics(tags: string[][], values: string[]): string[][] {
+	return setScopedLabels(tags, EARTHLY_TOPIC_NAMESPACE, values)
+}
+
+/** Read back `earthly:topic` NIP-32 domain/topic facet labels. */
+export function getTopics(event: NostrEvent): string[] {
+	return getScopedLabels(event, EARTHLY_TOPIC_NAMESPACE)
+}
+
+/** Replace `ISO-3166-1` NIP-32 country/region facet labels (uppercase 2-letter codes). */
+export function setRegions(tags: string[][], values: string[]): string[][] {
+	return setScopedLabels(tags, ISO_COUNTRY_NAMESPACE, values)
+}
+
+/** Read back `ISO-3166-1` NIP-32 country/region facet labels. */
+export function getRegions(event: NostrEvent): string[] {
+	return getScopedLabels(event, ISO_COUNTRY_NAMESPACE)
+}
+
+/** Replace `earthly:role` NIP-32 catalog role labels (e.g. `snapshot`). */
+export function setRoles(tags: string[][], values: string[]): string[][] {
+	return setScopedLabels(tags, EARTHLY_ROLE_NAMESPACE, values)
+}
+
+/** Read back `earthly:role` NIP-32 catalog role labels. */
+export function getRoles(event: NostrEvent): string[] {
+	return getScopedLabels(event, EARTHLY_ROLE_NAMESPACE)
+}
+
+/** Extract the complete hybrid taxonomy across all controlled axes + freeform hashtags. */
+export function extractTaxonomy(event: NostrEvent): EntityTaxonomy {
+	return getOrComputeCachedValue(event, TaxonomySymbol, () => ({
+		categories: getLabels(event),
+		topics: getTopics(event),
+		regions: getRegions(event),
+		roles: getRoles(event),
+		hashtags: getHashtags(event),
+	}))
+}
+
+/** True when the event carries `earthly:role` = `'snapshot'` (Time Map child snapshot). */
+export function isSnapshotDataset(event: NostrEvent): boolean {
+	return getRoles(event).includes('snapshot')
 }
 
 // =====================================================================

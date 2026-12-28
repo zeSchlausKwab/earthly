@@ -71,4 +71,33 @@ describe('live-beacon — SPEC-02 LiveBeacon cast', () => {
 		expect(beacon.dTag).toBe('beacon-1')
 		expect(beacon.expiresAt).toBe(EXPIRES_AT)
 	})
+
+	test('round-trips topics, regions, roles, labels, and normalized hashtags through factory and cast', async () => {
+		const event = await LiveBeaconFactory.create({ label: 'Field Team' })
+			.labels(['route'])
+			.topics(['transit', 'urban'])
+			.regions(['at'])
+			.roles(['snapshot'])
+			.hashtags(['#Vienna Live', 'transit'])
+			.sign(async (e) => ({
+				...e,
+				id: 'a'.repeat(64),
+				pubkey: 'b'.repeat(64),
+				sig: 'c'.repeat(128),
+			}))
+
+		const beacon = new LiveBeacon(event, undefined as never)
+		expect(beacon.labels).toEqual(['route'])
+		expect(beacon.topics).toEqual(['transit', 'urban'])
+		expect(beacon.regions).toEqual(['AT'])
+		expect(beacon.roles).toEqual(['snapshot'])
+		expect(beacon.hashtags).toEqual(['vienna-live'])
+		expect(beacon.taxonomy).toEqual({
+			categories: ['route'],
+			topics: ['transit', 'urban'],
+			regions: ['AT'],
+			roles: ['snapshot'],
+			hashtags: ['vienna-live'],
+		})
+	})
 })

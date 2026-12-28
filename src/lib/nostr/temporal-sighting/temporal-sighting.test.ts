@@ -37,6 +37,7 @@ import {
 	TemporalSightingFactory,
 	getTemporalSightingContent,
 	isTemporalSighting,
+	type TemporalSightingEvent,
 } from '@/lib/nostr/temporal-sighting'
 
 // Stub the relay publish so the lifecycle service never hits the network (mirrors
@@ -45,7 +46,7 @@ import {
 const publishSpy = mock(async (_event: NostrEvent) => {})
 mock.module('@/lib/nostr', () => ({ publish: publishSpy }))
 
-function makeSightingEvent(): NostrEvent {
+function makeSightingEvent(): TemporalSightingEvent {
 	return {
 		id: 'a'.repeat(64),
 		pubkey: 'b'.repeat(64),
@@ -107,6 +108,66 @@ describe('temporal-sighting — SPEC-02 TemporalSighting cast', () => {
 	test('exposes dTag and round-trips tags', () => {
 		const sighting = new TemporalSighting(makeSightingEvent(), undefined as never)
 		expect(sighting.dTag).toBe('sighting-1')
+	})
+
+	test('round-trips topics, regions, roles, labels, and normalized hashtags via factory and lifecycle', async () => {
+		const event = await TemporalSightingFactory.create({ title: 'Power Outage' })
+			.labels(['infrastructure'])
+			.topics(['energy', 'urban'])
+			.regions(['cu'])
+			.roles(['snapshot'])
+			.hashtags(['#Havana Grid', 'energy'])
+			.sign(bareSign)
+
+		const sighting = new TemporalSighting(event, undefined as never)
+		expect(sighting.labels).toEqual(['infrastructure'])
+		expect(sighting.topics).toEqual(['energy', 'urban'])
+		expect(sighting.regions).toEqual(['CU'])
+		expect(sighting.roles).toEqual(['snapshot'])
+		expect(sighting.hashtags).toEqual(['havana-grid'])
+		expect(sighting.taxonomy).toEqual({
+			categories: ['infrastructure'],
+			topics: ['energy', 'urban'],
+			regions: ['CU'],
+			roles: ['snapshot'],
+			hashtags: ['havana-grid'],
+		})
+
+		const { publishSighting, editSighting } = await import('@/lib/nostr/temporal-sighting')
+		const published = await publishSighting(
+			{
+				content: { title: 'Initial', geometry: SIGHTING_POINT },
+				topics: ['nature'],
+				regions: ['at'],
+				hashtags: ['#Danube', 'wildlife'],
+			},
+			bareSign,
+		)
+		expect(new TemporalSighting(published, undefined as never).taxonomy).toEqual({
+			categories: [],
+			topics: ['nature'],
+			regions: ['AT'],
+			roles: [],
+			hashtags: ['danube', 'wildlife'],
+		})
+
+		const edited = await editSighting(
+			published,
+			{
+				content: { title: 'Updated', geometry: SIGHTING_POINT },
+				topics: ['environment'],
+				regions: ['at'],
+				hashtags: ['#Danube'],
+			},
+			bareSign,
+		)
+		expect(new TemporalSighting(edited, undefined as never).taxonomy).toEqual({
+			categories: [],
+			topics: ['environment'],
+			regions: ['AT'],
+			roles: [],
+			hashtags: ['danube'],
+		})
 	})
 })
 
@@ -174,7 +235,7 @@ describe('temporal-sighting — c-attach + lineage (SIGHT-02 / SPEC §17.1)', ()
 		const coordA = `37518:${'b'.repeat(64)}:topic-alpha`
 		const coordB = `37518:${'b'.repeat(64)}:topic-beta`
 		// A published Sighting attached to two Groups (two `c` tags).
-		const attached: NostrEvent = {
+		const attached: TemporalSightingEvent = {
 			...makeSightingEvent(),
 			tags: [
 				['d', 'sighting-1'],

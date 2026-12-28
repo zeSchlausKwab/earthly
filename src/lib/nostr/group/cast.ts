@@ -11,9 +11,15 @@ import type { NostrEvent } from 'applesauce-core/helpers'
 import {
 	getGroupContent,
 	getGroupCoordinate,
+	getGroupHashtags,
 	getGroupId,
+	getGroupLabels,
 	getGroupReferencedAddresses,
+	getGroupRegions,
+	getGroupRoles,
 	getGroupSchemaHash,
+	getGroupTaxonomy,
+	getGroupTopics,
 	type GroupEvent,
 	isGroup,
 } from './helpers'
@@ -70,6 +76,30 @@ export class Group extends EventCast<GroupEvent> {
 
 	get schemaHash() {
 		return getGroupSchemaHash(this.event)
+	}
+
+	get hashtags() {
+		return getGroupHashtags(this.event)
+	}
+
+	get labels() {
+		return getGroupLabels(this.event)
+	}
+
+	get topics() {
+		return getGroupTopics(this.event)
+	}
+
+	get regions() {
+		return getGroupRegions(this.event)
+	}
+
+	get roles() {
+		return getGroupRoles(this.event)
+	}
+
+	get taxonomy() {
+		return getGroupTaxonomy(this.event)
 	}
 
 	rawEvent() {

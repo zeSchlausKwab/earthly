@@ -16,6 +16,7 @@ import { TEMPORAL_SIGHTING_KIND } from '@/lib/nostr/kinds'
 import { hasCurrentModelVersion } from '@/lib/nostr/modelVersion'
 import type { MediaAttachment } from 'applesauce-common/helpers/file-metadata'
 import {
+	extractTaxonomy,
 	getBbox,
 	getContextRefs,
 	getGeohash,
@@ -24,6 +25,10 @@ import {
 	getLabels,
 	getPrimaryImage,
 	getReferencedAddresses,
+	getRegions,
+	getRoles,
+	getTopics,
+	type EntityTaxonomy,
 } from '@/lib/nostr/tags'
 
 export { TEMPORAL_SIGHTING_KIND }
@@ -96,6 +101,22 @@ export function getTemporalSightingHashtags(event: NostrEvent): string[] {
 
 export function getTemporalSightingLabels(event: NostrEvent): string[] {
 	return getLabels(event)
+}
+
+export function getTemporalSightingTopics(event: NostrEvent): string[] {
+	return getTopics(event)
+}
+
+export function getTemporalSightingRegions(event: NostrEvent): string[] {
+	return getRegions(event)
+}
+
+export function getTemporalSightingRoles(event: NostrEvent): string[] {
+	return getRoles(event)
+}
+
+export function getTemporalSightingTaxonomy(event: NostrEvent): EntityTaxonomy {
+	return extractTaxonomy(event)
 }
 
 export function getTemporalSightingContextReferences(event: NostrEvent): string[] {
