@@ -10,7 +10,7 @@ import {
 	simplify,
 	featureCollection,
 } from '@turf/turf'
-import type { Position } from 'geojson'
+import type { Feature, MultiPolygon, Polygon, Position } from 'geojson'
 import type { Map } from 'maplibre-gl'
 import { simplifyLineWasm, type Position2D } from '@/lib/wasm/earthlyWasm'
 import type { EditorFeature, IManager, TransformOptions } from '../types'
@@ -109,14 +109,31 @@ export class TransformManager implements IManager {
 	}
 
 	union(features: EditorFeature[]): EditorFeature | null {
-		if (features.length < 2) return null
+		const first = features[0]
+		if (!first || features.length < 2) return null
+		if (first.geometry.type !== 'Polygon' && first.geometry.type !== 'MultiPolygon') return null
 
 		try {
-			let result = features[0]
+			let result: EditorFeature = first
+			let currentPoly: Feature<Polygon | MultiPolygon> = {
+				type: 'Feature',
+				geometry: first.geometry,
+				properties: first.properties ?? {},
+			}
 
 			for (let i = 1; i < features.length; i++) {
-				const unioned = union(featureCollection([result, features[i]]))
+				const next = features[i]
+				if (!next || (next.geometry.type !== 'Polygon' && next.geometry.type !== 'MultiPolygon')) {
+					continue
+				}
+				const nextPoly: Feature<Polygon | MultiPolygon> = {
+					type: 'Feature',
+					geometry: next.geometry,
+					properties: next.properties ?? {},
+				}
+				const unioned = union(featureCollection([currentPoly, nextPoly]))
 				if (unioned) {
+					currentPoly = unioned
 					result = {
 						...result,
 						geometry: unioned.geometry,
@@ -132,8 +149,24 @@ export class TransformManager implements IManager {
 	}
 
 	difference(feature1: EditorFeature, feature2: EditorFeature): EditorFeature | null {
+		if (
+			(feature1.geometry.type !== 'Polygon' && feature1.geometry.type !== 'MultiPolygon') ||
+			(feature2.geometry.type !== 'Polygon' && feature2.geometry.type !== 'MultiPolygon')
+		) {
+			return null
+		}
 		try {
-			const diff = difference(featureCollection([feature1, feature2]))
+			const poly1: Feature<Polygon | MultiPolygon> = {
+				type: 'Feature',
+				geometry: feature1.geometry,
+				properties: feature1.properties ?? {},
+			}
+			const poly2: Feature<Polygon | MultiPolygon> = {
+				type: 'Feature',
+				geometry: feature2.geometry,
+				properties: feature2.properties ?? {},
+			}
+			const diff = difference(featureCollection([poly1, poly2]))
 			if (!diff) return null
 
 			return {

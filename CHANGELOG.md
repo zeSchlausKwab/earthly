@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.2] - 2026-12-28
+
+- Added **Time Maps (`kind 37528`)**, a dedicated temporal multi-snapshot map
+  series supporting arbitrary ISO-8601 extended / EDTF dates (from BCE and
+  historical centuries to daily live updates), shared persistent base layers +
+  per-step `37515` snapshot layers (`MapPresentationV1`), floating timeline
+  scrubber playback, `?at=`/`?step=` deep-linking, `/s/` shortlinks,
+  `?stage=1&chrome=0` capture mode, step-anchored `37517` geo comments and
+  annotations, `37519` edit proposals, and full Story (`37520`) inline +
+  `earthly-view` stage embedding.
+- Upgraded shared Story & Time Map Markdown rendering with privacy-respecting
+  click-to-load YouTube/Shorts companion video embeds, lazy-loaded direct video
+  playback, and script-free companion video cards.
+- Added a **Hybrid Tag Taxonomy** combining structured NIP-32 `L`/`l` facets
+  (`earthly:topic`, `ISO-3166-1` regions, `earthly:role`) with normalized `#t`
+  freeform tags across protocol, Go relay NIP-50 search, Web editors/cards/browse
+  filters, AI/Chat tools, WebMCP, and Native Rust/Flutter. Child Time Map
+  snapshots inherit parent tags and collapse cleanly under their Time Map by
+  default in Browse/Explore (with an explicit "Include snapshots" toggle).
+- Improved web boot/SSR initialization, decomposed `GeoEditorView` into clean
+  map-editor core modules, unified `MapDisplayPopover` across Reader and public
+  maps, and resolved pre-existing `TransformManager` TypeScript diagnostics.
+
 ## [0.2.1] - 2026-11-28
 
 - Fixed Android post-update camera capture permission failures by explicitly
