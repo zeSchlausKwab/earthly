@@ -24,6 +24,7 @@ import { BulkMapStackButton, EntityListTable, ListPanel } from '@/components/ent
 import { CatalogPagination, useCatalogFilterReach } from '@/components/entity-list/CatalogPagination'
 import { ARTICLE_KIND } from '@/lib/nostr/kinds'
 import { createStoryColumns, type StoryColumnsContext, type StoryRowData } from './stories-columns'
+import { collectCatalogHashtags, countActiveTaxonomyFacets } from './taxonomy'
 import { useFilterState, useSortedFilteredItems, type FilterConfig } from './data-filter'
 import { EntitySearchToolbar } from './entity-search'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from './ui/empty'
@@ -44,9 +45,17 @@ export interface StoriesPanelProps {
 const storyFilterConfig: FilterConfig<Article> = {
 	getSearchableText: (story) => {
 		const content = story.article
-		return [content.title, content.summary, story.dTag]
+		return [
+			content.title,
+			content.summary,
+			story.dTag,
+			...(story.topics ?? []),
+			...(story.regions ?? []),
+			...(story.hashtags ?? []),
+		]
 	},
 	getName: (story) => story.article.title ?? story.dTag ?? 'Untitled',
+	getTaxonomy: (story) => story.taxonomy,
 }
 
 export function StoriesPanelContent({
@@ -58,7 +67,7 @@ export function StoriesPanelContent({
 	onDeleteStory,
 	deletingKey,
 }: StoriesPanelProps) {
-	const filterState = useFilterState()
+	const filterState = useFilterState({ syncUrl: true })
 	useCatalogFilterReach(ARTICLE_KIND, filterState)
 	const addMapStackEntry = useEditorStore((state) => state.addMapStackEntry)
 	const mapStackEntries = useEditorStore((state) => state.mapStackEntries)
@@ -116,7 +125,12 @@ export function StoriesPanelContent({
 		[displayed, draftKeys, currentUserPubkey, deletingKey],
 	)
 
-	const hasSearch = filterState.searchQuery.trim().length > 0
+	const suggestedHashtags = useMemo(
+		() => collectCatalogHashtags(stories.map((story) => story.hashtags)),
+		[stories],
+	)
+	const hasSearch =
+		filterState.searchQuery.trim().length > 0 || countActiveTaxonomyFacets(filterState) > 0
 	const storyRefsToStack = useMemo(() => {
 		const refs = new Map<string, ReturnType<typeof parseStoryRefs>[number]>()
 		for (const story of result.filteredItems) {
@@ -162,6 +176,7 @@ export function StoriesPanelContent({
 					displayedCount={result.displayedCount}
 					hasMore={result.hasMore}
 					placeholder="Search stories…"
+					suggestedHashtags={suggestedHashtags}
 				/>
 			}
 			footerLeft={`${rows.length} shown · ${stories.length} loaded`}

@@ -2,6 +2,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { Eye, EyeOff, GitPullRequest, Maximize2, Pencil } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { GeoDataset } from '@/lib/nostr/geo-event'
+import { EntityTaxonomyChips } from '../taxonomy'
 import { Button } from '../ui/button'
 import { UserProfile } from '../user-profile'
 import { getMapEditPresentation } from './mapProposalPresentation'
@@ -42,15 +43,15 @@ export const createViewModeColumns = (
 						showNip05Badge={false}
 						interactive={false}
 					/>
-					{event.hashtags.length > 0 && (
-						<div className="flex flex-wrap gap-0.5">
-							{event.hashtags.slice(0, 2).map((tag) => (
-								<span key={tag} className="rounded bg-info/15 px-1 py-0.5 text-[9px] text-info">
-									#{tag}
-								</span>
-							))}
-						</div>
-					)}
+					<EntityTaxonomyChips
+						topics={event.topics}
+						regions={event.regions}
+						hashtags={event.hashtags}
+						roles={event.roles}
+						showRoles
+						compact
+						maxItems={3}
+					/>
 				</div>
 			)
 		},

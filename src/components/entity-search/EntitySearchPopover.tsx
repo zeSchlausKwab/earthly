@@ -32,6 +32,14 @@ interface EntitySearchPopoverProps {
 	getDatasetName?: (event: GeoDataset) => string
 	/** Open the read-only Ask Earthly route with the user's question. */
 	onAsk?: (query: string) => void
+	/** Optional structured topic filters applied to both local and relay search. */
+	topics?: string[]
+	/** Optional ISO-3166-1 region filters applied to both local and relay search. */
+	regions?: string[]
+	/** Optional `#t` hashtag filters applied to both local and relay search. */
+	hashtags?: string[]
+	/** Include `earthly:role/snapshot` Maps in results (default false). */
+	includeSnapshots?: boolean
 }
 
 const SEARCH_GROUP_ORDER: readonly EntityType[] = [
@@ -83,6 +91,10 @@ export function EntitySearchPopover({
 	inputClassName,
 	getDatasetName,
 	onAsk,
+	topics = [],
+	regions = [],
+	hashtags = [],
+	includeSnapshots = false,
 }: EntitySearchPopoverProps) {
 	const [query, setQuery] = useState('')
 	const [open, setOpen] = useState(false)
@@ -93,8 +105,12 @@ export function EntitySearchPopover({
 		() => ({
 			...DEFAULT_FILTER_STATE,
 			searchQuery: query,
+			topics,
+			regions,
+			hashtags,
+			includeSnapshots,
 		}),
-		[query],
+		[query, topics, regions, hashtags, includeSnapshots],
 	)
 
 	const useLocal = searchMode === 'local' || searchMode === 'both'
@@ -110,8 +126,17 @@ export function EntitySearchPopover({
 	const { results: relayResults, loading: relayLoading } = useRelayEntitySearch({
 		query,
 		entityTypes,
-		enabled: useRelay && query.trim().length > 0,
+		enabled:
+			useRelay &&
+			(query.trim().length > 0 ||
+				topics.length > 0 ||
+				regions.length > 0 ||
+				hashtags.length > 0),
 		getDatasetName,
+		topics,
+		regions,
+		hashtags,
+		includeSnapshots,
 	})
 	const { results: placeResults, loading: placeLoading } = usePlaceEntitySearch({
 		query,

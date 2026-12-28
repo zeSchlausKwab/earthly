@@ -15,6 +15,13 @@ import { serializedJsonBytes } from '@/lib/geo/serializedSize'
 import { validateDatasetForContext } from '@/lib/context/validation'
 import { extractCollectionMeta } from '@/features/geo-editor/utils'
 import type { EarthlyObjectTab } from '@/router/routeContract'
+import {
+	EntityTaxonomyChips,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+	useSharedTaxonomyFilter,
+} from '../taxonomy'
 import { Button } from '../ui/button'
 import { CommentsPanel, GeoSocialActions } from '@/features/social/comments'
 import { ProposalsPanel } from '@/features/social/proposals'
@@ -141,6 +148,7 @@ export function ViewModePanel({
 	// Round D.3: visibility derives from stack membership. Same semantic
 	// the user would get from the catalog Layers toggle or MapStackPanel rows.
 	const mapStackEntries = useEditorStore((state) => state.mapStackEntries)
+	const sharedTaxonomyFilter = useSharedTaxonomyFilter()
 	const viewDataset = useEditorStore((state) => state.viewDataset)
 	const viewContext = useEditorStore((state) => state.viewContext)
 	const contextFilterMode = useEditorStore((state) => state.contextFilterMode)
@@ -528,18 +536,27 @@ export function ViewModePanel({
 								</div>
 							</div>
 							<div>
-								<div className="mb-1.5 text-muted-foreground">Topics</div>
-								<div className="flex flex-wrap gap-1.5">
-									{viewDataset.hashtags.length ? (
-										viewDataset.hashtags.map((tag) => (
-											<span key={tag} className="border border-border px-1.5 py-0.5">
-												#{tag}
-											</span>
-										))
-									) : (
-										<p className="text-muted-foreground">No topics.</p>
-									)}
-								</div>
+								<div className="mb-1.5 text-muted-foreground">Topics &amp; tags</div>
+								{viewDataset.topics?.length ||
+								viewDataset.regions?.length ||
+								viewDataset.hashtags?.length ||
+								viewDataset.isSnapshot ? (
+									<EntityTaxonomyChips
+										topics={viewDataset.topics}
+										regions={viewDataset.regions}
+										hashtags={viewDataset.hashtags}
+										roles={viewDataset.roles}
+										showRoles
+										onSelectTopic={toggleSharedTaxonomyTopic}
+										onSelectRegion={toggleSharedTaxonomyRegion}
+										onSelectTag={toggleSharedTaxonomyHashtag}
+										activeTopics={sharedTaxonomyFilter.topics}
+										activeRegions={sharedTaxonomyFilter.regions}
+										activeTags={sharedTaxonomyFilter.hashtags}
+									/>
+								) : (
+									<p className="text-muted-foreground">No topics, regions, or tags.</p>
+								)}
 							</div>
 						</div>
 					</ObjectDetailsSection>

@@ -46,6 +46,13 @@ import {
 } from '@/lib/map-presentation'
 import { RichContentRenderer } from '../editor'
 import type { GeoFeatureItem } from '../editor/GeoRichTextEditor'
+import {
+	EntityTaxonomyChips,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+	useSharedTaxonomyFilter,
+} from '../taxonomy'
 import { AspectRatio } from '../ui/aspect-ratio'
 import { Button } from '../ui/button'
 import { ConfirmDeleteAction } from './ConfirmDeleteAction'
@@ -129,6 +136,7 @@ export function StoryViewPanel({
 	onObjectTabChange,
 }: StoryViewPanelProps) {
 	const [coverFailed, setCoverFailed] = useState(false)
+	const sharedTaxonomyFilter = useSharedTaxonomyFilter()
 	const [uncontrolledObjectTab, setUncontrolledObjectTab] = useState<EarthlyObjectTab>('details')
 	const activeObjectTab = objectTab ?? uncontrolledObjectTab
 	const contentTab = useObjectContentTab(activeObjectTab)
@@ -273,6 +281,17 @@ export function StoryViewPanel({
 			{contentTab === 'details' ? (
 				<div ref={narrativeRef} className="space-y-3 text-[13px]">
 					<EntityPanelSurface tone="context" className="space-y-3">
+						<EntityTaxonomyChips
+							topics={story.topics}
+							regions={story.regions}
+							hashtags={story.hashtags}
+							onSelectTopic={toggleSharedTaxonomyTopic}
+							onSelectRegion={toggleSharedTaxonomyRegion}
+							onSelectTag={toggleSharedTaxonomyHashtag}
+							activeTopics={sharedTaxonomyFilter.topics}
+							activeRegions={sharedTaxonomyFilter.regions}
+							activeTags={sharedTaxonomyFilter.hashtags}
+						/>
 
 
 						{showCover && (

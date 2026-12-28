@@ -6,6 +6,11 @@ import { parseHTML } from 'linkedom'
 import { finalizeEvent, generateSecretKey, getPublicKey, type NostrEvent } from 'nostr-tools'
 import type { Root } from 'react-dom/client'
 import type { MapAuthoringIntent } from '@/components/info-panel/mapProposalPresentation'
+import {
+	MAP_TAXONOMY_CUSTOM_PROP,
+	writeMapDraftTaxonomy,
+} from '@/components/taxonomy/taxonomyState'
+import { EARTHLY_TOPIC_NAMESPACE, ISO_COUNTRY_NAMESPACE } from '@/lib/nostr/tags'
 import { GEO_EDIT_PROPOSAL_KIND, GEO_EVENT_KIND } from '@/lib/nostr/kinds'
 import type { GeoDataset } from '@/lib/nostr/geo-event'
 import type { GeoEditor, EditorFeature } from '../core'
@@ -453,5 +458,36 @@ describe('saved Map intent controls publication', () => {
 			await stale('Wrong active draft')
 		})
 		expect(published).toHaveLength(0)
+	})
+
+	test('owner update emits NIP-32 topics/regions and normalized #t tags while stripping internal draft taxonomy from GeoJSON', async () => {
+		installDraft('edit')
+		signingKey = ownerKey
+		await flush(() => {
+			const meta = useEditorStore.getState().collectionMeta
+			useEditorStore.getState().setCollectionMeta(
+				writeMapDraftTaxonomy(meta, {
+					topics: ['geopolitics', 'energy'],
+					regions: ['cu'],
+					hashtags: ['#Cuba', 'Energy Grid', 'geopolitics'],
+				}),
+			)
+		})
+		const current = await mountHook({ currentUserPubkey: owner })
+		await flush(async () => {
+			await current().handlePublishUpdate()
+		})
+		expect(published).toHaveLength(1)
+		const event = published[0]!.event
+		expect(event.tags).toContainEqual(['L', EARTHLY_TOPIC_NAMESPACE])
+		expect(event.tags).toContainEqual(['l', 'geopolitics', EARTHLY_TOPIC_NAMESPACE])
+		expect(event.tags).toContainEqual(['l', 'energy', EARTHLY_TOPIC_NAMESPACE])
+		expect(event.tags).toContainEqual(['L', ISO_COUNTRY_NAMESPACE])
+		expect(event.tags).toContainEqual(['l', 'CU', ISO_COUNTRY_NAMESPACE])
+		expect(event.tags).toContainEqual(['t', 'cuba'])
+		expect(event.tags).toContainEqual(['t', 'energy-grid'])
+		expect(event.tags).not.toContainEqual(['t', 'geopolitics'])
+		const content = JSON.parse(event.content) as { properties?: Record<string, unknown> }
+		expect(content.properties?.[MAP_TAXONOMY_CUSTOM_PROP]).toBeUndefined()
 	})
 })

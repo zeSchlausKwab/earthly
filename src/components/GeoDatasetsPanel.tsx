@@ -14,6 +14,14 @@ import { DatasetGlyphIcon } from './entity-action-icons'
 import { BulkMapStackButton, EntityListTable, ListPanel } from './entity-list'
 import { CatalogPagination, useCatalogFilterReach } from './entity-list/CatalogPagination'
 import { GEO_EVENT_KIND, MAP_CONTEXT_KIND } from '@/lib/nostr/kinds'
+import { isSnapshotDataset } from '@/lib/nostr/tags'
+import {
+	collectCatalogHashtags,
+	countActiveTaxonomyFacets,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+} from './taxonomy'
 import { useFilterState, useSortedFilteredItems, type FilterConfig } from './data-filter'
 import {
 	createContextColumns,
@@ -85,9 +93,13 @@ const createDatasetFilterConfig = (
 	getSearchableText: (event) => [
 		getDatasetName(event),
 		getDatasetDescriptionText(event),
+		...(event.topics ?? []),
+		...(event.regions ?? []),
 		...(event.hashtags ?? []),
 	],
 	getName: (event) => getDatasetName(event),
+	getTaxonomy: (event) => event.taxonomy,
+	isSnapshot: (event) => Boolean(event.event && isSnapshotDataset(event.event)),
 })
 
 const getContextDisplayName = (context: MapContext): string =>
@@ -103,9 +115,13 @@ const contextFilterConfig: FilterConfig<MapContext> = {
 			content.validationMode,
 			context.contextId,
 			context.id,
+			...(context.topics ?? []),
+			...(context.regions ?? []),
+			...(context.hashtags ?? []),
 		]
 	},
 	getName: (context) => getContextDisplayName(context),
+	getTaxonomy: (context) => context.taxonomy,
 }
 
 export function GeoDatasetsPanelContent({
@@ -138,7 +154,7 @@ export function GeoDatasetsPanelContent({
 	onExitFocus,
 	onFilteredDatasetKeysChange,
 }: GeoDatasetsPanelProps) {
-	const filterState = useFilterState()
+	const filterState = useFilterState({ syncUrl: true })
 	const prevFilteredKeysRef = useRef<Set<string> | null>(null)
 	const viewContext = useEditorStore((state) => state.viewContext)
 	const activeContextScopeCoordinate = useEditorStore((state) => state.activeContextScopeCoordinate)
@@ -389,6 +405,12 @@ export function GeoDatasetsPanelContent({
 			isPublishing,
 			deletingKey,
 			allVisibleState,
+			onSelectTopic: toggleSharedTaxonomyTopic,
+			onSelectRegion: toggleSharedTaxonomyRegion,
+			onSelectTag: toggleSharedTaxonomyHashtag,
+			activeTopics: filterState.topics,
+			activeRegions: filterState.regions,
+			activeTags: filterState.hashtags,
 		}),
 		[
 			onLoadDataset,
@@ -405,6 +427,9 @@ export function GeoDatasetsPanelContent({
 			isPublishing,
 			deletingKey,
 			allVisibleState,
+			filterState.topics,
+			filterState.regions,
+			filterState.hashtags,
 		],
 	)
 
@@ -498,6 +523,15 @@ export function GeoDatasetsPanelContent({
 	const isDatasets = mode === 'datasets'
 	const activeResult = isDatasets ? datasetResult : contextResult
 	const shownCount = isDatasets ? displayedDatasetRows.length : displayedContextRows.length
+	const suggestedHashtags = useMemo(
+		() =>
+			collectCatalogHashtags(
+				isDatasets
+					? geoEvents.map((event) => event.hashtags)
+					: mapContextEvents.map((context) => context.hashtags),
+			),
+		[isDatasets, geoEvents, mapContextEvents],
+	)
 
 	// The All | Favorites | Recent strip shares the title line; the datasets-only
 	// show/hide-all eye sits beside it. Both are per-user and apply on top of the
@@ -584,7 +618,9 @@ export function GeoDatasetsPanelContent({
 			onNew={showCreateAction ? (isDatasets ? onStartNewDataset : onCreateContext) : undefined}
 			newLabel={isDatasets ? 'New map' : 'New atlas'}
 			titleAccessory={titleAccessory}
-			optionsActiveCount={Number(catalogTab !== 'all') + Number(isFocused)}
+			optionsActiveCount={
+				Number(catalogTab !== 'all') + Number(isFocused) + countActiveTaxonomyFacets(filterState)
+			}
 			headerExtra={headerExtra}
 			toolbar={
 				<EntitySearchToolbar
@@ -594,6 +630,9 @@ export function GeoDatasetsPanelContent({
 					filteredCount={activeResult.filteredCount}
 					displayedCount={activeResult.displayedCount}
 					hasMore={activeResult.hasMore}
+					showSnapshotToggle={isDatasets}
+					hiddenSnapshotCount={isDatasets ? datasetResult.hiddenSnapshotCount : 0}
+					suggestedHashtags={suggestedHashtags}
 				/>
 			}
 			footerLeft={`${shownCount} shown · ${activeResult.totalCount} loaded${isFocused ? ' · focused' : ''}`}

@@ -7,6 +7,7 @@ import type { SearchLocationOutput } from '@/ctxcn'
 import type { GeoFeatureItem } from '@/components/editor/GeoRichTextEditor'
 import type { FilterConfig } from '@/components/data-filter/types'
 import { getEffectiveContextUse, getEffectiveContextValidationMode } from '@/lib/context/validation'
+import { isSnapshotDataset } from '@/lib/nostr/tags'
 import type { NostrEvent } from 'nostr-tools'
 
 // ── Entity types ──────────────────────────────────────────────────────
@@ -267,8 +268,16 @@ export function createDatasetFilterConfig(
 	getDatasetName: (event: GeoDataset) => string,
 ): FilterConfig<GeoDataset> {
 	return {
-		getSearchableText: (event) => [getDatasetName(event), getDatasetDescriptionText(event)],
+		getSearchableText: (event) => [
+			getDatasetName(event),
+			getDatasetDescriptionText(event),
+			...(event.topics ?? []),
+			...(event.regions ?? []),
+			...(event.hashtags ?? []),
+		],
 		getName: (event) => getDatasetName(event),
+		getTaxonomy: (event) => event.taxonomy,
+		isSnapshot: (event) => Boolean(event.event && isSnapshotDataset(event.event)),
 	}
 }
 
@@ -283,19 +292,41 @@ export const contextFilterConfig: FilterConfig<MapContext> = {
 			content.allowForeignAttachments ? 'open' : 'closed',
 			context.contextId,
 			context.id,
+			...(context.topics ?? []),
+			...(context.regions ?? []),
+			...(context.hashtags ?? []),
 		]
 	},
 	getName: (context) => context.context.name || context.contextId || context.id || 'Untitled',
+	getTaxonomy: (context) => context.taxonomy,
 }
 
 export const storyFilterConfig: FilterConfig<Article> = {
-	getSearchableText: (story) => [story.article.title, story.article.summary, story.dTag, story.id],
+	getSearchableText: (story) => [
+		story.article.title,
+		story.article.summary,
+		story.dTag,
+		story.id,
+		...(story.topics ?? []),
+		...(story.regions ?? []),
+		...(story.hashtags ?? []),
+	],
 	getName: (story) => story.article.title || story.dTag || story.id || 'Untitled story',
+	getTaxonomy: (story) => story.taxonomy,
 }
 
 export const beaconFilterConfig: FilterConfig<LiveBeacon> = {
-	getSearchableText: (beacon) => [beacon.beacon.label, beacon.status, beacon.dTag, beacon.id],
+	getSearchableText: (beacon) => [
+		beacon.beacon.label,
+		beacon.status,
+		beacon.dTag,
+		beacon.id,
+		...(beacon.topics ?? []),
+		...(beacon.regions ?? []),
+		...(beacon.hashtags ?? []),
+	],
 	getName: (beacon) => beacon.beacon.label || 'Live beacon',
+	getTaxonomy: (beacon) => beacon.taxonomy,
 }
 
 export const sightingFilterConfig: FilterConfig<TemporalSighting> = {
@@ -304,8 +335,12 @@ export const sightingFilterConfig: FilterConfig<TemporalSighting> = {
 		sighting.sighting.description,
 		sighting.dTag,
 		sighting.id,
+		...(sighting.topics ?? []),
+		...(sighting.regions ?? []),
+		...(sighting.hashtags ?? []),
 	],
 	getName: (sighting) => sighting.sighting.title || 'Sighting',
+	getTaxonomy: (sighting) => sighting.taxonomy,
 }
 
 export const personFilterConfig: FilterConfig<NostrEvent> = {

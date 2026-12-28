@@ -16,6 +16,13 @@ import { GeoDataset } from '@/lib/nostr/geo-event'
 import { LiveBeacon } from '@/lib/nostr/live-beacon'
 import { MapContext } from '@/lib/nostr/map-context'
 import { TemporalSighting } from '@/lib/nostr/temporal-sighting'
+import {
+	extractTaxonomy,
+	isSnapshotDataset,
+	normalizeHashtag,
+	normalizeIsoCountryCode,
+} from '@/lib/nostr/tags'
+import { matchesTaxonomyFilter, toSearchQueryTaxonomy } from '@/components/taxonomy/taxonomyState'
 import { buildSearchString, type SearchQuery } from '@/lib/search'
 import {
 	type EntitySearchResult,
@@ -63,6 +70,53 @@ interface UseRelayEntitySearchOptions {
 	 * extension grammar. Foreign relays ignore unknown tokens.
 	 */
 	geo?: Omit<SearchQuery, 'text'>
+	/** Structured `earthly:topic` filters (serialized as `label:earthly:topic/<t>`). */
+	topics?: string[]
+	/** Structured `ISO-3166-1` region filters (serialized as `label:ISO-3166-1/<code>`). */
+	regions?: string[]
+	/** Freeform `#t` hashtag filters (serialized as `tag:<h>`). */
+	hashtags?: string[]
+	/** When false (default), Maps tagged `earthly:role/snapshot` are hidden from results. */
+	includeSnapshots?: boolean
+}
+
+export function buildRelaySearchQuery(options: {
+	query: string
+	geo?: Omit<SearchQuery, 'text'>
+	topics?: string[]
+	regions?: string[]
+	hashtags?: string[]
+}): SearchQuery | null {
+	const trimmed = options.query.trim()
+	const taxonomyQuery = toSearchQueryTaxonomy({
+		topics: options.topics,
+		regions: options.regions,
+		hashtags: options.hashtags,
+	})
+	const mergedLabels = [
+		...new Set([...(options.geo?.labels ?? []), ...(taxonomyQuery.labels ?? [])]),
+	]
+	const mergedHashtags = [
+		...new Set([
+			...(options.geo?.hashtags ?? [])
+				.map((tag) => normalizeHashtag(tag))
+				.filter((tag): tag is string => tag !== null),
+			...(taxonomyQuery.hashtags ?? []),
+		]),
+	]
+
+	const combined: SearchQuery = {
+		...options.geo,
+		...(trimmed ? { text: trimmed } : {}),
+		...(mergedLabels.length > 0 ? { labels: mergedLabels } : {}),
+		...(mergedHashtags.length > 0 ? { hashtags: mergedHashtags } : {}),
+	}
+	const hasAnyConstraint =
+		Boolean(trimmed) ||
+		Boolean(options.geo) ||
+		mergedLabels.length > 0 ||
+		mergedHashtags.length > 0
+	return hasAnyConstraint ? combined : null
 }
 
 /**
@@ -71,7 +125,8 @@ interface UseRelayEntitySearchOptions {
  *
  * The search string is built by the src/lib/search facade — free text plus
  * optional extension tokens (docs/GEO_SEARCH_REWRITE.md §4 Lane 2). Expired
- * beacons/sightings are filtered on read per SPEC §10.
+ * beacons/sightings and default-collapsed `earthly:role/snapshot` Maps are
+ * filtered on read regardless of relay behavior.
  */
 export function useRelayEntitySearch({
 	query,
@@ -80,6 +135,10 @@ export function useRelayEntitySearch({
 	enabled = true,
 	getDatasetName,
 	geo,
+	topics,
+	regions,
+	hashtags,
+	includeSnapshots = false,
 }: UseRelayEntitySearchOptions) {
 	const [results, setResults] = useState<EntitySearchResult[]>([])
 	const [loading, setLoading] = useState(false)
@@ -94,16 +153,41 @@ export function useRelayEntitySearch({
 		[activeTypes],
 	)
 
+	const normalizedTopics = useMemo(
+		() => (topics ?? []).map((value) => value.trim().toLowerCase()).filter(Boolean),
+		[topics],
+	)
+	const normalizedRegions = useMemo(
+		() =>
+			(regions ?? [])
+				.map((value) => normalizeIsoCountryCode(value))
+				.filter((value): value is string => value !== null),
+		[regions],
+	)
+	const normalizedHashtags = useMemo(
+		() =>
+			(hashtags ?? [])
+				.map((value) => normalizeHashtag(value))
+				.filter((value): value is string => value !== null),
+		[hashtags],
+	)
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: geo is compared by serialized value
 	const search = useMemo(() => {
-		const trimmed = query.trim()
-		if (!trimmed && !geo) return ''
+		const searchQuery = buildRelaySearchQuery({
+			query,
+			geo,
+			topics: normalizedTopics,
+			regions: normalizedRegions,
+			hashtags: normalizedHashtags,
+		})
+		if (!searchQuery) return ''
 		try {
-			return buildSearchString({ ...geo, text: trimmed })
+			return buildSearchString(searchQuery)
 		} catch {
-			return trimmed
+			return query.trim()
 		}
-	}, [query, JSON.stringify(geo ?? null)])
+	}, [query, JSON.stringify(geo ?? null), normalizedTopics, normalizedRegions, normalizedHashtags])
 
 	useEffect(() => {
 		if (debounceRef.current) clearTimeout(debounceRef.current)
@@ -160,6 +244,11 @@ export function useRelayEntitySearch({
 					: []),
 			]
 
+			const hasTaxonomyConstraints =
+				normalizedTopics.length > 0 ||
+				normalizedRegions.length > 0 ||
+				normalizedHashtags.length > 0
+
 			subRef.current = merge(...requests).subscribe({
 				next: (event) => {
 					const kind = event.kind as number
@@ -178,6 +267,29 @@ export function useRelayEntitySearch({
 					// SPEC §10: expired beacons/sightings never reach the UI,
 					// regardless of relay behavior.
 					if (isExpired(event, Math.floor(Date.now() / 1000))) return
+
+					// Collapse Time Map child snapshots (`earthly:role/snapshot`) by default.
+					const snapshot = entityType === 'dataset' && isSnapshotDataset(event)
+					if (snapshot && !includeSnapshots) return
+
+					// Client-side taxonomy verification for relays that ignore Earthly NIP-50 tokens.
+					if (hasTaxonomyConstraints && entityType !== 'person') {
+						const taxonomy = extractTaxonomy(event)
+						if (
+							!matchesTaxonomyFilter(
+								taxonomy,
+								{
+									topics: normalizedTopics,
+									regions: normalizedRegions,
+									hashtags: normalizedHashtags,
+									includeSnapshots,
+								},
+								{ isSnapshot: snapshot },
+							)
+						) {
+							return
+						}
+					}
 
 					let result: EntitySearchResult | null = null
 					if (entityType === 'dataset') {
@@ -220,7 +332,17 @@ export function useRelayEntitySearch({
 			subRef.current?.unsubscribe()
 			subRef.current = null
 		}
-	}, [search, kinds, limit, enabled, getDatasetName])
+	}, [
+		search,
+		kinds,
+		limit,
+		enabled,
+		getDatasetName,
+		includeSnapshots,
+		normalizedTopics,
+		normalizedRegions,
+		normalizedHashtags,
+	])
 
 	return { results, loading, eose }
 }

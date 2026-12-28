@@ -31,6 +31,7 @@ import {
 	type SightingColumnsContext,
 	type SightingRowData,
 } from './sightings-columns'
+import { collectCatalogHashtags, countActiveTaxonomyFacets } from './taxonomy'
 import { useFilterState, useSortedFilteredItems, type FilterConfig } from './data-filter'
 import { EntitySearchToolbar } from './entity-search'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from './ui/empty'
@@ -60,9 +61,17 @@ export interface SightingsPanelProps {
 const sightingFilterConfig: FilterConfig<TemporalSighting> = {
 	getSearchableText: (sighting) => {
 		const content = sighting.sighting
-		return [content.title, content.description, sighting.dTag]
+		return [
+			content.title,
+			content.description,
+			sighting.dTag,
+			...(sighting.topics ?? []),
+			...(sighting.regions ?? []),
+			...(sighting.hashtags ?? []),
+		]
 	},
 	getName: (sighting) => sighting.sighting.title ?? sighting.dTag ?? 'Untitled',
+	getTaxonomy: (sighting) => sighting.taxonomy,
 }
 
 export function SightingsPanelContent({
@@ -77,7 +86,7 @@ export function SightingsPanelContent({
 	deletingKey,
 	selectedKey,
 }: SightingsPanelProps) {
-	const filterState = useFilterState()
+	const filterState = useFilterState({ syncUrl: true })
 	const mapStackEntries = useEditorStore((state) => state.mapStackEntries)
 	const addMapStackEntry = useEditorStore((state) => state.addMapStackEntry)
 	const setMapStackEntryVisible = useEditorStore((state) => state.setMapStackEntryVisible)
@@ -144,7 +153,12 @@ export function SightingsPanelContent({
 
 	const liveOrDrafts = draftKeys.size
 
-	const hasSearch = filterState.searchQuery.trim().length > 0
+	const suggestedHashtags = useMemo(
+		() => collectCatalogHashtags(sightings.map((sighting) => sighting.hashtags)),
+		[sightings],
+	)
+	const hasSearch =
+		filterState.searchQuery.trim().length > 0 || countActiveTaxonomyFacets(filterState) > 0
 	const stackableFilteredSightings = useMemo(
 		() =>
 			result.filteredItems.filter((sighting) => {
@@ -191,6 +205,7 @@ export function SightingsPanelContent({
 					displayedCount={result.displayedCount}
 					hasMore={result.hasMore}
 					placeholder="Search sightings…"
+					suggestedHashtags={suggestedHashtags}
 				/>
 			}
 			footerLeft={`${rows.length} shown`}

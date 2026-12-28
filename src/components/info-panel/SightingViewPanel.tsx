@@ -51,6 +51,13 @@ import type { EarthlyObjectTab } from '@/router/routeContract'
 // after the helpers moved to the shared temporal-sighting/format module.
 export { formatExpiryCountdown, formatObservationRange }
 import type { GeoFeatureItem } from '../editor/GeoRichTextEditor'
+import {
+	EntityTaxonomyChips,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+	useSharedTaxonomyFilter,
+} from '../taxonomy'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { ConfirmDeleteAction } from './ConfirmDeleteAction'
@@ -118,6 +125,7 @@ export function SightingViewPanel({
 	onObjectTabChange,
 }: SightingViewPanelProps) {
 	const [uncontrolledObjectTab, setUncontrolledObjectTab] = useState<EarthlyObjectTab>('details')
+	const sharedTaxonomyFilter = useSharedTaxonomyFilter()
 	const activeObjectTab = objectTab ?? uncontrolledObjectTab
 	const contentTab = useObjectContentTab(activeObjectTab)
 	const setActiveObjectTab = (tab: EarthlyObjectTab) => {
@@ -269,6 +277,18 @@ export function SightingViewPanel({
 						) : (
 							<p className="text-sm text-muted-foreground">No details added.</p>
 						)}
+
+						<EntityTaxonomyChips
+							topics={sighting.topics}
+							regions={sighting.regions}
+							hashtags={sighting.hashtags}
+							onSelectTopic={toggleSharedTaxonomyTopic}
+							onSelectRegion={toggleSharedTaxonomyRegion}
+							onSelectTag={toggleSharedTaxonomyHashtag}
+							activeTopics={sharedTaxonomyFilter.topics}
+							activeRegions={sharedTaxonomyFilter.regions}
+							activeTags={sharedTaxonomyFilter.hashtags}
+						/>
 
 						{/* Observation-time range (D-03). The three timestamps stay legible:
 					    `created_at` is the meta line above; this row is the observation

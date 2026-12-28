@@ -3,6 +3,10 @@ import type { FeatureCollection } from 'geojson'
 import { useCallback, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import {
+	readMapDraftTaxonomy,
+	stripInternalMapTaxonomyProp,
+} from '@/components/taxonomy/taxonomyState'
+import {
 	mapIntentAllowsPublication,
 	resolveMapAuthoringIntent,
 } from '@/components/info-panel/mapProposalPresentation'
@@ -413,7 +417,7 @@ export function usePublishing({
 		}
 
 		const extraProps: Record<string, any> = {
-			...collectionMeta.customProperties,
+			...stripInternalMapTaxonomyProp(collectionMeta.customProperties),
 		}
 		if (collectionMeta.color) extraProps.color = collectionMeta.color
 		if (collectionMeta.description) extraProps.description = collectionMeta.description
@@ -736,8 +740,12 @@ export function usePublishing({
 			const refs = serializeBlobReferences()
 			const collectionBlobRef = refs.find((ref) => ref.scope === 'collection')
 			const referencedCoords = extractReferencedCoordinates(getCollectionDescription(collection))
+			const taxonomy = readMapDraftTaxonomy(collectionMeta, null)
 
 			let factory = GeoDatasetFactory.create(collection)
+				.topics(taxonomy.topics)
+				.regions(taxonomy.regions)
+				.hashtags(taxonomy.hashtags)
 				.contextReferences(activeDatasetContextRefs)
 				.blobReferences(refs)
 				.modifyPublicTags(setAddressReferenceTags(referencedCoords))
@@ -812,6 +820,7 @@ export function usePublishing({
 		switchToDatasetViewMode,
 		navigateToPublishedDataset,
 		allowPublication,
+		collectionMeta,
 	])
 
 	/**
@@ -853,8 +862,12 @@ export function usePublishing({
 				]
 				const referencedCoords = extractReferencedCoordinates(getCollectionDescription(collection))
 				const stubCollection = buildCollectionStub(collection, blobResult.url)
+				const taxonomy = readMapDraftTaxonomy(collectionMeta, null)
 
 				const signedEvent = await GeoDatasetFactory.create(collection)
+					.topics(taxonomy.topics)
+					.regions(taxonomy.regions)
+					.hashtags(taxonomy.hashtags)
 					.contextReferences(activeDatasetContextRefs)
 					.blobReferences(blobRefs)
 					.modifyPublicTags(setAddressReferenceTags(referencedCoords))
@@ -921,6 +934,7 @@ export function usePublishing({
 			setPendingPublishCollection,
 			setBlossomUploadDialogOpen,
 			allowPublication,
+			collectionMeta,
 		],
 	)
 
@@ -989,8 +1003,13 @@ export function usePublishing({
 				referencedCoords.push(originalSourceAddress)
 			}
 
+			const taxonomy = readMapDraftTaxonomy(collectionMeta, activeDataset)
 			let factory = GeoDatasetFactory.update(activeDataset.event, collection)
-				.hashtags(activeDataset.hashtags)
+				.labels(activeDataset.labels)
+				.roles(activeDataset.roles)
+				.topics(taxonomy.topics)
+				.regions(taxonomy.regions)
+				.hashtags(taxonomy.hashtags)
 				.collectionReferences(activeDataset.collectionReferences)
 				.contextReferences(activeDatasetContextRefs)
 				.relayHints(activeDataset.relayHints)
@@ -1068,6 +1087,7 @@ export function usePublishing({
 		navigateToPublishedDataset,
 		allowPublication,
 		activeDraft?.sourceDataset?.address,
+		collectionMeta,
 	])
 
 	const handlePublishCopy = useCallback(async () => {
@@ -1125,7 +1145,11 @@ export function usePublishing({
 			if (originalSourceAddress && !referencedCoords.includes(originalSourceAddress))
 				referencedCoords.push(originalSourceAddress)
 
+			const taxonomy = readMapDraftTaxonomy(collectionMeta, activeDataset)
 			let factory = GeoDatasetFactory.create(collection)
+				.topics(taxonomy.topics)
+				.regions(taxonomy.regions)
+				.hashtags(taxonomy.hashtags)
 				.contextReferences(activeDatasetContextRefs)
 				.blobReferences(refs)
 				.modifyPublicTags(setAddressReferenceTags(referencedCoords))
@@ -1205,6 +1229,7 @@ export function usePublishing({
 		allowPublication,
 		activeDataset,
 		authoringIntent,
+		collectionMeta,
 	])
 
 	const handleProposeEdit = useCallback(
@@ -1234,6 +1259,7 @@ export function usePublishing({
 					`${GEO_EVENT_KIND}:${activeDataset.pubkey}:${activeDataset.dTag}`
 				const targetPubkey = activeDraft?.sourceDataset?.pubkey ?? activeDataset.pubkey
 				const referencedCoords = extractReferencedCoordinates(description)
+				const taxonomy = readMapDraftTaxonomy(collectionMeta, activeDataset)
 				const signedEvent = await GeoProposalFactory.create(
 					{
 						address: targetAddress,
@@ -1243,7 +1269,7 @@ export function usePublishing({
 					collection,
 				)
 					.description(description)
-					.hashtags(activeDataset.hashtags)
+					.hashtags(taxonomy.hashtags)
 					// Preserve the target's `a` tag so the rich-text sync can't strip it.
 					.modifyPublicTags(setAddressReferenceTags(referencedCoords, [targetAddress]))
 					.withSpatialMetadata()
@@ -1285,6 +1311,7 @@ export function usePublishing({
 			activeDraft?.sourceDataset?.eventId,
 			activeDraft?.sourceDataset?.address,
 			activeDraft?.id,
+			collectionMeta,
 		],
 	)
 

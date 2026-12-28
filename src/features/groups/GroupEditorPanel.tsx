@@ -33,6 +33,12 @@ import {
 	type GeoRichTextEditorRef,
 } from '@/components/editor'
 import { EntitySearchPopover, type EntitySearchResult } from '@/components/entity-search'
+import {
+	EntityTaxonomyPicker,
+	collectStoreCatalogHashtags,
+	normalizeTaxonomySelection,
+	type TaxonomySelection,
+} from '@/components/taxonomy'
 import { BlossomUploaderButton } from '@/components/blossom/BlossomUploaderButton'
 import {
 	EntityPanelSectionHeader,
@@ -240,8 +246,16 @@ function readInitialGroupEditorState(
 	const retained =
 		creationSeed && !context && !creationSeed.draftKey ? null : readGroupEditorDraft(draftKey)
 	if (retained) {
+		const fallbackTaxonomy = normalizeTaxonomySelection({
+			topics: context?.topics,
+			regions: context?.regions,
+			hashtags: context?.hashtags,
+		})
 		return {
 			...retained,
+			topics: retained.topics ?? fallbackTaxonomy.topics,
+			regions: retained.regions ?? fallbackTaxonomy.regions,
+			hashtags: retained.hashtags ?? fallbackTaxonomy.hashtags,
 			rows: rowsFromDraft(retained.rows),
 			draftKey,
 		}
@@ -251,6 +265,11 @@ function readInitialGroupEditorState(
 	const rows = rowsFromSchema(content?.schema)
 	const allowedGeometryTypes =
 		content?.geometryConstraints?.allowedTypes ?? decodeAllowedGeometryTypes(content?.schema)
+	const initialTaxonomy = normalizeTaxonomySelection({
+		topics: context?.topics,
+		regions: context?.regions,
+		hashtags: context?.hashtags,
+	})
 	return {
 		name: creationSeed?.name ?? content?.name ?? '',
 		description: creationSeed?.description ?? content?.description ?? '',
@@ -269,6 +288,9 @@ function readInitialGroupEditorState(
 		),
 		sampleJson: '{}',
 		presentation: creationSeed?.presentation ?? content?.presentation,
+		topics: initialTaxonomy.topics,
+		regions: initialTaxonomy.regions,
+		hashtags: initialTaxonomy.hashtags,
 		draftKey,
 	}
 }
@@ -285,7 +307,15 @@ function groupDraftSnapshot(values: {
 	advancedJson: string
 	sampleJson: string
 	presentation?: unknown
+	topics?: string[]
+	regions?: string[]
+	hashtags?: string[]
 }): GroupEditorDraftSnapshot {
+	const taxonomy = normalizeTaxonomySelection({
+		topics: values.topics,
+		regions: values.regions,
+		hashtags: values.hashtags,
+	})
 	return {
 		name: values.name,
 		description: values.description,
@@ -301,6 +331,9 @@ function groupDraftSnapshot(values: {
 		advancedJson: values.advancedJson,
 		sampleJson: values.sampleJson,
 		presentation: values.presentation,
+		topics: taxonomy.topics,
+		regions: taxonomy.regions,
+		hashtags: taxonomy.hashtags,
 	}
 }
 
@@ -534,6 +567,14 @@ export function GroupEditorPanel({
 	const [advancedJson, setAdvancedJson] = useState(initial.advancedJson)
 	const [sampleJson, setSampleJson] = useState(initial.sampleJson)
 	const [presentation, setPresentation] = useState<unknown>(initial.presentation)
+	const [taxonomy, setTaxonomy] = useState<TaxonomySelection>(() =>
+		normalizeTaxonomySelection({
+			topics: initial.topics,
+			regions: initial.regions,
+			hashtags: initial.hashtags,
+		}),
+	)
+	const suggestedHashtags = useMemo(() => collectStoreCatalogHashtags(eventStore), [])
 	const [sampleVerdict, setSampleVerdict] = useState<{
 		status: 'valid' | 'invalid' | 'error'
 		message: string
@@ -554,6 +595,9 @@ export function GroupEditorPanel({
 				advancedJson,
 				sampleJson,
 				presentation,
+				topics: taxonomy.topics,
+				regions: taxonomy.regions,
+				hashtags: taxonomy.hashtags,
 			}),
 		[
 			name,
@@ -567,6 +611,7 @@ export function GroupEditorPanel({
 			advancedJson,
 			sampleJson,
 			presentation,
+			taxonomy,
 		],
 	)
 	const draftSignature = useMemo(() => JSON.stringify(draftSnapshot), [draftSnapshot])
@@ -643,6 +688,13 @@ export function GroupEditorPanel({
 		setAdvancedJson(next.advancedJson)
 		setSampleJson(next.sampleJson)
 		setPresentation(next.presentation)
+		setTaxonomy(
+			normalizeTaxonomySelection({
+				topics: next.topics,
+				regions: next.regions,
+				hashtags: next.hashtags,
+			}),
+		)
 		setSampleVerdict(null)
 		setSaveError(null)
 	}, [creationSeed, initialContext])
@@ -920,12 +972,17 @@ export function GroupEditorPanel({
 			}
 
 			const referencedCoords = [...descriptionCoords, ...curatedCoords]
+			const normalizedTaxonomy = normalizeTaxonomySelection(taxonomy)
 			const factory = editedGroupEvent
 				? GroupFactory.modify(editedGroupEvent).group(content)
 				: GroupFactory.create(content)
 
 			const signedEvent = await factory
 				.schemaHash(schemaHashTag)
+				.hashtags([])
+				.topics(normalizedTaxonomy.topics)
+				.regions(normalizedTaxonomy.regions)
+				.hashtags(normalizedTaxonomy.hashtags)
 				.modifyPublicTags(setAddressReferenceTags(referencedCoords, preservedCuratedCoords))
 				.sign(signer)
 
@@ -1075,6 +1132,16 @@ Write in Markdown. Use $ to insert Maps, Atlases, or features.`}
 							className="rounded-none"
 						/>
 					</div>
+				</div>
+				<div className="border-t border-border pt-3">
+					<EntityTaxonomyPicker
+						value={taxonomy}
+						onChange={setTaxonomy}
+						suggestedHashtags={suggestedHashtags}
+						existingCategories={initialContext?.labels}
+						disabled={isSaving}
+						idPrefix="group-taxonomy"
+					/>
 				</div>
 			</EntityPanelSurface>
 

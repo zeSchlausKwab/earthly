@@ -97,7 +97,17 @@ import { registerDocumentDraftForm } from '@/features/chat/tools/documentDraftFo
 import { localMapReference, localStoryReferences } from '@/lib/nostr/story/localReferences'
 import { getCurrentPubkey } from '@/lib/wallet/currentUser'
 import type { StoryViewDraftContext } from '@/components/editor/StoryViewDraftContext'
-import { accounts } from '@/lib/nostr'
+import { accounts, eventStore } from '@/lib/nostr'
+import {
+	EMPTY_TAXONOMY_SELECTION,
+	EntityTaxonomyPicker,
+	clearStoryTaxonomyDraft,
+	collectStoreCatalogHashtags,
+	normalizeTaxonomySelection,
+	readStoryTaxonomyDraft,
+	writeStoryTaxonomyDraft,
+	type TaxonomySelection,
+} from '@/components/taxonomy'
 import {
 	type Article,
 	type ArticleContent,
@@ -170,9 +180,18 @@ function readInitialContent(initialStory?: Article | null): {
 	bodyTab: 'write' | 'preview'
 	draftKey: string
 	presentation?: unknown
+	taxonomy: TaxonomySelection
 } {
 	const draftKey = initialStory?.dTag ?? getStoryEditorTarget()?.draftKey ?? NEW_STORY_DRAFT_KEY
 	const draft = readStoryDraft(draftKey)
+	const savedTaxonomy = readStoryTaxonomyDraft(draftKey)
+	const publishedTaxonomy = initialStory
+		? normalizeTaxonomySelection({
+				topics: initialStory.topics,
+				regions: initialStory.regions,
+				hashtags: initialStory.hashtags,
+			})
+		: EMPTY_TAXONOMY_SELECTION
 	if (draft) {
 		return {
 			title: draft.title ?? '',
@@ -181,6 +200,7 @@ function readInitialContent(initialStory?: Article | null): {
 			body: draft.content ?? '',
 			bodyTab: draft.bodyTab ?? 'write',
 			presentation: draft.presentation,
+			taxonomy: savedTaxonomy ?? publishedTaxonomy,
 			draftKey,
 		}
 	}
@@ -194,6 +214,7 @@ function readInitialContent(initialStory?: Article | null): {
 			body: content.content ?? '',
 			bodyTab: 'write',
 			presentation: content.presentation,
+			taxonomy: savedTaxonomy ?? publishedTaxonomy,
 			draftKey,
 		}
 	}
@@ -204,6 +225,7 @@ function readInitialContent(initialStory?: Article | null): {
 		body: '',
 		bodyTab: 'write',
 		presentation: undefined,
+		taxonomy: savedTaxonomy ?? EMPTY_TAXONOMY_SELECTION,
 		draftKey,
 	}
 }
@@ -246,13 +268,20 @@ export function storyContentSignature(values: {
 	image: string
 	body: string
 	presentation?: unknown
+	taxonomy?: TaxonomySelection
 }): string {
+	const normalizedTaxonomy = normalizeTaxonomySelection(values.taxonomy)
+	const hasTaxonomy =
+		normalizedTaxonomy.topics.length > 0 ||
+		normalizedTaxonomy.regions.length > 0 ||
+		normalizedTaxonomy.hashtags.length > 0
 	return JSON.stringify({
 		title: values.title,
 		summary: values.summary,
 		image: values.image,
 		content: values.body,
 		presentation: values.presentation,
+		...(hasTaxonomy ? { taxonomy: normalizedTaxonomy } : {}),
 	})
 }
 
@@ -548,6 +577,8 @@ export function StoryEditorPanel({
 		return initial.bodyTab
 	})
 	const [presentation, setPresentation] = useState<unknown>(initial.presentation)
+	const [taxonomy, setTaxonomy] = useState<TaxonomySelection>(initial.taxonomy)
+	const suggestedHashtags = useMemo(() => collectStoreCatalogHashtags(eventStore), [])
 	const previewContentRef = useRef<HTMLDivElement>(null)
 	const [pendingPreviewScroll, setPendingPreviewScroll] = useState<{
 		scrollTo: StoryPreviewScrollTarget
@@ -648,8 +679,8 @@ export function StoryEditorPanel({
 		[title, summary, image, body, bodyTab, presentation],
 	)
 	const draftContentSignature = useMemo(
-		() => storyContentSignature({ title, summary, image, body, presentation }),
-		[title, summary, image, body, presentation],
+		() => storyContentSignature({ title, summary, image, body, presentation, taxonomy }),
+		[title, summary, image, body, presentation, taxonomy],
 	)
 	const cleanDraftSignatureRef = useRef(storyContentSignature(initial))
 	const {
@@ -668,11 +699,16 @@ export function StoryEditorPanel({
 			if (!retained && event && isArticle(event) && reference)
 				writeStoryDraft(identity, { ...snapshot, publication: { reference, eventId: event.id, fingerprint: storyContentFingerprint(getArticleContent(event)) } })
 			else persistStoryEditorDraft(identity, snapshot)
+			writeStoryTaxonomyDraft(identity, taxonomy)
 		},
-		clear: clearStoryDraft,
+		clear: (identity) => {
+			clearStoryDraft(identity)
+			clearStoryTaxonomyDraft(identity)
+		},
 	})
 	const storedFormSignature = () => {
 		const stored = readStoryDraft(draftKey, currentUser?.pubkey ?? null)
+		const storedTaxonomy = readStoryTaxonomyDraft(draftKey, currentUser?.pubkey ?? null)
 		return (
 			stored &&
 			storyContentSignature({
@@ -681,6 +717,7 @@ export function StoryEditorPanel({
 				image: stored.image ?? '',
 				body: stored.content ?? '',
 				presentation: stored.presentation,
+				taxonomy: storedTaxonomy ?? undefined,
 			})
 		)
 	}
@@ -738,6 +775,7 @@ export function StoryEditorPanel({
 				: next.bodyTab,
 		)
 		setPresentation(next.presentation)
+		setTaxonomy(next.taxonomy)
 		setSaveError(null)
 	}, [draftKey, initialStory, onStoryViewPreviewReset])
 
@@ -768,6 +806,7 @@ export function StoryEditorPanel({
 			bodyEditorRef.current?.setContent(next.body)
 			if (!sameDraft || readStoryDraft(next.draftKey)?.bodyTab) setBodyTab(next.bodyTab)
 			setPresentation(next.presentation)
+			setTaxonomy(next.taxonomy)
 			setSaveError(null)
 		})
 	}, [initialStory, onStoryViewPreviewReset])
@@ -799,6 +838,14 @@ export function StoryEditorPanel({
 	}
 
 	const handleDiscardDraft = () => {
+		const discardedTaxonomy =
+			isProposal && initialStory
+				? normalizeTaxonomySelection({
+						topics: initialStory.topics,
+						regions: initialStory.regions,
+						hashtags: initialStory.hashtags,
+					})
+				: EMPTY_TAXONOMY_SELECTION
 		const discarded = storyDraftSnapshot({
 			title: isProposal ? (publishedContent?.title ?? '') : '',
 			summary: isProposal ? (publishedContent?.summary ?? '') : '',
@@ -813,6 +860,7 @@ export function StoryEditorPanel({
 			image: discarded.image,
 			body: discarded.content,
 			presentation: discarded.presentation,
+			taxonomy: discardedTaxonomy,
 		})
 		clearRetainedDraft()
 		onStoryViewPreviewReset?.(draftKey)
@@ -824,6 +872,7 @@ export function StoryEditorPanel({
 		bodyEditorRef.current?.setContent('')
 		setBodyTab('write')
 		setPresentation(discarded.presentation)
+		setTaxonomy(discardedTaxonomy)
 	}
 	useEffect(
 		() =>
@@ -896,6 +945,15 @@ export function StoryEditorPanel({
 		setSummary(publishedContent?.summary ?? '')
 		setImage(publishedContent?.image ?? '')
 		setPresentation(publishedContent?.presentation)
+		setTaxonomy(
+			initialStory
+				? normalizeTaxonomySelection({
+						topics: initialStory.topics,
+						regions: initialStory.regions,
+						hashtags: initialStory.hashtags,
+					})
+				: EMPTY_TAXONOMY_SELECTION,
+		)
 		setSaveError(null)
 		onStoryViewPreviewReset?.(draftKey)
 	}
@@ -932,7 +990,10 @@ export function StoryEditorPanel({
 							`${initialStory.kind}:${initialStory.pubkey}:${initialStory.dTag}`,
 						) ?? undefined)
 					: undefined
-				await publishSavedStory({ kind: 'story', draftKey, title, storyReference })
+				await publishSavedStory(
+					{ kind: 'story', draftKey, title, storyReference },
+					{ taxonomy: normalizeTaxonomySelection(taxonomy) },
+				)
 				toast.success('Story published. Further edits stay in your draft.')
 				return
 			}
@@ -1068,6 +1129,16 @@ export function StoryEditorPanel({
 						className="rounded-none"
 					/>
 				</div>
+			</div>
+			<div className="border-t border-border pt-3">
+				<EntityTaxonomyPicker
+					value={taxonomy}
+					onChange={setTaxonomy}
+					suggestedHashtags={suggestedHashtags}
+					existingCategories={initialStory?.labels}
+					disabled={isSaving || isProposal}
+					idPrefix="story-taxonomy"
+				/>
 			</div>
 		</EntityPanelSurface>
 	)

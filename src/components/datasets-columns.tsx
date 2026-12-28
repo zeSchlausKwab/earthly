@@ -15,6 +15,7 @@ import {
 	ProposalActionIcon,
 	ZoomActionIcon,
 } from './entity-action-icons'
+import { EntityTaxonomyChips } from './taxonomy'
 import { GeometryThumb, ListRow, RowActionButton } from './entity-list'
 import { ConfirmDeleteAction } from './info-panel/ConfirmDeleteAction'
 import { UserProfile } from './user-profile'
@@ -66,6 +67,12 @@ export interface DatasetColumnsContext {
 	isPublishing: boolean
 	deletingKey: string | null
 	allVisibleState: 'all' | 'none' | 'some'
+	onSelectTopic?: (topic: string) => void
+	onSelectRegion?: (region: string) => void
+	onSelectTag?: (tag: string) => void
+	activeTopics?: readonly string[]
+	activeRegions?: readonly string[]
+	activeTags?: readonly string[]
 }
 
 /**
@@ -194,6 +201,28 @@ export const createDatasetColumns = (
 					}}
 					titleAriaLabel={`Open map ${datasetName}`}
 					titleTitle="Show on map and inspect"
+					badges={
+						(event.topics?.length ?? 0) > 0 ||
+						(event.regions?.length ?? 0) > 0 ||
+						(event.hashtags?.length ?? 0) > 0 ||
+						event.isSnapshot ? (
+							<EntityTaxonomyChips
+								topics={event.topics}
+								regions={event.regions}
+								hashtags={event.hashtags}
+								roles={event.roles}
+								showRoles
+								compact
+								maxItems={4}
+								onSelectTopic={context.onSelectTopic}
+								onSelectRegion={context.onSelectRegion}
+								onSelectTag={context.onSelectTag}
+								activeTopics={context.activeTopics}
+								activeRegions={context.activeRegions}
+								activeTags={context.activeTags}
+							/>
+						) : undefined
+					}
 					meta={
 						<>
 							<UserProfile
@@ -219,17 +248,6 @@ export const createDatasetColumns = (
 								<>
 									<span>·</span>
 									<span>{Math.max(1, Math.round(event.datasetSize / 1024))} KB</span>
-								</>
-							) : null}
-							{event.hashtags?.length ? (
-								<>
-									<span>·</span>
-									<span>
-										{event.hashtags
-											.slice(0, 2)
-											.map((topic) => `#${topic}`)
-											.join(' ')}
-									</span>
 								</>
 							) : null}
 						</>

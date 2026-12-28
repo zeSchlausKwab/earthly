@@ -44,6 +44,16 @@ import {
 	EntityPanelShell,
 	EntityPanelSurface,
 } from '@/components/info-panel/EntityPanelShell'
+import {
+	EMPTY_TAXONOMY_SELECTION,
+	EntityTaxonomyPicker,
+	clearSightingTaxonomyDraft,
+	collectStoreCatalogHashtags,
+	normalizeTaxonomySelection,
+	readSightingTaxonomyDraft,
+	writeSightingTaxonomyDraft,
+	type TaxonomySelection,
+} from '@/components/taxonomy'
 import { BlossomUploaderButton } from '@/components/blossom/BlossomUploaderButton'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
@@ -118,11 +128,14 @@ function readInitialContent(initialSighting?: TemporalSighting | null): {
 	end?: number
 	geometry?: SightingGeometry
 	contextRefs: string[]
+	taxonomy: TaxonomySelection
 	draftKey: string
 } {
 	const editedEvent = initialSighting?.rawEvent()
 	if (editedEvent && isTemporalSighting(editedEvent)) {
 		const content = getTemporalSightingContent(editedEvent)
+		const draftKey = initialSighting?.dTag ?? NEW_SIGHTING_DRAFT_KEY
+		const savedTaxonomy = readSightingTaxonomyDraft(draftKey)
 		return {
 			title: content.title ?? '',
 			description: content.description ?? '',
@@ -134,7 +147,14 @@ function readInitialContent(initialSighting?: TemporalSighting | null): {
 			// drops every attachment (SIGHT-02 data loss). A draft-backed create has
 			// no cast, so it falls through to the empty draft branch below.
 			contextRefs: initialSighting?.contextReferences ?? [],
-			draftKey: initialSighting?.dTag ?? NEW_SIGHTING_DRAFT_KEY,
+			taxonomy:
+				savedTaxonomy ??
+				normalizeTaxonomySelection({
+					topics: initialSighting?.topics,
+					regions: initialSighting?.regions,
+					hashtags: initialSighting?.hashtags,
+				}),
+			draftKey,
 		}
 	}
 	const draftKey = initialSighting?.dTag ?? NEW_SIGHTING_DRAFT_KEY
@@ -146,6 +166,7 @@ function readInitialContent(initialSighting?: TemporalSighting | null): {
 		end: draft?.end,
 		geometry: draft?.geometry as SightingGeometry | undefined,
 		contextRefs: [],
+		taxonomy: readSightingTaxonomyDraft(draftKey) ?? EMPTY_TAXONOMY_SELECTION,
 		draftKey,
 	}
 }
@@ -190,6 +211,8 @@ export function SightingEditorPanel({
 	const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>(DEFAULT_EXPIRY_PRESET)
 	const [customExpiryEpoch, setCustomExpiryEpoch] = useState<number | undefined>(undefined)
 	const [contextRefs, setContextRefs] = useState<string[]>(initial.contextRefs)
+	const [taxonomy, setTaxonomy] = useState<TaxonomySelection>(initial.taxonomy)
+	const suggestedHashtags = useMemo(() => collectStoreCatalogHashtags(eventStore), [])
 	// NIP-92 imeta attachments (SPEC §6.1). Order matters: images[0] is the
 	// primary shown in the map pin bubble.
 	const [images, setImages] = useState<MediaAttachment[]>(initialSighting?.images ?? [])
@@ -218,6 +241,7 @@ export function SightingEditorPanel({
 		setExpiryPreset(DEFAULT_EXPIRY_PRESET)
 		setCustomExpiryEpoch(undefined)
 		setContextRefs(next.contextRefs)
+		setTaxonomy(next.taxonomy)
 		setImages(initialSighting?.images ?? [])
 		setGeometry(next.geometry)
 		setSaveError(null)
@@ -250,6 +274,7 @@ export function SightingEditorPanel({
 				end,
 				geometry: geometry as Point | LineString | Polygon | undefined,
 			})
+			writeSightingTaxonomyDraft(draftKey, taxonomy)
 		} catch {
 			setSaveError("Couldn't save your draft locally. Your text is still here — try again.")
 		}
@@ -288,11 +313,15 @@ export function SightingEditorPanel({
 				geometry: geometry as Geometry as Point | LineString | Polygon,
 			}
 
+			const normalizedTaxonomy = normalizeTaxonomySelection(taxonomy)
 			const options = {
 				content,
 				expiration: resolveExpiration(),
 				groupCoords: contextRefs,
 				images,
+				topics: normalizedTaxonomy.topics,
+				regions: normalizedTaxonomy.regions,
+				hashtags: normalizedTaxonomy.hashtags,
 			}
 
 			const editedEvent = initialSighting?.rawEvent()
@@ -304,6 +333,7 @@ export function SightingEditorPanel({
 					: await publishSighting(options, signer)
 
 			clearSightingDraft(draftKey)
+			clearSightingTaxonomyDraft(draftKey)
 			const cast = castEvent(signed, TemporalSighting, eventStore)
 			onSave(cast)
 			onClose()
@@ -435,6 +465,22 @@ export function SightingEditorPanel({
 						Draw an area instead
 					</button>
 				) : null}
+			</EntityPanelSurface>
+
+			<EntityPanelSurface tone="neutral" className="space-y-3">
+				<EntityPanelSectionHeader
+					eyebrow="Discovery"
+					title="Topics & tags"
+					description="Categorize this sighting with structured topics, regions, or freeform hashtags."
+				/>
+				<EntityTaxonomyPicker
+					value={taxonomy}
+					onChange={setTaxonomy}
+					suggestedHashtags={suggestedHashtags}
+					existingCategories={initialSighting?.labels}
+					disabled={isSaving}
+					idPrefix="sighting-taxonomy"
+				/>
 			</EntityPanelSurface>
 
 			<Collapsible

@@ -1,7 +1,21 @@
-import { resolveLocalMapPresentationSource } from '@/lib/map-presentation'
+import {
+	extractSemanticStoryReferencedCoordinates,
+	resolveLocalMapPresentationSource,
+} from '@/lib/map-presentation'
 import { castEvent } from 'applesauce-core/casts'
-import { accounts, eventStore } from '@/lib/nostr'
-import { Article, getArticleContent, isArticle } from '@/lib/nostr/article'
+import { accounts, eventStore, publish } from '@/lib/nostr'
+import {
+	Article,
+	ArticleFactory,
+	getArticleContent,
+	getArticleId,
+	isArticle,
+	type ArticleContent,
+	type ArticleEvent,
+} from '@/lib/nostr/article'
+import type { SignerLike } from '@/lib/nostr/entityFactory'
+import { noteSessionPublish } from '@/lib/nostr/sessionPublishes'
+import { getHashtags, getRegions, getTopics } from '@/lib/nostr/tags'
 import {
 	clearStoryDraft,
 	readStoryDraft,
@@ -9,10 +23,21 @@ import {
 	writeStoryDraft,
 	type StoryDraft,
 } from '@/lib/nostr/story/draft'
-import { editStory, publishStory, validateStoryPresentation, type StoryPublishOptions } from '@/lib/nostr/story/lifecycle'
+import { validateStoryPresentation, type StoryPublishOptions } from '@/lib/nostr/story/lifecycle'
 import type { CapturedDatasetPublication, PublishedDatasetReference } from '@/features/chat/referencePublishing/types'
-import { naddrToCoordinate, coordinateToNaddrReference } from '@/lib/nostr/references'
+import {
+	naddrToCoordinate,
+	coordinateToNaddrReference,
+	setAddressReferenceTags,
+} from '@/lib/nostr/references'
 import { resolveLocalStoryDependencies } from '@/features/chat/referencePublishing/localStoryDependencies'
+import {
+	EMPTY_TAXONOMY_SELECTION,
+	clearStoryTaxonomyDraft,
+	normalizeTaxonomySelection,
+	readStoryTaxonomyDraft,
+	type TaxonomySelection,
+} from '@/components/taxonomy/taxonomyState'
 import { getStoryEditorTarget, requestOpenStoryEditor } from './storyEditorBridge'
 import { useEditorStore } from './store'
 import type { DraftActionTarget } from './draftActions'
@@ -81,8 +106,79 @@ export function savedStoryHasChanges(target: StoryTarget): boolean | undefined {
 	}
 }
 
+function storyPublicationSigner(
+	signer: SignerLike,
+	validate: () => void,
+	options: StoryPublishOptions,
+): SignerLike {
+	const check = () => {
+		options.signal?.throwIfAborted()
+		validate()
+	}
+	if (typeof signer === 'function')
+		return (event) => {
+			check()
+			return signer(event)
+		}
+	return {
+		getPublicKey: () => signer.getPublicKey(),
+		signEvent: (event) => {
+			check()
+			return signer.signEvent(event)
+		},
+	}
+}
+
+async function signAndDeliverStoryWithTaxonomy(
+	base: ArticleEvent | null,
+	content: Partial<ArticleContent>,
+	taxonomy: TaxonomySelection,
+	signer: SignerLike,
+	validate: () => void,
+	options: StoryPublishOptions,
+) {
+	validate()
+	const effectiveContent = validateStoryPresentation(
+		base ? { ...getArticleContent(base), ...content } : content,
+	)
+	const referencedCoords = extractSemanticStoryReferencedCoordinates(effectiveContent.content)
+	const normalized = normalizeTaxonomySelection(taxonomy)
+	const factory = base
+		? ArticleFactory.modify(base).article(effectiveContent).hashtags([])
+		: ArticleFactory.create(effectiveContent)
+
+	const signed = await factory
+		.topics(normalized.topics)
+		.regions(normalized.regions)
+		.hashtags(normalized.hashtags)
+		.modifyPublicTags(setAddressReferenceTags(referencedCoords))
+		.sign(storyPublicationSigner(signer, validate, options))
+
+	options.onSigned?.(signed)
+	validate()
+	const responses = await publish(signed, {
+		routing: 'outbox',
+		signal: options.signal,
+		beforeCommit: () => {
+			validate()
+			options.beforeCommit?.()
+		},
+	})
+	options.onDelivery?.(signed, responses ?? [])
+	const dTag = getArticleId(signed)
+	if (dTag) {
+		noteSessionPublish({
+			type: 'story',
+			name: effectiveContent.title?.trim() || dTag,
+			coordinate: `${signed.kind}:${signed.pubkey}:${dTag}`,
+		})
+	}
+	return signed
+}
+
 /** Publish the clicked Story, without navigation, chat closure, or editor activation. */
 export async function publishSavedStory(target: StoryTarget, options: StoryPublishOptions & {
+	taxonomy?: TaxonomySelection
 	validate?: () => void
 	publishDependency?: (captured: CapturedDatasetPublication) => Promise<PublishedDatasetReference>
 	onProgress?: () => void
@@ -150,9 +246,25 @@ export async function publishSavedStory(target: StoryTarget, options: StoryPubli
 			},
 		})
 		validate()
-		const signed = base
-			? await editStory(base, content, signer, validate, options)
-			: await publishStory(content, signer, validate, options)
+		const resolvedTaxonomy = normalizeTaxonomySelection(
+			options.taxonomy ??
+				readStoryTaxonomyDraft(target.draftKey, account.pubkey) ??
+				(base
+					? {
+							topics: getTopics(base),
+							regions: getRegions(base),
+							hashtags: getHashtags(base),
+						}
+					: EMPTY_TAXONOMY_SELECTION),
+		)
+		const signed = await signAndDeliverStoryWithTaxonomy(
+			base,
+			content,
+			resolvedTaxonomy,
+			signer,
+			validate,
+			options,
+		)
 		const story = castEvent(signed, Article, eventStore)
 		const reference = coordinateToNaddrReference(`${story.kind}:${story.pubkey}:${story.dTag}`)
 		if (!reference || !story.dTag)
@@ -166,7 +278,11 @@ export async function publishSavedStory(target: StoryTarget, options: StoryPubli
 			publication: { reference, eventId: signed.id, fingerprint: storyContentFingerprint(content) },
 		}
 		mounted.get(target.draftKey)?.published()
-		if (target.draftKey !== story.dTag) clearStoryDraft(target.draftKey, account.pubkey)
+		clearStoryTaxonomyDraft(target.draftKey, account.pubkey)
+		if (target.draftKey !== story.dTag) {
+			clearStoryDraft(target.draftKey, account.pubkey)
+			clearStoryTaxonomyDraft(story.dTag, account.pubkey)
+		}
 		writeStoryDraft(story.dTag, retained, account.pubkey)
 		const { reconcileStoryThreadTarget } = await import('@/features/chat/store')
 		if (accounts.active !== account) return story

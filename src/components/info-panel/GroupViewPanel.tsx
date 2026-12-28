@@ -38,6 +38,13 @@ import { CommentsPanel } from '@/features/social/comments'
 import { useActiveAccount } from 'applesauce-react/hooks'
 import { RichContentRenderer } from '../editor'
 import type { GeoFeatureItem } from '../editor/GeoRichTextEditor'
+import {
+	EntityTaxonomyChips,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+	useSharedTaxonomyFilter,
+} from '../taxonomy'
 import { Button } from '../ui/button'
 import {
 	AlertDialog,
@@ -110,6 +117,7 @@ export function GroupViewPanel({
 	onObjectTabChange,
 }: GroupViewPanelProps) {
 	const viewContext = useEditorStore((state) => state.viewContext)
+	const sharedTaxonomyFilter = useSharedTaxonomyFilter()
 	const { encodeContextNaddr, clearFocus } = useRouting()
 	const activeAccount = useActiveAccount()
 	const [lockingDown, setLockingDown] = useState(false)
@@ -276,6 +284,17 @@ export function GroupViewPanel({
 								className="text-sm text-muted-foreground"
 							/>
 						)}
+						<EntityTaxonomyChips
+							topics={viewContext.topics}
+							regions={viewContext.regions}
+							hashtags={viewContext.hashtags}
+							onSelectTopic={toggleSharedTaxonomyTopic}
+							onSelectRegion={toggleSharedTaxonomyRegion}
+							onSelectTag={toggleSharedTaxonomyHashtag}
+							activeTopics={sharedTaxonomyFilter.topics}
+							activeRegions={sharedTaxonomyFilter.regions}
+							activeTags={sharedTaxonomyFilter.hashtags}
+						/>
 					</EntityPanelSurface>
 
 					{/* Curated lane FIRST — privileged, expanded, amber (D-08). */}

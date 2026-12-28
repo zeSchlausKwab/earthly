@@ -34,6 +34,8 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from '@/components/ui/select'
+import { TaxonomyFilterBar } from '@/components/taxonomy/TaxonomyFilterBar'
+import { countActiveTaxonomyFacets } from '@/components/taxonomy/taxonomyState'
 import { EntitySearchPopover, type SearchMode } from './EntitySearchPopover'
 import { EntitySearchInput } from './EntitySearchInput'
 import type { EntitySearchResult, EntitySearchSources, EntityType } from './types'
@@ -44,6 +46,14 @@ interface EntitySearchToolbarProps extends FilterState, FilterActions {
 	displayedCount: number
 	hasMore: boolean
 	placeholder?: string
+	/** Show the taxonomy (topic / region / hashtag) filter bar below search. Defaults to true. */
+	showTaxonomyFilter?: boolean
+	/** Show the "Include snapshots" toggle inside the taxonomy bar (Maps / Search). */
+	showSnapshotToggle?: boolean
+	/** Count of snapshot Maps collapsed out of view by default. */
+	hiddenSnapshotCount?: number
+	/** Catalog hashtags for `<datalist>` autocomplete in the hashtag filter. */
+	suggestedHashtags?: readonly string[]
 }
 
 const SORT_OPTIONS: {
@@ -61,20 +71,37 @@ export function EntitySearchToolbar({
 	searchQuery,
 	sortConfig,
 	displayLimit,
+	topics,
+	regions,
+	hashtags,
+	includeSnapshots,
 	setSearchQuery,
 	setSortConfig,
 	setDisplayLimit,
+	setTopics,
+	setRegions,
+	setHashtags,
+	setIncludeSnapshots,
 	totalCount,
 	filteredCount,
 	displayedCount,
 	placeholder,
+	showTaxonomyFilter = true,
+	showSnapshotToggle = false,
+	hiddenSnapshotCount = 0,
+	suggestedHashtags,
 }: EntitySearchToolbarProps) {
 	const sortValue = `${sortConfig.field}-${sortConfig.direction}` as const
 	const limitOptions = [...new Set([...LIMIT_OPTIONS, displayLimit])].sort((a, b) => a - b)
 	const mobile = useIsMobile()
 	const options = useContext(ListOptionsContext)
+	const taxonomyCount = countActiveTaxonomyFacets({ topics, regions, hashtags })
 	const activeCount =
-		options.activeCount + Number(sortValue !== 'recency-desc') + Number(Boolean(searchQuery))
+		options.activeCount +
+		Number(sortValue !== 'recency-desc') +
+		Number(Boolean(searchQuery)) +
+		taxonomyCount +
+		Number(showSnapshotToggle && includeSnapshots)
 
 	const handleSortChange = (value: string) => {
 		const [field, direction] = value.split('-') as [SortField, SortDirection]
@@ -82,101 +109,119 @@ export function EntitySearchToolbar({
 	}
 
 	return (
-		<div className="flex items-center gap-1.5">
-			<EntitySearchInput
-				value={searchQuery}
-				onChange={setSearchQuery}
-				placeholder={placeholder}
-				compact
-				className="flex-1 min-w-0"
-				inputClassName="min-h-11 md:min-h-0"
-			/>
-			{mobile ? (
-				<Popover>
-					<PopoverTrigger asChild>
-						<Button
-							variant="outline"
-							className="h-11 shrink-0 px-3"
-							aria-label={`Filters${activeCount ? ` (${activeCount} active)` : ''}`}
+		<div className="space-y-1.5">
+			<div className="flex items-center gap-1.5">
+				<EntitySearchInput
+					value={searchQuery}
+					onChange={setSearchQuery}
+					placeholder={placeholder}
+					compact
+					className="flex-1 min-w-0"
+					inputClassName="min-h-11 md:min-h-0"
+				/>
+				{mobile ? (
+					<Popover>
+						<PopoverTrigger asChild>
+							<Button
+								type="button"
+								variant="outline"
+								className="h-11 shrink-0 px-3"
+								aria-label={`Filters${activeCount ? ` (${activeCount} active)` : ''}`}
+							>
+								<SlidersHorizontal className="size-4" />
+								Filters{activeCount ? ` · ${activeCount}` : ''}
+							</Button>
+						</PopoverTrigger>
+						<PopoverContent
+							align="end"
+							className="z-[80] w-[min(340px,calc(100vw-24px))] space-y-3"
 						>
-							<SlidersHorizontal className="size-4" />
-							Filters{activeCount ? ` · ${activeCount}` : ''}
-						</Button>
-					</PopoverTrigger>
-					<PopoverContent align="end" className="z-[80] w-[min(340px,calc(100vw-24px))] space-y-3">
-						<div className="flex flex-wrap items-center gap-2 [&_button]:min-h-11 [&_button]:min-w-11">
-							{options.controls}
-						</div>
-						<label className="flex items-center justify-between gap-3 text-sm">
-							Sort
-							<select
-								aria-label="Sort results"
-								value={sortValue}
-								onChange={(e) => handleSortChange(e.target.value)}
-								className="h-11 min-w-36 border border-border bg-background px-2"
-							>
-								{SORT_OPTIONS.map((o) => (
-									<option key={o.value} value={o.value}>
-										{o.label}
-									</option>
+							<div className="flex flex-wrap items-center gap-2 [&_button]:min-h-11 [&_button]:min-w-11">
+								{options.controls}
+							</div>
+							<label className="flex items-center justify-between gap-3 text-sm">
+								Sort
+								<select
+									aria-label="Sort results"
+									value={sortValue}
+									onChange={(e) => handleSortChange(e.target.value)}
+									className="h-11 min-w-36 border border-border bg-background px-2"
+								>
+									{SORT_OPTIONS.map((o) => (
+										<option key={o.value} value={o.value}>
+											{o.label}
+										</option>
+									))}
+								</select>
+							</label>
+							<label className="flex items-center justify-between gap-3 text-sm">
+								Results
+								<select
+									aria-label="Number of results"
+									value={displayLimit}
+									onChange={(e) => setDisplayLimit(Number(e.target.value))}
+									className="h-11 min-w-36 border border-border bg-background px-2"
+								>
+									{limitOptions.map((limit) => (
+										<option key={limit} value={limit}>
+											Show {limit}
+										</option>
+									))}
+								</select>
+							</label>
+							<p className="text-xs text-muted-foreground">
+								{displayedCount} of {filteredCount} matching results
+							</p>
+						</PopoverContent>
+					</Popover>
+				) : (
+					<>
+						<Select value={sortValue} onValueChange={handleSortChange}>
+							<SelectTrigger size="sm" aria-label="Sort results" className="w-[110px] h-7 text-xs">
+								<SelectValue placeholder="Sort" />
+							</SelectTrigger>
+							<SelectContent>
+								{SORT_OPTIONS.map((opt) => (
+									<SelectItem key={opt.value} value={opt.value}>
+										<span className="flex items-center gap-1.5">
+											<opt.icon className="h-3 w-3" />
+											{opt.label}
+										</span>
+									</SelectItem>
 								))}
-							</select>
-						</label>
-						<label className="flex items-center justify-between gap-3 text-sm">
-							Results
-							<select
-								aria-label="Number of results"
-								value={displayLimit}
-								onChange={(e) => setDisplayLimit(Number(e.target.value))}
-								className="h-11 min-w-36 border border-border bg-background px-2"
-							>
+							</SelectContent>
+						</Select>
+						<Select value={String(displayLimit)} onValueChange={(v) => setDisplayLimit(Number(v))}>
+							<SelectTrigger size="sm" className="w-[70px] h-7 text-xs">
+								<SelectValue />
+							</SelectTrigger>
+							<SelectContent>
 								{limitOptions.map((limit) => (
-									<option key={limit} value={limit}>
+									<SelectItem key={limit} value={String(limit)}>
 										Show {limit}
-									</option>
+									</SelectItem>
 								))}
-							</select>
-						</label>
-						<p className="text-xs text-muted-foreground">
-							{displayedCount} of {filteredCount} matching results
-						</p>
-					</PopoverContent>
-				</Popover>
-			) : (
-				<>
-					<Select value={sortValue} onValueChange={handleSortChange}>
-						<SelectTrigger size="sm" aria-label="Sort results" className="w-[110px] h-7 text-xs">
-							<SelectValue placeholder="Sort" />
-						</SelectTrigger>
-						<SelectContent>
-							{SORT_OPTIONS.map((opt) => (
-								<SelectItem key={opt.value} value={opt.value}>
-									<span className="flex items-center gap-1.5">
-										<opt.icon className="h-3 w-3" />
-										{opt.label}
-									</span>
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-					<Select value={String(displayLimit)} onValueChange={(v) => setDisplayLimit(Number(v))}>
-						<SelectTrigger size="sm" className="w-[70px] h-7 text-xs">
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							{limitOptions.map((limit) => (
-								<SelectItem key={limit} value={String(limit)}>
-									Show {limit}
-								</SelectItem>
-							))}
-						</SelectContent>
-					</Select>
-					<span className="text-[11px] text-muted-foreground whitespace-nowrap">
-						{displayedCount}/{filteredCount}
-						{filteredCount !== totalCount && ` (${totalCount})`}
-					</span>
-				</>
-			)}
+							</SelectContent>
+						</Select>
+						<span className="text-[11px] text-muted-foreground whitespace-nowrap">
+							{displayedCount}/{filteredCount}
+							{filteredCount !== totalCount && ` (${totalCount})`}
+						</span>
+					</>
+				)}
+			</div>
+			{showTaxonomyFilter ? (
+				<TaxonomyFilterBar
+					value={{ topics, regions, hashtags, includeSnapshots }}
+					onTopicsChange={setTopics}
+					onRegionsChange={setRegions}
+					onHashtagsChange={setHashtags}
+					onIncludeSnapshotsChange={showSnapshotToggle ? setIncludeSnapshots : undefined}
+					showSnapshotToggle={showSnapshotToggle}
+					hiddenSnapshotCount={hiddenSnapshotCount}
+					suggestedHashtags={suggestedHashtags}
+				/>
+			) : null}
 		</div>
 	)
 }

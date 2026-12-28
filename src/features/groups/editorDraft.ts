@@ -31,6 +31,9 @@ export interface GroupEditorDraftSnapshot {
 	sampleJson: string
 	/** Raw embedded value; unsupported future versions survive unrelated edits. */
 	presentation?: unknown
+	topics?: string[]
+	regions?: string[]
+	hashtags?: string[]
 }
 
 export interface GroupEditorDraft extends GroupEditorDraftSnapshot {
@@ -178,6 +181,9 @@ function parseDraft(raw: unknown): GroupEditorDraft | null {
 		advancedJson: typeof value.advancedJson === 'string' ? value.advancedJson : '{}',
 		sampleJson: typeof value.sampleJson === 'string' ? value.sampleJson : '{}',
 		...(Object.hasOwn(value, 'presentation') ? { presentation: value.presentation } : {}),
+		...(Array.isArray(value.topics) ? { topics: stringList(value.topics) } : {}),
+		...(Array.isArray(value.regions) ? { regions: stringList(value.regions) } : {}),
+		...(Array.isArray(value.hashtags) ? { hashtags: stringList(value.hashtags) } : {}),
 		updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0,
 	}
 }

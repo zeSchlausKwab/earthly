@@ -2,6 +2,12 @@ import { Eye, EyeOff, Maximize2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import type { GeoDataset } from '@/lib/nostr/geo-event'
+import {
+	EntityTaxonomyChips,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+} from '../taxonomy'
 import { Button } from '../ui/button'
 import { UserProfile } from '../user-profile'
 import type { DatasetEditOptions } from './mapProposalPresentation'
@@ -65,15 +71,18 @@ export function DatasetActionCard({
 					interactive={false}
 				/>
 			</div>
-			{event.hashtags.length > 0 && (
-				<div className="flex flex-wrap gap-1">
-					{event.hashtags.slice(0, 3).map((tag) => (
-						<span key={tag} className="rounded bg-info/15 px-1.5 py-0.5 text-[10px] text-info">
-							#{tag}
-						</span>
-					))}
-				</div>
-			)}
+			<EntityTaxonomyChips
+				topics={event.topics}
+				regions={event.regions}
+				hashtags={event.hashtags}
+				roles={event.roles}
+				showRoles
+				compact
+				maxItems={5}
+				onSelectTopic={toggleSharedTaxonomyTopic}
+				onSelectRegion={toggleSharedTaxonomyRegion}
+				onSelectTag={toggleSharedTaxonomyHashtag}
+			/>
 			<div className="flex flex-col gap-2">
 				<MapEditActions
 					dataset={event}
