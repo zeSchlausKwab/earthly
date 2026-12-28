@@ -1,4 +1,4 @@
-import { Eye, EyeOff, RefreshCw } from 'lucide-react'
+import { Clock, Eye, EyeOff, RefreshCw } from 'lucide-react'
 import {
 	useState,
 	useCallback,
@@ -9,13 +9,9 @@ import {
 	type ReactNode,
 } from 'react'
 import type { FeatureCollection } from 'geojson'
-import { useGeoComments } from '../hooks/useGeoComments'
-import type { Article } from '@/lib/nostr/article'
-import type { GeoDataset } from '@/lib/nostr/geo-event'
+import { useGeoComments, type CommentTargetEntity } from '../hooks/useGeoComments'
 import type { GeoComment } from '@/lib/nostr/geo-comment'
-import type { MapContext } from '@/lib/nostr/map-context'
-import type { TemporalSighting } from '@/lib/nostr/temporal-sighting'
-import type { LiveBeacon } from '@/lib/nostr/live-beacon'
+import { TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { GeoCommentItem } from './GeoCommentItem'
@@ -25,13 +21,28 @@ import { GeoSocialActions } from './GeoSocialActions'
 import type { GeoFeatureItem } from '@/components/editor/GeoRichTextEditor'
 import { PanelTranslucencyContext } from '@/components/PanelTranslucencyContext'
 import { cn } from '@/lib/utils'
-import { sortCommentThreads, type CommentSort } from './commentPresentation'
+import {
+	commentMatchesTimeMapStep,
+	sortCommentThreads,
+	type CommentSort,
+	type CommentStepScope,
+} from './commentPresentation'
 
 const ROOT_COMPOSER_ID = 'root'
 
 interface CommentsPanelProps {
-	/** The dataset, context, Story, or Sighting to show comments for */
-	target: GeoDataset | MapContext | Article | TemporalSighting | LiveBeacon | null
+	/** The dataset, context, Story, Sighting, Beacon, or Time Map to show comments for */
+	target: CommentTargetEntity | null
+	/** Active Time Map step id (`["step", id]`) when viewing a kind-37528 Time Map */
+	activeStepId?: string
+	/** Human-readable label for the active Time Map step (e.g. date + label) */
+	activeStepLabel?: string
+	/** Initial step filter mode for Time Maps (`'step'` = active step + unanchored series comments, `'all'` = all steps) */
+	defaultStepScope?: CommentStepScope
+	/** Optional lookup map from step id to human-readable label for badges in `All` view */
+	stepLabelsById?: Readonly<Record<string, string>>
+	/** Optional callback when a reader clicks a comment's step badge to jump to that step */
+	onSelectStep?: (stepId: string) => void
 	/** Callback when a comment's GeoJSON visibility is toggled */
 	onCommentGeojsonVisibilityChange?: (comment: GeoComment, visible: boolean) => void
 	/** Callback to zoom to a comment's GeoJSON */
@@ -72,6 +83,11 @@ interface CommentsPanelProps {
  */
 export function CommentsPanel({
 	target,
+	activeStepId,
+	activeStepLabel,
+	defaultStepScope = 'step',
+	stepLabelsById,
+	onSelectStep,
 	onCommentGeojsonVisibilityChange,
 	onZoomToCommentGeojson,
 	onMentionVisibilityToggle,
@@ -86,9 +102,27 @@ export function CommentsPanel({
 	layout = 'docked',
 	className = '',
 }: CommentsPanelProps) {
-	const { comments, allComments, count, isLoading, postComment, postReply } = useGeoComments({
+	const isTimeMapTarget = target?.kind === TIME_MAP_KIND
+	const hasStepScopeControl = Boolean(isTimeMapTarget && activeStepId)
+	const [stepScope, setStepScope] = useState<CommentStepScope>(
+		hasStepScopeControl ? defaultStepScope : 'all',
+	)
+	const effectiveStepScope: CommentStepScope = hasStepScopeControl ? stepScope : 'all'
+
+	const {
+		comments,
+		allComments,
+		count,
+		totalCount: rawTotalCount,
+		isLoading,
+		postComment,
+		postReply,
+	} = useGeoComments({
 		target,
+		activeStepId: isTimeMapTarget ? activeStepId : undefined,
+		stepScope: effectiveStepScope,
 	})
+	const totalCount = rawTotalCount ?? count
 
 	const [activeComposerId, setActiveComposerId] = useState<string>(ROOT_COMPOSER_ID)
 	const [sort, setSort] = useState<CommentSort>('newest')
@@ -131,6 +165,16 @@ export function CommentsPanel({
 		() => allComments.filter((comment) => (comment.geojson?.features.length ?? 0) > 0),
 		[allComments],
 	)
+	// Map geo-annotations on a Time Map only draw markers matching the active step (or unanchored series annotations).
+	const stepScopedCommentsWithGeometry = useMemo(
+		() =>
+			isTimeMapTarget && activeStepId
+				? commentsWithGeometry.filter((comment) =>
+						commentMatchesTimeMapStep(comment, activeStepId),
+					)
+				: commentsWithGeometry,
+		[activeStepId, commentsWithGeometry, isTimeMapTarget],
+	)
 	const sortedComments = useMemo(
 		() => sortCommentThreads(comments, sort, reactionCounts),
 		[comments, sort, reactionCounts],
@@ -170,7 +214,24 @@ export function CommentsPanel({
 	)
 
 	useEffect(() => {
-		if (!onCommentGeojsonVisibilityChange || !entityAnnotationsVisible) return
+		if (!onCommentGeojsonVisibilityChange) return
+
+		if (isTimeMapTarget && activeStepId) {
+			for (const comment of commentsWithGeometry) {
+				const commentId = comment.commentId ?? comment.id ?? ''
+				if (!commentId) continue
+				const matches = commentMatchesTimeMapStep(comment, activeStepId)
+				if (!matches) {
+					onCommentGeojsonVisibilityChange(comment, false)
+				} else if (entityAnnotationsVisible) {
+					initializedCommentIdsRef.current.add(commentId)
+					onCommentGeojsonVisibilityChange(comment, true)
+				}
+			}
+			return
+		}
+
+		if (!entityAnnotationsVisible) return
 
 		for (const comment of commentsWithGeometry) {
 			const commentId = comment.commentId ?? comment.id ?? ''
@@ -179,7 +240,13 @@ export function CommentsPanel({
 			initializedCommentIdsRef.current.add(commentId)
 			onCommentGeojsonVisibilityChange(comment, true)
 		}
-	}, [commentsWithGeometry, entityAnnotationsVisible, onCommentGeojsonVisibilityChange])
+	}, [
+		activeStepId,
+		commentsWithGeometry,
+		entityAnnotationsVisible,
+		isTimeMapTarget,
+		onCommentGeojsonVisibilityChange,
+	])
 
 	const handleToggleEntityAnnotations = useCallback(() => {
 		if (!onCommentGeojsonVisibilityChange) return
@@ -187,13 +254,17 @@ export function CommentsPanel({
 		const nextVisible = !entityAnnotationsVisible
 		setEntityAnnotationsVisible(nextVisible)
 
-		for (const comment of commentsWithGeometry) {
+		for (const comment of stepScopedCommentsWithGeometry) {
 			const commentId = comment.commentId ?? comment.id ?? ''
 			if (!commentId) continue
 			initializedCommentIdsRef.current.add(commentId)
 			onCommentGeojsonVisibilityChange(comment, nextVisible)
 		}
-	}, [commentsWithGeometry, entityAnnotationsVisible, onCommentGeojsonVisibilityChange])
+	}, [
+		entityAnnotationsVisible,
+		onCommentGeojsonVisibilityChange,
+		stepScopedCommentsWithGeometry,
+	])
 
 	if (!target) {
 		return (
@@ -216,7 +287,12 @@ export function CommentsPanel({
 			<GeoCommentForm
 				onSubmit={handlePostComment}
 				onCancel={() => handleComposerTargetChange(ROOT_COMPOSER_ID)}
-				placeholder="Add a comment..."
+				placeholder={
+					hasStepScopeControl && activeStepLabel
+						? `Comment on ${activeStepLabel}...`
+						: 'Add a comment...'
+				}
+				stepAnchorLabel={hasStepScopeControl ? (activeStepLabel ?? activeStepId) : undefined}
 				attachedGeojson={attachedGeojson}
 				onClearAttachment={onClearAttachment}
 				availableFeatures={availableFeatures}
@@ -244,11 +320,47 @@ export function CommentsPanel({
 			)}
 			<div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border py-2 text-xs text-muted-foreground">
 				<span className="mr-auto font-mono text-[11px]">
-					{count} comment{count === 1 ? '' : 's'}
+					{hasStepScopeControl && effectiveStepScope === 'step' && totalCount !== count
+						? `${count} of ${totalCount} comment${totalCount === 1 ? '' : 's'}`
+						: `${count} comment${count === 1 ? '' : 's'}`}
 				</span>
+				{hasStepScopeControl && (
+					<div
+						className="inline-flex items-center border border-border"
+						role="group"
+						aria-label="Filter comments by step"
+					>
+						<button
+							type="button"
+							aria-pressed={effectiveStepScope === 'step'}
+							onClick={() => setStepScope('step')}
+							className={cn(
+								'min-h-7 px-2 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+								effectiveStepScope === 'step'
+									? 'bg-primary text-primary-foreground'
+									: 'bg-transparent text-muted-foreground hover:text-foreground',
+							)}
+						>
+							This step
+						</button>
+						<button
+							type="button"
+							aria-pressed={effectiveStepScope === 'all'}
+							onClick={() => setStepScope('all')}
+							className={cn(
+								'min-h-7 border-l border-border px-2 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+								effectiveStepScope === 'all'
+									? 'bg-primary text-primary-foreground'
+									: 'bg-transparent text-muted-foreground hover:text-foreground',
+							)}
+						>
+							All ({totalCount})
+						</button>
+					</div>
+				)}
 				{toolbarAction}
 				{mobileNavigation && <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={() => { setActiveComposerId(ROOT_COMPOSER_ID); mobileNavigation.onExpandComposer?.(); setFocusComposer(true) }}>Write a comment</Button>}
-				{commentsWithGeometry.length > 0 && onCommentGeojsonVisibilityChange && (
+				{stepScopedCommentsWithGeometry.length > 0 && onCommentGeojsonVisibilityChange && (
 					<Button
 						type="button"
 						variant="outline"
@@ -304,23 +416,48 @@ export function CommentsPanel({
 					</div>
 				) : (
 					<div>
-						{sortedComments.map((commentNode) => (
-							<GeoCommentItem
-								key={commentNode.event.id ?? commentNode.event.commentId}
-								commentNode={commentNode}
-								onReply={handlePostReply}
-								onToggleGeojsonVisibility={onCommentGeojsonVisibilityChange}
-								onZoomToGeojson={onZoomToCommentGeojson}
-								onMentionVisibilityToggle={onMentionVisibilityToggle}
-								onMentionZoomTo={onMentionZoomTo}
-								visibleGeojsonCommentIds={visibleGeojsonCommentIds}
-								availableFeatures={availableFeatures}
-								activeComposerId={activeComposerId}
-								onComposerTargetChange={handleComposerTargetChange}
-								focusCommentId={focusCommentId}
-								onReactionCountChange={handleReactionCountChange}
-							/>
-						))}
+						{sortedComments.map((commentNode) => {
+							const commentStepId = commentNode.event.stepId
+							const stepBadgeLabel = commentStepId
+								? (stepLabelsById?.[commentStepId] ?? commentStepId)
+								: undefined
+							return (
+								<div key={commentNode.event.id ?? commentNode.event.commentId}>
+									{isTimeMapTarget && commentStepId && (
+										<div className="flex items-center gap-1.5 pt-2 text-[10px] text-muted-foreground">
+											<Clock className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+											{onSelectStep ? (
+												<button
+													type="button"
+													onClick={() => onSelectStep(commentStepId)}
+													className="min-h-6 truncate border border-border/80 bg-muted/40 px-1.5 py-0.5 text-left font-mono text-[10px] text-foreground hover:border-primary/50 hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+												>
+													{stepBadgeLabel}
+												</button>
+											) : (
+												<span className="truncate border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+													{stepBadgeLabel}
+												</span>
+											)}
+										</div>
+									)}
+									<GeoCommentItem
+										commentNode={commentNode}
+										onReply={handlePostReply}
+										onToggleGeojsonVisibility={onCommentGeojsonVisibilityChange}
+										onZoomToGeojson={onZoomToCommentGeojson}
+										onMentionVisibilityToggle={onMentionVisibilityToggle}
+										onMentionZoomTo={onMentionZoomTo}
+										visibleGeojsonCommentIds={visibleGeojsonCommentIds}
+										availableFeatures={availableFeatures}
+										activeComposerId={activeComposerId}
+										onComposerTargetChange={handleComposerTargetChange}
+										focusCommentId={focusCommentId}
+										onReactionCountChange={handleReactionCountChange}
+									/>
+								</div>
+							)
+						})}
 					</div>
 				)}
 			</section>

@@ -1,4 +1,4 @@
-import { Check, Edit3, Info, MousePointer2, Send, Trash2, X } from 'lucide-react'
+import { Check, Clock, Edit3, Info, MousePointer2, Send, Trash2, X } from 'lucide-react'
 import type { FeatureCollection } from 'geojson'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -17,6 +17,8 @@ interface CommentAnnotationComposerProps {
 	onSubmit: (text: string, geojson: FeatureCollection) => Promise<void>
 	onCancel: () => void
 	availableFeatures?: GeoFeatureItem[]
+	/** Optional Time Map step label shown when the annotation will be anchored to a step. */
+	stepAnchorLabel?: string
 }
 
 interface EditorSnapshot {
@@ -36,6 +38,7 @@ export function CommentAnnotationComposer({
 	onSubmit,
 	onCancel,
 	availableFeatures = [],
+	stepAnchorLabel,
 }: CommentAnnotationComposerProps) {
 	const translucent = useContext(PanelTranslucencyContext)
 	const editor = useEditorStore((state) => state.editor)
@@ -181,6 +184,12 @@ export function CommentAnnotationComposer({
 						Comment Annotation
 					</div>
 					<div className="text-xs text-foreground">Draw a place on the map and add a note.</div>
+					{stepAnchorLabel && (
+						<div className="mt-1 inline-flex items-center gap-1 text-[11px] text-primary">
+							<Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+							<span>Anchored to {stepAnchorLabel}</span>
+						</div>
+					)}
 				</div>
 				<Button
 					type="button"

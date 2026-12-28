@@ -1,6 +1,7 @@
 import {
 	Check,
 	ChevronDown,
+	Clock,
 	Edit3,
 	MapPin,
 	MousePointer2,
@@ -56,6 +57,8 @@ interface GeoCommentFormProps {
 	/** Optional attached GeoJSON (from editor selection) */
 	attachedGeojson?: FeatureCollection | null
 	onClearAttachment?: () => void
+	/** Optional Time Map step label shown when the comment will be anchored to a step */
+	stepAnchorLabel?: string
 	/** Available features for $ mentions */
 	availableFeatures?: GeoFeatureItem[]
 	/** Whether `$` suggestions may query public relays in addition to local features */
@@ -77,6 +80,7 @@ export const GeoCommentForm = forwardRef<HTMLTextAreaElement, GeoCommentFormProp
 			autoFocus: _autoFocus = false,
 			attachedGeojson,
 			onClearAttachment,
+			stepAnchorLabel,
 			availableFeatures = [],
 			searchRelayMentions = true,
 			className = '',
@@ -354,6 +358,16 @@ export const GeoCommentForm = forwardRef<HTMLTextAreaElement, GeoCommentFormProp
 					if (canSubmit) event.currentTarget.requestSubmit()
 				}}
 			>
+				{/* Step anchor indicator for Time Maps */}
+				{stepAnchorLabel && (
+					<div className="flex items-center gap-1.5 border border-primary/30 bg-primary/5 px-2 py-1 text-[11px] text-foreground">
+						<Clock className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+						<span className="truncate">
+							Anchored to step: <strong className="font-medium">{stepAnchorLabel}</strong>
+						</span>
+					</div>
+				)}
+
 				{/* Editor */}
 				<div className="relative">
 					<GeoRichTextEditor

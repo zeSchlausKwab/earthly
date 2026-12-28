@@ -1,34 +1,34 @@
 import { GitPullRequest, RefreshCw } from 'lucide-react'
 import { useState, useCallback } from 'react'
 import { toast } from 'sonner'
-import { useGeoProposals } from '../hooks/useGeoProposals'
-import type { GeoDataset } from '@/lib/nostr/geo-event'
+import { useGeoProposals, type ProposalTargetEntity } from '../hooks/useGeoProposals'
 import type { GeoProposal } from '@/lib/nostr/geo-proposal'
 import { getProposalReviewState } from '@/lib/nostr/geo-proposal'
+import { TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import { ProposalCard } from './ProposalCard'
 
-interface ProposalsPanelProps {
-	/** The dataset to show proposals for */
-	target: GeoDataset | null
+interface ProposalsPanelProps<T extends ProposalTargetEntity = ProposalTargetEntity> {
+	/** The dataset or Time Map to show proposals for */
+	target: T | null
 	/** Current user's pubkey */
 	currentUserPubkey?: string
 	/** Callback when a proposal overlay visibility is toggled */
 	onToggleProposalOverlay?: (proposal: GeoProposal, visible: boolean) => void
-	/** Callback when a proposal is accepted (dataset republished) */
-	onProposalAccepted?: (dataset: GeoDataset) => void
+	/** Callback when a proposal is accepted (dataset or Time Map republished) */
+	onProposalAccepted?: (updated: T) => void
 	/** Set of proposal IDs whose overlay is visible */
 	visibleProposalIds?: Set<string>
 	className?: string
 }
 
-export function ProposalsPanel({
+export function ProposalsPanel<T extends ProposalTargetEntity = ProposalTargetEntity>({
 	target,
 	currentUserPubkey,
 	onToggleProposalOverlay,
 	onProposalAccepted,
 	visibleProposalIds = new Set(),
 	className = '',
-}: ProposalsPanelProps) {
+}: ProposalsPanelProps<T>) {
 	const { proposals, openCount, isLoading, acceptProposal, rejectProposal } = useGeoProposals({
 		target,
 	})
@@ -36,6 +36,7 @@ export function ProposalsPanel({
 	const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
 
 	const isOwner = !!(currentUserPubkey && target?.pubkey && currentUserPubkey === target.pubkey)
+	const isTimeMapTarget = target?.kind === TIME_MAP_KIND
 
 	const toggleExpanded = useCallback((proposalId: string) => {
 		setExpandedIds((prev) => {
@@ -52,9 +53,9 @@ export function ProposalsPanel({
 	const handleAccept = useCallback(
 		async (proposal: GeoProposal) => {
 			try {
-				const updatedDataset = await acceptProposal(proposal)
+				const updated = await acceptProposal(proposal)
 				toast.success('Proposal accepted')
-				onProposalAccepted?.(updatedDataset)
+				onProposalAccepted?.(updated as T)
 			} catch (error) {
 				console.error('Failed to accept proposal', error)
 				toast.error(error instanceof Error ? error.message : 'Failed to accept proposal')
@@ -92,7 +93,7 @@ export function ProposalsPanel({
 	if (!target) {
 		return (
 			<div className={`p-4 text-center text-sm text-muted-foreground ${className}`}>
-				Select a dataset to view edit proposals.
+				Select a Map or Time Map to view edit proposals.
 			</div>
 		)
 	}
@@ -134,7 +135,9 @@ export function ProposalsPanel({
 					<div className="text-center py-8 text-sm text-muted-foreground">
 						<GitPullRequest className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
 						<p>No edit proposals</p>
-						<p className="text-xs mt-1">Others can propose changes to this Map.</p>
+						<p className="text-xs mt-1">
+							Others can propose changes to this {isTimeMapTarget ? 'Time Map' : 'Map'}.
+						</p>
 					</div>
 				) : (
 					<div className="space-y-2">
@@ -149,8 +152,10 @@ export function ProposalsPanel({
 									isExpanded={expandedIds.has(id)}
 									isOverlayVisible={visibleProposalIds.has(id)}
 									onToggleExpanded={() => toggleExpanded(id)}
-									onToggleOverlay={() =>
-										onToggleProposalOverlay?.(pw.proposal, !visibleProposalIds.has(id))
+									onToggleOverlay={
+										onToggleProposalOverlay
+											? () => onToggleProposalOverlay(pw.proposal, !visibleProposalIds.has(id))
+											: undefined
 									}
 									onAccept={() => handleAccept(pw.proposal)}
 									onRequestChanges={(reason) => handleReject(pw.proposal, reason)}

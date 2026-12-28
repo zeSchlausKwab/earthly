@@ -11,13 +11,27 @@ import {
 	type GeoCommentEvent,
 } from '@/lib/nostr/geo-comment'
 import { useTimelineWithEose } from '@/lib/nostr/hooks'
-import { GEO_COMMENT_KIND } from '@/lib/nostr/kinds'
+import { GEO_COMMENT_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import type { Article } from '@/lib/nostr/article'
 import type { GeoDataset } from '@/lib/nostr/geo-event'
 import type { LiveBeacon } from '@/lib/nostr/live-beacon'
 import type { MapContext } from '@/lib/nostr/map-context'
 import type { TemporalSighting } from '@/lib/nostr/temporal-sighting'
+import type { TimeMap } from '@/lib/nostr/time-map'
 import { extractReferencedCoordinates, setAddressReferenceTags } from '@/lib/nostr/references'
+import {
+	commentMatchesTimeMapStep,
+	filterCommentThreadsByStep,
+	type CommentStepScope,
+} from '../comments/commentPresentation'
+
+export type CommentTargetEntity =
+	| GeoDataset
+	| MapContext
+	| Article
+	| TemporalSighting
+	| LiveBeacon
+	| TimeMap
 
 export interface CommentNode {
 	event: GeoComment
@@ -26,21 +40,41 @@ export interface CommentNode {
 }
 
 export interface UseGeoCommentsOptions {
-	target: GeoDataset | MapContext | Article | TemporalSighting | LiveBeacon | null
+	target: CommentTargetEntity | null
 	maxDepth?: number
+	/** Active Time Map step id (`["step", id]`). When targeting kind 37528, new comments attach this step anchor. */
+	activeStepId?: string
+	/** Filter returned threads to `'step'` (active step + unanchored series comments) or `'all'`. Defaults to `'all'`. */
+	stepScope?: CommentStepScope
+}
+
+export interface PostCommentOptions {
+	/** Override the `["step", id]` tag for this comment (`null` posts an unanchored series comment). */
+	stepId?: string | null
 }
 
 export interface UseGeoCommentsResult {
 	comments: CommentNode[]
 	allComments: GeoComment[]
+	/** Flat list of comments visible under the active `stepScope`. */
+	visibleComments: GeoComment[]
 	count: number
+	/** Total unfiltered comment count across all steps. */
+	totalCount: number
 	isLoading: boolean
-	postComment: (text: string, geojson?: FeatureCollection) => Promise<void>
-	postReply: (parentComment: GeoComment, text: string, geojson?: FeatureCollection) => Promise<void>
-	deleteComment: (comment: GeoComment) => Promise<void>
-	react: (
-		target: GeoDataset | MapContext | Article | TemporalSighting | LiveBeacon | GeoComment,
+	postComment: (
+		text: string,
+		geojson?: FeatureCollection,
+		options?: PostCommentOptions,
 	) => Promise<void>
+	postReply: (
+		parentComment: GeoComment,
+		text: string,
+		geojson?: FeatureCollection,
+		options?: PostCommentOptions,
+	) => Promise<void>
+	deleteComment: (comment: GeoComment) => Promise<void>
+	react: (target: CommentTargetEntity | GeoComment) => Promise<void>
 }
 
 /**
@@ -50,6 +84,8 @@ export interface UseGeoCommentsResult {
 export function useGeoComments({
 	target,
 	maxDepth = 10,
+	activeStepId,
+	stepScope = 'all',
 }: UseGeoCommentsOptions): UseGeoCommentsResult {
 	const [isPosting, setIsPosting] = useState(false)
 
@@ -73,7 +109,7 @@ export function useGeoComments({
 			.sort((a, b) => (a.created_at ?? 0) - (b.created_at ?? 0))
 	}, [events])
 
-	const comments = useMemo(() => {
+	const allThreads = useMemo(() => {
 		const nodeMap = new Map<string, CommentNode>()
 		const roots: CommentNode[] = []
 
@@ -111,8 +147,20 @@ export function useGeoComments({
 		return roots
 	}, [allComments, maxDepth])
 
+	const effectiveStepId = target?.kind === TIME_MAP_KIND ? activeStepId : undefined
+
+	const comments = useMemo(
+		() => filterCommentThreadsByStep(allThreads, effectiveStepId, stepScope),
+		[allThreads, effectiveStepId, stepScope],
+	)
+
+	const visibleComments = useMemo(() => {
+		if (!effectiveStepId || stepScope === 'all') return allComments
+		return allComments.filter((comment) => commentMatchesTimeMapStep(comment, effectiveStepId))
+	}, [allComments, effectiveStepId, stepScope])
+
 	const postComment = useCallback(
-		async (text: string, geojson?: FeatureCollection) => {
+		async (text: string, geojson?: FeatureCollection, options?: PostCommentOptions) => {
 			if (!target) throw new Error('No target')
 			const targetKind = target.kind
 			const targetPubkey = target.pubkey
@@ -127,11 +175,22 @@ export function useGeoComments({
 			try {
 				const address = `${targetKind}:${targetPubkey}:${targetDTag}`
 				const referencedCoords = extractReferencedCoordinates(text)
+				const resolvedStepId =
+					targetKind === TIME_MAP_KIND
+						? options?.stepId === null
+							? undefined
+							: (options?.stepId ?? activeStepId)
+						: undefined
 				// Preserve the parent's `a` tag so the threading reference isn't
 				// stripped by the rich-text sync.
 				const signed = await GeoCommentFactory.root(
 					{ text, geojson },
-					{ kind: targetKind, address, authorPubkey: targetPubkey },
+					{
+						kind: targetKind,
+						address,
+						authorPubkey: targetPubkey,
+						...(resolvedStepId ? { stepId: resolvedStepId } : {}),
+					},
 				)
 					.modifyPublicTags(setAddressReferenceTags(referencedCoords, [address]))
 					.withDerivedMetadata()
@@ -143,11 +202,16 @@ export function useGeoComments({
 				setIsPosting(false)
 			}
 		},
-		[target],
+		[activeStepId, target],
 	)
 
 	const postReply = useCallback(
-		async (parentComment: GeoComment, text: string, geojson?: FeatureCollection) => {
+		async (
+			parentComment: GeoComment,
+			text: string,
+			geojson?: FeatureCollection,
+			options?: PostCommentOptions,
+		) => {
 			if (!target) throw new Error('No target')
 			const targetKind = target.kind
 			const targetPubkey = target.pubkey
@@ -163,6 +227,12 @@ export function useGeoComments({
 				const rootAddress = `${targetKind}:${targetPubkey}:${targetDTag}`
 				const parentAddress = `${GEO_COMMENT_KIND}:${parentComment.pubkey}:${parentComment.commentId}`
 				const referencedCoords = extractReferencedCoordinates(text)
+				const resolvedStepId =
+					targetKind === TIME_MAP_KIND
+						? options?.stepId === null
+							? undefined
+							: (options?.stepId ?? parentComment.stepId ?? activeStepId)
+						: undefined
 				const signed = await GeoCommentFactory.reply(
 					{ text, geojson },
 					{
@@ -170,6 +240,7 @@ export function useGeoComments({
 						rootAddress,
 						rootPubkey: targetPubkey,
 						parent: parentComment.event as GeoCommentEvent,
+						...(resolvedStepId ? { stepId: resolvedStepId } : {}),
 					},
 				)
 					// Preserve the parent address so the rich-text sync can't drop it.
@@ -182,7 +253,7 @@ export function useGeoComments({
 				setIsPosting(false)
 			}
 		},
-		[target],
+		[activeStepId, target],
 	)
 
 	const deleteComment = useCallback(async (comment: GeoComment) => {
@@ -192,9 +263,7 @@ export function useGeoComments({
 	}, [])
 
 	const react = useCallback(
-		async (
-			reactTarget: GeoDataset | MapContext | Article | TemporalSighting | LiveBeacon | GeoComment,
-		) => {
+		async (reactTarget: CommentTargetEntity | GeoComment) => {
 			const signer = accounts.signer
 			if (!signer) throw new Error('No active account')
 			// Pull the raw NostrEvent from an applesauce Cast (`.event`) or a
@@ -213,7 +282,9 @@ export function useGeoComments({
 	return {
 		comments,
 		allComments,
-		count: allComments.length,
+		visibleComments,
+		count: visibleComments.length,
+		totalCount: allComments.length,
 		isLoading: subscriptionLoading || isPosting,
 		postComment,
 		postReply,

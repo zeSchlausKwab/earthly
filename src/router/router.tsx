@@ -18,6 +18,10 @@ import { EarthlyRouteStateProvider } from './routeState'
 
 const LazyAppRoute = lazyRouteComponent(() => import('../App'), 'App')
 const LazyReadRoute = lazyRouteComponent(() => import('../pages/read/ReadRoute'), 'ReadRoute')
+const LazyTimeMapRoute = lazyRouteComponent(
+	() => import('../features/time-map/TimeMapRoute'),
+	'TimeMapRoute',
+)
 
 function syncClientRouteHead(pathname: string, routeState: ReturnType<typeof parseEarthlyRoute>) {
 	if (typeof document === 'undefined' || typeof window === 'undefined') return
@@ -47,6 +51,13 @@ function syncClientRouteHead(pathname: string, routeState: ReturnType<typeof par
 		!routeState.edit
 	) {
 		canonicalHref = `${origin}/read/${routeState.id}`
+	} else if (pathname.startsWith('/timemap/')) {
+		const segments = pathname.split('/').filter(Boolean)
+		const id = segments[1]
+		const isEdit = segments[2] === 'edit' || id === 'new'
+		if (id && !isEdit) {
+			canonicalHref = `${origin}/timemap/${id}`
+		}
 	} else if (
 		(routeState.kind === 'map' ||
 			routeState.kind === 'atlas' ||
@@ -129,6 +140,7 @@ export interface CreateEarthlyRouterOptions {
 	/** Lightweight test doubles can avoid loading the full editor bundle. */
 	appComponent?: RouteComponent
 	readComponent?: RouteComponent
+	timeMapComponent?: RouteComponent
 }
 
 const NEW_APP_PATHS = [
@@ -193,6 +205,7 @@ const LEGACY_SHARE_PREFIXES = ['geoevent', 'mapcontext', 'context', 'beacon'] as
 export function createEarthlyRouter(options: CreateEarthlyRouterOptions = {}) {
 	const AppComponent = options.appComponent ?? LazyAppRoute
 	const ReadComponent = options.readComponent ?? LazyReadRoute
+	const TimeMapComponent = options.timeMapComponent ?? LazyTimeMapRoute
 	const rootRoute = createRootRoute({
 		component: RootLayout,
 		validateSearch: normalizeEarthlySearch,
@@ -212,6 +225,23 @@ export function createEarthlyRouter(options: CreateEarthlyRouterOptions = {}) {
 			getParentRoute: () => rootRoute,
 			path: '/read/$naddr/comment/$commentId',
 			component: ReadComponent,
+		}),
+	]
+	const timeMapRoutes = [
+		createRoute({
+			getParentRoute: () => rootRoute,
+			path: '/timemap/$id',
+			component: TimeMapComponent,
+		}),
+		createRoute({
+			getParentRoute: () => rootRoute,
+			path: '/timemap/$id/edit',
+			component: TimeMapComponent,
+		}),
+		createRoute({
+			getParentRoute: () => rootRoute,
+			path: '/timemap/$id/comment/$commentId',
+			component: TimeMapComponent,
 		}),
 	]
 	const lensEntryRoute = createRoute({
@@ -278,6 +308,7 @@ export function createEarthlyRouter(options: CreateEarthlyRouterOptions = {}) {
 
 	const routeTree = rootRoute.addChildren([
 		...readerRoutes,
+		...timeMapRoutes,
 		lensEntryRoute,
 		...newAppRoutes,
 		...legacySidebarRoutes,

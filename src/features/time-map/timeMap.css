@@ -1,0 +1,238 @@
+/* Time Map viewer, floating timeline scrubber dock, editor validation, and clean capture stage */
+
+.tm-visually-hidden:where(:not(:focus-within, :active)) {
+	position: absolute !important;
+	clip-path: inset(50%) !important;
+	overflow: hidden !important;
+	width: 1px !important;
+	height: 1px !important;
+	margin: -1px !important;
+	padding: 0 !important;
+	border: 0 !important;
+	white-space: nowrap !important;
+}
+
+.tm-viewer {
+	position: relative;
+	display: grid;
+	grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
+	height: 100dvh;
+	width: 100%;
+	overflow: hidden;
+	background: var(--background);
+	color: var(--foreground);
+}
+
+.tm-viewer--margin-collapsed {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.tm-viewer--stage {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.tm-viewer--chromeless {
+	border: 0;
+	margin: 0;
+	padding: 0;
+}
+
+.tm-margin {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	height: 100%;
+	border-inline-end: 1px solid var(--border);
+	background: var(--card);
+	z-index: 20;
+}
+
+.tm-stage {
+	position: relative;
+	min-width: 0;
+	min-height: 0;
+	height: 100%;
+	width: 100%;
+	overflow: hidden;
+}
+
+/* Floating bottom chronological scrubber dock */
+.tm-scrubber-dock {
+	position: absolute;
+	inset-inline: 1rem;
+	inset-block-end: 1rem;
+	z-index: 15;
+	display: flex;
+	justify-content: center;
+	pointer-events: none;
+}
+
+.tm-scrubber-dock__panel {
+	pointer-events: auto;
+	width: min(100%, 48rem);
+	border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+	background: color-mix(in oklab, var(--card) 92%, transparent);
+	backdrop-filter: blur(12px);
+	box-shadow: 0 10px 30px -12px rgb(0 0 0 / 0.35);
+	padding: 0.625rem 0.875rem;
+}
+
+/* Native range slider styled cleanly with separate WebKit/Firefox pseudo-element blocks */
+.tm-slider {
+	--slider-track-size: 0.375rem;
+	--slider-thumb-size: 1.125rem;
+	--slider-track-radius: 999px;
+	--slider-thumb-radius: 50%;
+	--slider-track-color: color-mix(in oklab, var(--muted-foreground) 32%, transparent);
+	--slider-fill-color: var(--primary);
+	--slider-thumb-color: var(--primary);
+	--slider-direction: to right;
+	--attr-min: attr(min type(<number>), 0);
+	--attr-max: attr(max type(<number>), 1);
+	--control-value: attr(value type(<number>), 0);
+	--slider-progress: calc(progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%);
+
+	appearance: none;
+	inline-size: 100%;
+	block-size: 2.25rem;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	cursor: pointer;
+}
+
+.tm-slider:dir(rtl) {
+	--slider-direction: to left;
+}
+
+@supports not (opacity: progress(1, 0, 100)) {
+	.tm-slider {
+		--slider-span: max(1, calc(var(--attr-max) - var(--attr-min)));
+		--slider-progress: calc(((var(--control-value) - var(--attr-min)) / var(--slider-span)) * 100%);
+	}
+}
+
+.tm-slider:focus-visible {
+	outline: 2px solid var(--slider-fill-color);
+	outline-offset: 4px;
+}
+
+/* WebKit/Blink */
+.tm-slider::-webkit-slider-runnable-track {
+	block-size: var(--slider-track-size);
+	border: 0;
+	border-radius: var(--slider-track-radius);
+	background: linear-gradient(
+		var(--slider-direction),
+		var(--slider-fill-color) var(--slider-progress),
+		var(--slider-track-color) var(--slider-progress)
+	);
+}
+
+.tm-slider::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	appearance: none;
+	inline-size: var(--slider-thumb-size);
+	block-size: var(--slider-thumb-size);
+	margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+	border: 2px solid var(--card);
+	border-radius: var(--slider-thumb-radius);
+	background: var(--slider-thumb-color);
+	box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+}
+
+/* Firefox */
+.tm-slider::-moz-range-track {
+	block-size: var(--slider-track-size);
+	border: 0;
+	border-radius: var(--slider-track-radius);
+	background: var(--slider-track-color);
+}
+
+.tm-slider::-moz-range-progress {
+	block-size: var(--slider-track-size);
+	border-radius: var(--slider-track-radius);
+	background: var(--slider-fill-color);
+}
+
+.tm-slider::-moz-range-thumb {
+	inline-size: var(--slider-thumb-size);
+	block-size: var(--slider-thumb-size);
+	border: 2px solid var(--card);
+	border-radius: var(--slider-thumb-radius);
+	background: var(--slider-thumb-color);
+	box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+}
+
+/* Clean capture caption pill for ?stage=1&chrome=0 */
+.tm-stage-caption {
+	position: absolute;
+	inset-inline-start: 1rem;
+	inset-block-end: 1rem;
+	z-index: 15;
+	max-width: min(32rem, calc(100vw - 2rem));
+	border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+	background: color-mix(in oklab, var(--card) 88%, transparent);
+	backdrop-filter: blur(10px);
+	padding: 0.5rem 0.875rem;
+	pointer-events: none;
+}
+
+/* Motion opt-in: static by default under prefers-reduced-motion: reduce */
+@media (prefers-reduced-motion: no-preference) {
+	.tm-scrubber-dock__panel,
+	.tm-stage-caption {
+		transition:
+			opacity 180ms ease-out,
+			transform 180ms ease-out;
+	}
+}
+
+/* Post-interaction form validation styling (never highlights untouched fields on initial load) */
+.tm-field-input:is(:user-invalid, .tm-user-invalid),
+.tm-field-input[aria-invalid='true'] {
+	border-color: var(--destructive);
+	background-color: color-mix(in oklab, var(--destructive) 6%, var(--card));
+}
+
+.tm-field-input:focus-visible {
+	outline: 2px solid var(--primary);
+	outline-offset: 2px;
+}
+
+/* Enforce touch targets on coarse pointers */
+@media (pointer: coarse) {
+	.tm-scrubber-btn {
+		min-block-size: 44px;
+		min-inline-size: 44px;
+	}
+	.tm-slider {
+		block-size: 2.75rem;
+		--slider-thumb-size: 1.5rem;
+	}
+}
+
+/* Mobile stacked layout */
+@media (max-width: 900px) {
+	.tm-viewer:not(.tm-viewer--stage):not(.tm-viewer--margin-collapsed) {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(42dvh, 50dvh) minmax(0, 1fr);
+	}
+
+	.tm-viewer:not(.tm-viewer--stage):not(.tm-viewer--margin-collapsed) .tm-stage {
+		order: 1;
+	}
+
+	.tm-viewer:not(.tm-viewer--stage):not(.tm-viewer--margin-collapsed) .tm-margin {
+		order: 2;
+		border-inline-end: 0;
+		border-block-start: 1px solid var(--border);
+	}
+
+	.tm-scrubber-dock {
+		inset-inline: 0.5rem;
+		inset-block-end: 0.5rem;
+	}
+}

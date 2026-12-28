@@ -19,7 +19,16 @@ import {
 	LIVE_BEACON_KIND,
 	MAP_CONTEXT_KIND,
 	TEMPORAL_SIGHTING_KIND,
+	TIME_MAP_KIND,
 } from './lib/nostr/kinds'
+import {
+	buildTimeMapJsonLd,
+	createTimeMapOGMeta,
+	fetchCachedTimeMapOGData,
+	getTimeMapCatalogItems,
+	renderTimeMapSsrHtml,
+	warmTimeMapCatalog,
+} from './features/time-map/timeMapServer'
 import { buildWorkerSource } from './lib/workers/buildWorker'
 import { WORKER_ASSETS, type WorkerId } from './lib/workers/workerAssets'
 import {
@@ -764,6 +773,50 @@ async function handleSightingRoute(req: BunRouteRequest): Promise<Response> {
 	})
 }
 
+/** Canonical Time Map (`kind 37528`) route with step-aware OG metadata and SSR HTML. */
+async function handleTimeMapRoute(req: BunRouteRequest): Promise<Response> {
+	const naddr = req.params.naddr ?? ''
+	if (!isNaddrForKind(naddr, TIME_MAP_KIND)) return serveNotFoundAppShell(req)
+
+	const baseUrl = getBaseUrl(req)
+	const canonicalNaddr = toBareNaddr(naddr)
+	const url = new URL(req.url)
+	const stepQuery = {
+		...(url.searchParams.get('at') ? { at: url.searchParams.get('at')! } : {}),
+		...(url.searchParams.get('step') ? { step: url.searchParams.get('step')! } : {}),
+	}
+	const [{ data, cacheStatus }, catalog] = await Promise.all([
+		fetchCachedTimeMapOGData(naddr, serverConfig.relayUrl, { waitForFreshMs: 3000 }),
+		getSeoCatalog(serverConfig.relayUrl, { waitForFreshMs: 800 }),
+	])
+	if (!data) return serveNotFoundAppShell(req)
+
+	const meta = createTimeMapOGMeta({
+		baseUrl,
+		canonicalNaddr,
+		data,
+		query: stepQuery,
+	})
+	const authorName = catalog.profiles[data.authorPubkey]?.name
+	const imageUrl = meta.image ?? `${baseUrl}/static/og-default.png`
+	return serveEntityAppShell(
+		{
+			...meta,
+			jsonLd: buildTimeMapJsonLd({
+				baseUrl,
+				canonicalUrl: meta.canonicalUrl ?? meta.url,
+				data,
+				imageUrl,
+				authorName,
+			}),
+		},
+		{
+			cacheStatus,
+			ssrHtml: renderTimeMapSsrHtml(data, catalog, imageUrl, stepQuery),
+		},
+	)
+}
+
 /** Permanent 301 redirect from legacy /beacon/:naddr share URLs to /live/:naddr. */
 function handleBeaconRoute(req: BunRouteRequest): Response {
 	const naddr = req.params.naddr ?? ''
@@ -1001,24 +1054,33 @@ const apiRoutes: Record<string, BunRoute> = {
 	},
 	'/s/:slug': withCanonicalHost(async (req) => {
 		const slug = req.params.slug ?? ''
-		const catalog = await getSeoCatalog(serverConfig.relayUrl, {
-			waitForFreshMs: 3500,
-			shortlinkAdminPubkeys: SHORTLINK_ADMIN_PUBKEYS,
-		})
-		let target = resolveShortlinkTarget(slug, {
-			registryBySlug: catalog.shortlinks,
-			catalogItems: catalog.items,
-		})
-		// Debounced on-miss refresh so freshly published entities resolve within seconds.
-		if (!target) {
-			const refreshed = await getSeoCatalog(serverConfig.relayUrl, {
-				forceRefresh: true,
+		const [catalog, timeMapItems] = await Promise.all([
+			getSeoCatalog(serverConfig.relayUrl, {
 				waitForFreshMs: 3500,
 				shortlinkAdminPubkeys: SHORTLINK_ADMIN_PUBKEYS,
-			})
+			}),
+			getTimeMapCatalogItems(serverConfig.relayUrl, { waitForFreshMs: 2500 }),
+		])
+		let target = resolveShortlinkTarget(slug, {
+			registryBySlug: catalog.shortlinks,
+			catalogItems: [...catalog.items, ...timeMapItems],
+		})
+		// Debounced on-miss refresh so freshly published entities (including kind-37528 Time Maps) resolve within seconds.
+		if (!target) {
+			const [refreshed, refreshedTimeMaps] = await Promise.all([
+				getSeoCatalog(serverConfig.relayUrl, {
+					forceRefresh: true,
+					waitForFreshMs: 3500,
+					shortlinkAdminPubkeys: SHORTLINK_ADMIN_PUBKEYS,
+				}),
+				getTimeMapCatalogItems(serverConfig.relayUrl, {
+					forceRefresh: true,
+					waitForFreshMs: 3500,
+				}),
+			])
 			target = resolveShortlinkTarget(slug, {
 				registryBySlug: refreshed.shortlinks,
-				catalogItems: refreshed.items,
+				catalogItems: [...refreshed.items, ...refreshedTimeMaps],
 			})
 		}
 		if (!target) {
@@ -1063,8 +1125,9 @@ if (!isProduction) {
 	}
 
 	if (isProduction) {
-		// Pre-warm the public Nostr SEO catalog + operator shortlink registry in the background.
+		// Pre-warm the public Nostr SEO catalog, kind-37528 Time Map catalog, and operator shortlink registry in the background.
 		warmSeoCatalog(serverConfig.relayUrl, SHORTLINK_ADMIN_PUBKEYS)
+		warmTimeMapCatalog(serverConfig.relayUrl)
 
 		// Stable public page, entity, OG, and legacy redirect routes (production only).
 		const ogRoutes: Record<string, BunRoute> = {
@@ -1079,6 +1142,11 @@ if (!isProduction) {
 			'/atlas/:naddr/comment/:commentId': withCanonicalHost(handleAtlasAppRoute),
 			'/live/:naddr': withCanonicalHost(handleLiveAppRoute),
 			'/live/:naddr/comment/:commentId': withCanonicalHost(handleLiveAppRoute),
+			'/timemap/:naddr': withCanonicalHost(handleTimeMapRoute),
+			'/timemap/:naddr/comment/:commentId': withCanonicalHost(handleTimeMapRoute),
+			'/timemap/:naddr/edit': withCanonicalHost((req) =>
+				serveNoindexAppShell(req, 'Edit Time Map'),
+			),
 			'/geoevent/:naddr': withCanonicalHost(handleGeoEventRoute),
 			'/geoevent/:naddr/comment/:commentId': withCanonicalHost(handleGeoEventRoute),
 			'/context/:naddr': withCanonicalHost(handleContextRoute),

@@ -16,6 +16,8 @@ import { UserProfile } from '@/components/user-profile'
 import { GeoCommentForm } from '../comments'
 import type { ProposalWithStatus } from '../hooks/useGeoProposals'
 import { getProposalReviewState, type ProposalReviewState } from '@/lib/nostr/geo-proposal'
+import { TIME_MAP_KIND } from '@/lib/nostr/kinds'
+import { formatTemporalRange, sortTimeMapSteps } from '@/lib/nostr/time-map/temporal'
 
 interface ProposalCardProps {
 	proposalWithStatus: ProposalWithStatus
@@ -23,7 +25,7 @@ interface ProposalCardProps {
 	isExpanded: boolean
 	isOverlayVisible: boolean
 	onToggleExpanded: () => void
-	onToggleOverlay: () => void
+	onToggleOverlay?: () => void
 	onAccept: () => void
 	onRequestChanges: (reason: string) => Promise<void>
 	onReject: () => Promise<void>
@@ -51,7 +53,13 @@ export function ProposalCard({
 	const { proposal, status, statusInfo } = proposalWithStatus
 	const [showChangesNeededForm, setShowChangesNeededForm] = useState(false)
 
-	const featureCount = proposal.featureCollection.features.length
+	const isTimeMapProposal = proposal.targetKind === TIME_MAP_KIND
+	const proposedTimeMap = isTimeMapProposal ? proposal.timeMapContent : undefined
+	const proposedSteps = useMemo(
+		() => (proposedTimeMap ? sortTimeMapSteps(proposedTimeMap.steps) : []),
+		[proposedTimeMap],
+	)
+	const featureCount = isTimeMapProposal ? 0 : proposal.featureCollection.features.length
 	const description = proposal.description
 	const statusReason = statusInfo?.reason?.trim()
 	const reviewState = getProposalReviewState(status, statusReason)
@@ -129,10 +137,65 @@ export function ProposalCard({
 							/>
 						)}
 
-						{/* Feature count */}
-						<div className="text-[10px] text-muted-foreground">
-							{featureCount} feature{featureCount === 1 ? '' : 's'}
-						</div>
+						{/* Payload summary */}
+						{isTimeMapProposal ? (
+							proposedTimeMap ? (
+								<div className="space-y-1.5 rounded-none border border-border bg-muted/30 p-2 text-xs">
+									<div className="font-medium text-foreground">
+										{proposedTimeMap.title || 'Untitled Time Map'}
+									</div>
+									{proposedTimeMap.summary && (
+										<p className="text-[11px] text-muted-foreground">{proposedTimeMap.summary}</p>
+									)}
+									<div className="text-[10px] text-muted-foreground">
+										{proposedSteps.length} step{proposedSteps.length === 1 ? '' : 's'}
+										{proposedSteps.length > 0 && (
+											<>
+												{' · '}
+												{formatTemporalRange(
+													proposedSteps[0]!.at,
+													proposedSteps[proposedSteps.length - 1]!.end ??
+														proposedSteps[proposedSteps.length - 1]!.at,
+												)}
+											</>
+										)}
+										{(proposedTimeMap.baseLayers?.length ?? 0) > 0 && (
+											<>
+												{' · '}
+												{proposedTimeMap.baseLayers!.length} base layer
+												{proposedTimeMap.baseLayers!.length === 1 ? '' : 's'}
+											</>
+										)}
+									</div>
+									{proposedSteps.length > 0 && (
+										<ol className="space-y-0.5 border-t border-border pt-1.5 text-[11px] text-muted-foreground">
+											{proposedSteps.slice(0, 6).map((step) => (
+												<li key={step.id} className="truncate">
+													<span className="font-mono text-foreground">
+														{formatTemporalRange(step.at, step.end)}
+													</span>
+													{step.label ? ` — ${step.label}` : ''}
+												</li>
+											))}
+											{proposedSteps.length > 6 && (
+												<li className="text-[10px]">
+													+{proposedSteps.length - 6} more step
+													{proposedSteps.length - 6 === 1 ? '' : 's'}
+												</li>
+											)}
+										</ol>
+									)}
+								</div>
+							) : (
+								<div className="text-[11px] text-destructive">
+									Invalid Time Map proposal payload
+								</div>
+							)
+						) : (
+							<div className="text-[10px] text-muted-foreground">
+								{featureCount} feature{featureCount === 1 ? '' : 's'}
+							</div>
+						)}
 
 						{statusReason && (
 							<div className="rounded-md border border-primary/40 bg-primary/10 p-2">
@@ -146,39 +209,41 @@ export function ProposalCard({
 						{/* Action row */}
 						<div className="flex flex-wrap items-center gap-1.5 pt-1">
 							{/* Preview toggle */}
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<Button
-										variant="ghost"
-										size="sm"
-										type="button"
-										onClick={(e) => {
-											e.stopPropagation()
-											onToggleOverlay()
-										}}
-										aria-label={
-											isOverlayVisible ? 'Hide proposal preview' : 'Preview proposal change'
-										}
-										title={isOverlayVisible ? 'Hide preview' : 'Preview change'}
-										aria-pressed={isOverlayVisible}
-										className={`h-7 gap-1.5 px-2 text-[11px] ${
-											isOverlayVisible
-												? 'text-info bg-info/15'
-												: 'text-muted-foreground hover:text-info'
-										}`}
-									>
-										{isOverlayVisible ? (
-											<Eye className="h-3.5 w-3.5" />
-										) : (
-											<EyeOff className="h-3.5 w-3.5" />
-										)}
-										<span>{isOverlayVisible ? 'Hide preview' : 'Preview change'}</span>
-									</Button>
-								</TooltipTrigger>
-								<TooltipContent>
-									{isOverlayVisible ? 'Hide preview' : 'Preview on map'}
-								</TooltipContent>
-							</Tooltip>
+							{onToggleOverlay && (
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button
+											variant="ghost"
+											size="sm"
+											type="button"
+											onClick={(e) => {
+												e.stopPropagation()
+												onToggleOverlay()
+											}}
+											aria-label={
+												isOverlayVisible ? 'Hide proposal preview' : 'Preview proposal change'
+											}
+											title={isOverlayVisible ? 'Hide preview' : 'Preview change'}
+											aria-pressed={isOverlayVisible}
+											className={`h-7 gap-1.5 px-2 text-[11px] ${
+												isOverlayVisible
+													? 'text-info bg-info/15'
+													: 'text-muted-foreground hover:text-info'
+											}`}
+										>
+											{isOverlayVisible ? (
+												<Eye className="h-3.5 w-3.5" />
+											) : (
+												<EyeOff className="h-3.5 w-3.5" />
+											)}
+											<span>{isOverlayVisible ? 'Hide preview' : 'Preview change'}</span>
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent>
+										{isOverlayVisible ? 'Hide preview' : 'Preview on map'}
+									</TooltipContent>
+								</Tooltip>
+							)}
 
 							{/* Accept / Reject — only for owner on open proposals */}
 							{isOwner && status === 'open' && (

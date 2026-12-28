@@ -5,12 +5,14 @@ import { accounts, eventStore, publish } from '@/lib/nostr'
 import { useTimelineWithEose } from '@/lib/nostr/hooks'
 import { GeoProposal } from '@/lib/nostr/geo-proposal'
 import { GeoDataset, GeoDatasetFactory } from '@/lib/nostr/geo-event'
+import { isTimeMap, TimeMap, TimeMapFactory } from '@/lib/nostr/time-map'
 import {
 	GEO_EDIT_PROPOSAL_KIND,
 	PROPOSAL_STATUS_OPEN_KIND,
 	PROPOSAL_STATUS_APPLIED_KIND,
 	PROPOSAL_STATUS_CLOSED_KIND,
 	PROPOSAL_STATUS_DRAFT_KIND,
+	TIME_MAP_KIND,
 } from '@/lib/nostr/kinds'
 import {
 	type ProposalStatus,
@@ -26,9 +28,11 @@ export interface ProposalWithStatus {
 	statusInfo?: ProposalStatusInfo
 }
 
+export type ProposalTargetEntity = GeoDataset | TimeMap
+
 export interface UseGeoProposalsOptions {
-	/** The dataset to fetch edit proposals for */
-	target: GeoDataset | null
+	/** The dataset or Time Map to fetch edit proposals for */
+	target: ProposalTargetEntity | null
 }
 
 export interface UseGeoProposalsResult {
@@ -38,8 +42,8 @@ export interface UseGeoProposalsResult {
 	openCount: number
 	/** Loading state */
 	isLoading: boolean
-	/** Accept a proposal — republishes the target dataset with proposed content */
-	acceptProposal: (proposal: GeoProposal) => Promise<GeoDataset>
+	/** Accept a proposal — republishes the target dataset or Time Map with proposed content */
+	acceptProposal: (proposal: GeoProposal) => Promise<ProposalTargetEntity>
 	/** Reject a proposal with optional reason */
 	rejectProposal: (proposal: GeoProposal, reason?: string) => Promise<void>
 }
@@ -198,20 +202,43 @@ export function useGeoProposals({ target }: UseGeoProposalsOptions): UseGeoPropo
 	const openCount = useMemo(() => proposals.filter((p) => p.status === 'open').length, [proposals])
 
 	const acceptProposal = useCallback(
-		async (proposal: GeoProposal) => {
+		async (proposal: GeoProposal): Promise<ProposalTargetEntity> => {
 			if (!target) throw new Error('No target')
 			const signer = accounts.signer
 			if (!signer) throw new Error('No active account')
 
 			setIsActing(true)
 			try {
+				if (target.kind === TIME_MAP_KIND && isTimeMap(target.event)) {
+					if (proposal.targetKind !== TIME_MAP_KIND) {
+						throw new Error('Proposal does not target a Time Map (kind 37528)')
+					}
+					const proposedContent = proposal.timeMapContent
+					if (!proposedContent) {
+						throw new Error('Proposal does not contain a valid Time Map payload')
+					}
+					const signedEvent = await TimeMapFactory.modify(target.event)
+						.timeMap(proposedContent)
+						.sign(signer)
+
+					await publish(signedEvent, { routing: 'outbox' })
+					const updatedTimeMap = castEvent(signedEvent, TimeMap, eventStore)
+
+					await createProposalStatusEvent(proposal, 'applied', signer)
+					return updatedTimeMap
+				}
+
+				const datasetTarget = target as GeoDataset
 				// Build a new dataset version that adopts the proposal's content
 				// while preserving the target's metadata + d-tag lineage.
-				const signedEvent = await GeoDatasetFactory.update(target.event, proposal.featureCollection)
-					.hashtags(target.hashtags)
-					.collectionReferences(target.collectionReferences)
-					.contextReferences(target.contextReferences)
-					.relayHints(target.relayHints)
+				const signedEvent = await GeoDatasetFactory.update(
+					datasetTarget.event,
+					proposal.featureCollection,
+				)
+					.hashtags(datasetTarget.hashtags)
+					.collectionReferences(datasetTarget.collectionReferences)
+					.contextReferences(datasetTarget.contextReferences)
+					.relayHints(datasetTarget.relayHints)
 					.withDerivedMetadata()
 					.sign(signer)
 
