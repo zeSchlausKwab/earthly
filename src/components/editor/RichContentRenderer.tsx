@@ -1,13 +1,24 @@
-import { ExternalLink, Eye, EyeOff, LocateFixed, MapPin, Maximize2, Play, X } from 'lucide-react'
+import { Clock, ExternalLink, Eye, EyeOff, LocateFixed, MapPin, Maximize2, X } from 'lucide-react'
+import { nip19 } from 'nostr-tools'
 import { useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { geoReferenceLabel, parseGeoReference, stringifyGeoReference } from '@/lib/geo/reference'
 import { parseMarkdownTableAt, type MarkdownTableAlignment } from '@/lib/markdown/table'
+import { parseVideoEmbed, type VideoEmbed } from '@/lib/markdown/videoEmbeds'
 import { decodeNostrFeatureId, stringifyNostrAddressReference } from '@/lib/nostr/references'
 import { parseStoryViewBlock, type StoryViewBlockV1 } from '@/lib/map-presentation'
+import { hasEarthlyNavigator, navigateEarthly } from '@/router/navigation'
+import { CompanionVideoEmbed } from '../markdown/CompanionVideoEmbed'
 import type { GeoFeatureItem } from './GeoRichTextEditor'
 import { Button } from '../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+
+export interface TimeMapMentionTarget {
+	address: string
+	at?: string
+	step?: string
+	href: string
+}
 
 export interface RichContentRendererProps {
 	content: string
@@ -19,6 +30,8 @@ export interface RichContentRendererProps {
 	) => void
 	onMentionZoomTo?: (address: string, featureId: string | undefined) => void
 	isMentionVisible?: (address: string, featureId: string | undefined) => boolean
+	/** Optional handler when a reader activates an inline Time Map (`kind 37528`) chip. */
+	onTimeMapNavigate?: (target: TimeMapMentionTarget) => void
 	className?: string
 	emptyState?: string | null
 	/** Apply a driving cue/both view to the shared main canvas. */
@@ -42,6 +55,12 @@ interface MentionInlineToken extends InlineTokenBase {
 	type: 'mention'
 	address: string
 	featureId?: string
+	/** Decoded replaceable-event kind when `address` is a valid `naddr1…` (e.g. `37528`). */
+	entityKind?: number
+	/** Parsed `#at=<ts>` temporal selector for kind-37528 Time Map links. */
+	timeMapAt?: string
+	/** Parsed `#step=<id>` step selector for kind-37528 Time Map links. */
+	timeMapStep?: string
 	displayName?: string
 }
 
@@ -85,12 +104,19 @@ interface StoryViewContentBlock {
 	viewIndex: number
 }
 
-interface MediaBlock {
-	type: 'image' | 'video' | 'youtube'
+interface ImageMediaBlock {
+	type: 'image'
 	url: string
 	label?: string
 	/** Authored image description, independent of a visible media label. */
 	alt?: string
+}
+
+interface VideoEmbedBlock {
+	type: 'video-embed'
+	embed: VideoEmbed
+	title?: string
+	label?: string
 }
 
 interface ImagePreview {
@@ -116,30 +142,28 @@ type ContentBlock =
 	| ListBlock
 	| CodeBlock
 	| StoryViewContentBlock
-	| MediaBlock
+	| ImageMediaBlock
+	| VideoEmbedBlock
 	| TableBlock
 	| ThematicBreakBlock
 
+const TIME_MAP_KIND_NUMBER = 37528
+const EDTF_AT_PATTERN =
+	/^(-?\d{4,6})(?:-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01])(?:T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?Z)?)?)?$/
 const IMAGE_EXTENSIONS = /\.(jpg|jpeg|png|gif|webp|svg|avif)(\?.*)?$/i
-const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|m4v)(\?.*)?$/i
-const VIDEO_HOSTS = [
-	/video\.nostr\.build/i,
-	/v\.nostr\.build/i,
-	/cdn\.satellite\.earth.*\.(mp4|webm)/i,
-]
-const YOUTUBE_PATTERNS = [
-	/(?:https?:\/\/)?(?:www\.)?youtube\.com\/watch\?v=[a-zA-Z0-9_-]{11}/i,
-	/(?:https?:\/\/)?(?:www\.)?youtu\.be\/[a-zA-Z0-9_-]{11}/i,
-	/(?:https?:\/\/)?(?:www\.)?youtube\.com\/shorts\/[a-zA-Z0-9_-]{11}/i,
-	/(?:https?:\/\/)?(?:www\.)?youtube\.com\/embed\/[a-zA-Z0-9_-]{11}/i,
-]
 const MEDIA_LINE_PATTERN = /^(https?:\/\/[^\s<>"{}|\\^`[\]]+)$/i
+const STANDALONE_NOSTR_LINE_PATTERN = /^nostr:(?:nevent1|naddr1)[a-z0-9]+$/i
 const LABELED_MEDIA_PATTERN = /^(image|video|media)\s*:\s*(https?:\/\/[^\s<>"{}|\\^`[\]]+)\s*$/i
 const MEDIA_LABEL_ONLY_PATTERN = /^(image|video|media)\s*:\s*$/i
 const MARKDOWN_IMAGE_PATTERN = /^!\[([^\]]*)\]\((https?:\/\/[^\s<>"{}|\\^`()[\]]+)\)\s*$/i
+const STANDALONE_MARKDOWN_LINK_PATTERN = /^\[([^\]]+)\]\(([^)\s]+)\)$/
 const THEMATIC_BREAK_PATTERN = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/
-const ATOMIC_INLINE_TOKEN_PATTERN =
-	/(?<localLink>\[(?<localLabel>[^\]]+)\]\((?<localLinkAddress>earthly-draft:[a-zA-Z0-9_%~-]+)(?:#(?<localLinkFeatureId>[a-zA-Z0-9_%~-]+))?\))|(?<localMention>(?<localAddress>earthly-draft:[a-zA-Z0-9_%~-]+)(?:#(?<localFeatureId>[a-zA-Z0-9_%~-]+))?)|(?<mentionLink>\[(?<mentionLinkLabel>[^\]]+)\]\(nostr:(?<mentionLinkAddress>naddr1[a-z0-9]+)(?:#(?<mentionLinkFeatureId>[a-zA-Z0-9_%~-]+))?\))|(?<spatial>geo:[+-]?(?:\d+(?:\.\d+)?|\.\d+),[+-]?(?:\d+(?:\.\d+)?|\.\d+)|https?:\/\/(?:www\.)?openstreetmap\.org\/(?:node|way|relation)\/\d+\/?)|(?<link>\[(?<linkLabel>[^\]]+)\]\((?<linkUrl>https?:\/\/[^\s)]+)\))|(?<mention>nostr:(?<mentionAddress>naddr1[a-z0-9]+)(?:#(?<mentionFeatureId>[a-zA-Z0-9_%~-]+))?)|(?<url>https?:\/\/[^\s<>"{}|\\^`[\]]+)|(?<code>`[^`]+`)/gi
+const NADDR_FRAGMENT_PATTERN =
+	'(?:at=-?\\d{4,6}(?:-\\d{2}(?:-\\d{2}(?:T\\d{2}(?::|%3A)\\d{2}(?:(?::|%3A)\\d{2})?Z)?)?)?|step=[a-zA-Z0-9_%~-]+|[a-zA-Z0-9_%~-]+)'
+const ATOMIC_INLINE_TOKEN_PATTERN = new RegExp(
+	`(?<localLink>\\[(?<localLabel>[^\\]]+)\\]\\((?<localLinkAddress>earthly-draft:[a-zA-Z0-9_%~-]+)(?:#(?<localLinkFeatureId>[a-zA-Z0-9_%~-]+))?\\))|(?<localMention>(?<localAddress>earthly-draft:[a-zA-Z0-9_%~-]+)(?:#(?<localFeatureId>[a-zA-Z0-9_%~-]+))?)|(?<mentionLink>\\[(?<mentionLinkLabel>[^\\]]+)\\]\\(nostr:(?<mentionLinkAddress>naddr1[a-z0-9]+)(?:#(?<mentionLinkFeatureId>${NADDR_FRAGMENT_PATTERN}))?\\))|(?<spatial>geo:[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+),[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)|https?:\\/\\/(?:www\\.)?openstreetmap\\.org\\/(?:node|way|relation)\\/\\d+\\/?)|(?<link>\\[(?<linkLabel>[^\\]]+)\\]\\((?<linkUrl>https?:\\/\\/[^\\s)]+)\\))|(?<mention>nostr:(?<mentionAddress>naddr1[a-z0-9]+)(?:#(?<mentionFeatureId>${NADDR_FRAGMENT_PATTERN}))?)|(?<url>https?:\\/\\/[^\\s<>"{}|\\\\^\`[\\]]+)|(?<code>\`[^\`]+\`)`,
+	'gi',
+)
 
 type InlineNode =
 	| { kind: 'token'; token: InlineToken }
@@ -337,34 +361,44 @@ function resolveEmphasisNodes(nodes: InlineNode[]): InlineToken[] {
 	return mergeAdjacentTextTokens(working.map(toPlainToken))
 }
 
-function detectMediaType(url: string): 'image' | 'video' | 'youtube' | 'link' {
-	for (const pattern of YOUTUBE_PATTERNS) {
-		if (pattern.test(url)) return 'youtube'
+function isValidEdtfAtTimestamp(value: string): boolean {
+	const match = value.match(EDTF_AT_PATTERN)
+	if (!match) return false
+	const year = Number.parseInt(match[1] ?? '', 10)
+	const month = match[2] ? Number.parseInt(match[2], 10) : undefined
+	const day = match[3] ? Number.parseInt(match[3], 10) : undefined
+	if (!Number.isFinite(year)) return false
+	if (month !== undefined && day !== undefined) {
+		const isLeapYear = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+		const daysInMonth = [31, isLeapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][
+			month - 1
+		]
+		if (!daysInMonth || day > daysInMonth) return false
 	}
-
-	for (const pattern of VIDEO_HOSTS) {
-		if (pattern.test(url)) return 'video'
-	}
-
-	if (IMAGE_EXTENSIONS.test(url)) return 'image'
-	if (VIDEO_EXTENSIONS.test(url)) return 'video'
-	return 'link'
+	return true
 }
 
-function getYouTubeEmbedUrl(url: string): string | null {
-	const patterns = [
-		/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/,
-		/youtube\.com\/shorts\/([a-zA-Z0-9_-]{11})/,
-	]
+function normalizeEdtfAtTimestamp(value: string): string | null {
+	const normalized = value.replace(/t/i, 'T').replace(/z$/i, 'Z')
+	return isValidEdtfAtTimestamp(normalized) ? normalized : null
+}
 
-	for (const pattern of patterns) {
-		const match = url.match(pattern)
-		if (match?.[1]) {
-			return `https://www.youtube-nocookie.com/embed/${match[1]}`
-		}
+function decodeNaddrKind(address: string): number | null {
+	if (!address.startsWith('naddr1')) return null
+	try {
+		const decoded = nip19.decode(address)
+		return decoded.type === 'naddr' ? decoded.data.kind : null
+	} catch {
+		return null
 	}
+}
 
-	return null
+function buildTimeMapHref(address: string, at?: string, step?: string): string {
+	const params = new URLSearchParams()
+	if (at) params.set('at', at)
+	else if (step) params.set('step', step)
+	const query = params.toString()
+	return `/timemap/${address}${query ? `?${query}` : ''}`
 }
 
 function resolveMentionLabel(
@@ -381,6 +415,57 @@ function resolveMentionLabel(
 
 	const match = availableFeatures.find((feature) => feature.address === address)
 	return match?.name ?? 'Reference'
+}
+
+function buildNaddrMentionToken(options: {
+	rawValue: string
+	address: string
+	rawFragment?: string
+	authoredLabel?: string
+	availableFeatures: GeoFeatureItem[]
+}): MentionInlineToken {
+	const { rawValue, address, rawFragment, authoredLabel, availableFeatures } = options
+	const entityKind = decodeNaddrKind(address) ?? undefined
+	const isTimeMap = entityKind === TIME_MAP_KIND_NUMBER
+
+	let featureId: string | undefined
+	let timeMapAt: string | undefined
+	let timeMapStep: string | undefined
+
+	if (rawFragment) {
+		if (isTimeMap && /^at=/i.test(rawFragment)) {
+			const decodedAt = decodeNostrFeatureId(rawFragment.slice(3))
+			const validAt = decodedAt ? normalizeEdtfAtTimestamp(decodedAt) : null
+			if (validAt) timeMapAt = validAt
+		} else if (isTimeMap && /^step=/i.test(rawFragment)) {
+			const decodedStep = decodeNostrFeatureId(rawFragment.slice(5))
+			if (decodedStep) timeMapStep = decodedStep
+		} else if (!isTimeMap) {
+			featureId = decodeNostrFeatureId(rawFragment) ?? undefined
+		}
+	}
+
+	const trimmedLabel = authoredLabel?.trim()
+	let displayName: string
+	if (trimmedLabel && !/^nostr:naddr1/i.test(trimmedLabel)) {
+		displayName = trimmedLabel
+	} else if (isTimeMap) {
+		const match = availableFeatures.find((feature) => feature.address === address)
+		displayName = match?.name ?? 'Time Map'
+	} else {
+		displayName = resolveMentionLabel(address, featureId, availableFeatures)
+	}
+
+	return {
+		type: 'mention',
+		value: rawValue,
+		address,
+		...(featureId ? { featureId } : {}),
+		...(entityKind !== undefined ? { entityKind } : {}),
+		...(timeMapAt ? { timeMapAt } : {}),
+		...(timeMapStep ? { timeMapStep } : {}),
+		displayName,
+	}
 }
 
 export function parseInlineTokens(
@@ -430,24 +515,16 @@ export function parseInlineTokens(
 			}
 		} else if (groups.mentionLink && groups.mentionLinkAddress) {
 			// Markdown link targeting a nostr reference: [Anchorage lanes](nostr:naddr1…#feat)
-			const address = groups.mentionLinkAddress
-			const featureId = groups.mentionLinkFeatureId
-				? (decodeNostrFeatureId(groups.mentionLinkFeatureId) ?? undefined)
-				: undefined
-			const label = groups.mentionLinkLabel?.trim()
-			const displayName =
-				label && !/^nostr:naddr1/i.test(label)
-					? label
-					: resolveMentionLabel(address, featureId, availableFeatures)
+			// or Time Map reference: [Cuba Day 14](nostr:naddr1…#at=2026-12-27)
 			nodes.push({
 				kind: 'token',
-				token: {
-					type: 'mention',
-					value: matchedValue,
-					address,
-					featureId,
-					displayName,
-				},
+				token: buildNaddrMentionToken({
+					rawValue: matchedValue,
+					address: groups.mentionLinkAddress,
+					rawFragment: groups.mentionLinkFeatureId,
+					authoredLabel: groups.mentionLinkLabel,
+					availableFeatures,
+				}),
 			})
 		} else if (groups.spatial) {
 			const reference = parseGeoReference(groups.spatial)
@@ -472,19 +549,14 @@ export function parseInlineTokens(
 				},
 			})
 		} else if (groups.mention && groups.mentionAddress) {
-			const address = groups.mentionAddress
-			const featureId = groups.mentionFeatureId
-				? (decodeNostrFeatureId(groups.mentionFeatureId) ?? undefined)
-				: undefined
 			nodes.push({
 				kind: 'token',
-				token: {
-					type: 'mention',
-					value: matchedValue,
-					address,
-					featureId,
-					displayName: resolveMentionLabel(address, featureId, availableFeatures),
-				},
+				token: buildNaddrMentionToken({
+					rawValue: matchedValue,
+					address: groups.mentionAddress,
+					rawFragment: groups.mentionFeatureId,
+					availableFeatures,
+				}),
 			})
 		} else if (groups.url) {
 			// Leave trailing sentence punctuation and emphasis delimiters in the stream so
@@ -509,25 +581,29 @@ export function parseInlineTokens(
 				trimmedCode.startsWith('naddr1') ? `nostr:${trimmedCode}` : trimmedCode,
 			)
 			if (parsedCodeReference) {
-				const address =
-					parsedCodeReference.kind === 'nostr'
-						? parsedCodeReference.address
-						: stringifyGeoReference(parsedCodeReference)
-				const featureId =
-					parsedCodeReference.kind === 'nostr' ? parsedCodeReference.featureId : undefined
-				nodes.push({
-					kind: 'token',
-					token: {
-						type: 'mention',
-						value: matchedValue,
-						address,
-						featureId,
-						displayName:
-							parsedCodeReference.kind === 'nostr'
-								? resolveMentionLabel(address, featureId, availableFeatures)
-								: geoReferenceLabel(parsedCodeReference),
-					},
-				})
+				if (parsedCodeReference.kind === 'nostr') {
+					const hashIndex = trimmedCode.indexOf('#')
+					const rawFragment = hashIndex >= 0 ? trimmedCode.slice(hashIndex + 1) : undefined
+					nodes.push({
+						kind: 'token',
+						token: buildNaddrMentionToken({
+							rawValue: matchedValue,
+							address: parsedCodeReference.address,
+							rawFragment,
+							availableFeatures,
+						}),
+					})
+				} else {
+					nodes.push({
+						kind: 'token',
+						token: {
+							type: 'mention',
+							value: matchedValue,
+							address: stringifyGeoReference(parsedCodeReference),
+							displayName: geoReferenceLabel(parsedCodeReference),
+						},
+					})
+				}
 			} else {
 				nodes.push({
 					kind: 'token',
@@ -555,6 +631,32 @@ function pushParagraph(
 	availableFeatures: GeoFeatureItem[],
 ) {
 	if (lines.length === 0) return
+
+	// Promote a standalone Markdown link paragraph (e.g. `[Briefing](https://youtube.com/shorts/...)`
+	// or `Video:\n[Briefing](https://blossom.earthly.city/<sha256>)`) to a CompanionVideoEmbed.
+	if (lines.length === 1 || (lines.length === 2 && MEDIA_LABEL_ONLY_PATTERN.test(lines[0] ?? ''))) {
+		const mediaLabel =
+			lines.length === 2 ? lines[0]?.trim().match(MEDIA_LABEL_ONLY_PATTERN)?.[1] : undefined
+		const linkCandidate = (lines.at(-1) ?? '').trim()
+		const linkMatch = linkCandidate.match(STANDALONE_MARKDOWN_LINK_PATTERN)
+		if (linkMatch?.[1] && linkMatch[2]) {
+			const videoEmbed = parseVideoEmbed(linkMatch[2], {
+				assumeBlossomVideo: mediaLabel?.toLowerCase() === 'video',
+			})
+			if (videoEmbed) {
+				const caption = linkMatch[1].trim()
+				blocks.push({
+					type: 'video-embed',
+					embed: videoEmbed,
+					title: caption && caption !== linkMatch[2] ? caption : undefined,
+					label: mediaLabel,
+				})
+				lines.length = 0
+				return
+			}
+		}
+	}
+
 	blocks.push({
 		type: 'paragraph',
 		tokens: parseInlineTokens(lines.join(' '), availableFeatures),
@@ -562,13 +664,18 @@ function pushParagraph(
 	lines.length = 0
 }
 
-function takeTrailingMediaLabel(lines: string[]): string | undefined {
+function peekTrailingMediaLabel(lines: string[]): string | undefined {
 	const lastLine = lines.at(-1)?.trim()
 	if (!lastLine) return undefined
 	const match = lastLine.match(MEDIA_LABEL_ONLY_PATTERN)
-	if (!match?.[1]) return undefined
+	return match?.[1]
+}
+
+function takeTrailingMediaLabel(lines: string[]): string | undefined {
+	const label = peekTrailingMediaLabel(lines)
+	if (!label) return undefined
 	lines.pop()
-	return match[1]
+	return label
 }
 
 function parseContent(text: string, availableFeatures: GeoFeatureItem[]): ContentBlock[] {
@@ -681,14 +788,28 @@ function parseContent(text: string, availableFeatures: GeoFeatureItem[]): Conten
 
 		const labeledMediaMatch = trimmedLine.match(LABELED_MEDIA_PATTERN)
 		if (labeledMediaMatch?.[1] && labeledMediaMatch[2]) {
-			const mediaType = detectMediaType(labeledMediaMatch[2])
-			if (mediaType !== 'link') {
+			const label = labeledMediaMatch[1]
+			const url = labeledMediaMatch[2]
+			const videoEmbed = parseVideoEmbed(url, {
+				assumeBlossomVideo: label.toLowerCase() === 'video',
+			})
+			if (videoEmbed) {
 				pushParagraph(paragraphLines, blocks, availableFeatures)
 				flushList()
 				blocks.push({
-					type: mediaType,
-					url: labeledMediaMatch[2],
-					label: labeledMediaMatch[1],
+					type: 'video-embed',
+					embed: videoEmbed,
+					label,
+				})
+				continue
+			}
+			if (IMAGE_EXTENSIONS.test(url)) {
+				pushParagraph(paragraphLines, blocks, availableFeatures)
+				flushList()
+				blocks.push({
+					type: 'image',
+					url,
+					label,
 				})
 				continue
 			}
@@ -696,16 +817,30 @@ function parseContent(text: string, availableFeatures: GeoFeatureItem[]): Conten
 
 		const markdownImageMatch = trimmedLine.match(MARKDOWN_IMAGE_PATTERN)
 		if (markdownImageMatch?.[2]) {
-			const mediaType = detectMediaType(markdownImageMatch[2])
-			if (mediaType !== 'link') {
+			const alt = markdownImageMatch[1] ?? ''
+			const url = markdownImageMatch[2]
+			const videoEmbed = parseVideoEmbed(url)
+			if (videoEmbed) {
 				const mediaLabel = takeTrailingMediaLabel(paragraphLines)
 				pushParagraph(paragraphLines, blocks, availableFeatures)
 				flushList()
 				blocks.push({
-					type: mediaType,
-					url: markdownImageMatch[2],
-					label: mediaLabel ?? markdownImageMatch[1] ?? undefined,
-					alt: markdownImageMatch[1] ?? '',
+					type: 'video-embed',
+					embed: videoEmbed,
+					title: alt.trim() || undefined,
+					label: mediaLabel,
+				})
+				continue
+			}
+			if (IMAGE_EXTENSIONS.test(url)) {
+				const mediaLabel = takeTrailingMediaLabel(paragraphLines)
+				pushParagraph(paragraphLines, blocks, availableFeatures)
+				flushList()
+				blocks.push({
+					type: 'image',
+					url,
+					label: mediaLabel ?? (alt || undefined),
+					alt,
 				})
 				continue
 			}
@@ -713,14 +848,44 @@ function parseContent(text: string, availableFeatures: GeoFeatureItem[]): Conten
 
 		const mediaMatch = trimmedLine.match(MEDIA_LINE_PATTERN)
 		if (mediaMatch?.[1]) {
-			const mediaType = detectMediaType(mediaMatch[1])
-			if (mediaType !== 'link') {
+			const url = mediaMatch[1]
+			const pendingLabel = peekTrailingMediaLabel(paragraphLines)
+			const videoEmbed = parseVideoEmbed(url, {
+				assumeBlossomVideo: pendingLabel?.toLowerCase() === 'video',
+			})
+			if (videoEmbed) {
 				const mediaLabel = takeTrailingMediaLabel(paragraphLines)
 				pushParagraph(paragraphLines, blocks, availableFeatures)
 				flushList()
 				blocks.push({
-					type: mediaType,
-					url: mediaMatch[1],
+					type: 'video-embed',
+					embed: videoEmbed,
+					label: mediaLabel,
+				})
+				continue
+			}
+			if (IMAGE_EXTENSIONS.test(url)) {
+				const mediaLabel = takeTrailingMediaLabel(paragraphLines)
+				pushParagraph(paragraphLines, blocks, availableFeatures)
+				flushList()
+				blocks.push({
+					type: 'image',
+					url,
+					label: mediaLabel,
+				})
+				continue
+			}
+		}
+
+		if (STANDALONE_NOSTR_LINE_PATTERN.test(trimmedLine)) {
+			const videoEmbed = parseVideoEmbed(trimmedLine)
+			if (videoEmbed) {
+				const mediaLabel = takeTrailingMediaLabel(paragraphLines)
+				pushParagraph(paragraphLines, blocks, availableFeatures)
+				flushList()
+				blocks.push({
+					type: 'video-embed',
+					embed: videoEmbed,
 					label: mediaLabel,
 				})
 				continue
@@ -789,7 +954,7 @@ function parseContent(text: string, availableFeatures: GeoFeatureItem[]): Conten
 function tokenKey(token: InlineToken): string {
 	const base = `${token.type}:${token.value}`
 	if (token.type === 'mention') {
-		return `${base}:${token.address}:${token.featureId ?? ''}`
+		return `${base}:${token.address}:${token.featureId ?? ''}:${token.timeMapAt ?? ''}:${token.timeMapStep ?? ''}`
 	}
 	if (token.type === 'link') {
 		return `${base}:${token.url}`
@@ -799,7 +964,7 @@ function tokenKey(token: InlineToken): string {
 
 type MentionCallbacks = Pick<
 	RichContentRendererProps,
-	'onMentionVisibilityToggle' | 'onMentionZoomTo' | 'isMentionVisible'
+	'onMentionVisibilityToggle' | 'onMentionZoomTo' | 'isMentionVisible' | 'onTimeMapNavigate'
 >
 
 function renderInlineToken(token: InlineToken, callbacks: MentionCallbacks, index: number) {
@@ -865,10 +1030,63 @@ function GeoMentionChip({
 	onMentionVisibilityToggle,
 	onMentionZoomTo,
 	isMentionVisible,
+	onTimeMapNavigate,
 }: { token: MentionInlineToken } & MentionCallbacks) {
 	const [localVisible, setLocalVisible] = useState(false)
 	const address = token.address ?? ''
 	const featureId = token.featureId
+
+	if (token.entityKind === TIME_MAP_KIND_NUMBER) {
+		const href = buildTimeMapHref(address, token.timeMapAt, token.timeMapStep)
+		const selectorLabel =
+			token.timeMapAt ?? (token.timeMapStep ? `step:${token.timeMapStep}` : undefined)
+		const displayName = token.displayName ?? 'Time Map'
+		const accessibleLabel = selectorLabel ? `${displayName} (${selectorLabel})` : displayName
+
+		return (
+			<a
+				href={href}
+				data-time-map-address={address}
+				data-time-map-at={token.timeMapAt}
+				data-time-map-step={token.timeMapStep}
+				aria-label={accessibleLabel}
+				onClick={(event) => {
+					if (
+						event.defaultPrevented ||
+						event.button !== 0 ||
+						event.metaKey ||
+						event.ctrlKey ||
+						event.shiftKey ||
+						event.altKey
+					) {
+						return
+					}
+					if (onTimeMapNavigate) {
+						event.preventDefault()
+						onTimeMapNavigate({
+							address,
+							...(token.timeMapAt ? { at: token.timeMapAt } : {}),
+							...(token.timeMapStep ? { step: token.timeMapStep } : {}),
+							href,
+						})
+					} else if (hasEarthlyNavigator()) {
+						event.preventDefault()
+						navigateEarthly(href)
+					}
+				}}
+				className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-primary/45 bg-primary/15 px-1.5 py-0.5 align-middle text-xs font-medium text-foreground no-underline hover:border-primary hover:bg-primary/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+			>
+				<Clock className="h-3 w-3 flex-shrink-0 text-primary" aria-hidden="true" />
+				<span className="max-w-[180px] truncate">{displayName}</span>
+				{selectorLabel && (
+					<span className="rounded-[2px] border border-primary/30 bg-background/80 px-1 py-0 font-mono text-[10px] text-muted-foreground">
+						{selectorLabel}
+					</span>
+				)}
+			</a>
+		)
+	}
+
 	const reference = parseGeoReference(
 		address.startsWith('naddr1') ? stringifyNostrAddressReference({ address, featureId }) : address,
 	)
@@ -952,91 +1170,44 @@ function GeoMentionChip({
 }
 
 function renderMediaBlock(
-	block: MediaBlock,
+	block: ImageMediaBlock | VideoEmbedBlock,
 	index: number,
 	onImageOpen?: (image: ImagePreview) => void,
 ) {
+	if (block.type === 'video-embed') {
+		return (
+			<CompanionVideoEmbed
+				key={`video-embed:${block.embed.url}:${index}`}
+				embed={block.embed}
+				title={block.title}
+				label={block.label}
+			/>
+		)
+	}
+
 	const label = block.label ? `${block.label.charAt(0).toUpperCase()}${block.label.slice(1)}` : null
 
-	if (block.type === 'image') {
-		return (
-			<div key={`image-${index}`} className="space-y-2">
-				{label && (
-					<div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-						{label}
-					</div>
-				)}
-				<button
-					type="button"
-					onClick={() => onImageOpen?.({ url: block.url, alt: block.alt ?? '' })}
-					aria-label={block.alt ? `Open image preview: ${block.alt}` : 'Open image preview'}
-					className="block w-full overflow-hidden rounded-xl border border-primary/40 bg-primary/10 text-left"
-				>
-					<img
-						src={block.url}
-						alt={block.alt ?? ''}
-						loading="lazy"
-						className="block max-h-[320px] w-full object-contain"
-					/>
-				</button>
-			</div>
-		)
-	}
-
-	if (block.type === 'youtube') {
-		const embedUrl = getYouTubeEmbedUrl(block.url)
-		if (embedUrl) {
-			return (
-				<div key={`youtube:${block.url}:${index}`} className="space-y-2">
-					{label && (
-						<div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-							{label}
-						</div>
-					)}
-					<div className="overflow-hidden rounded-xl border border-border bg-black">
-						<div className="relative w-full" style={{ paddingBottom: '56.25%' }}>
-							<iframe
-								src={embedUrl}
-								title="Embedded video"
-								className="absolute inset-0 h-full w-full"
-								allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-								allowFullScreen
-							/>
-						</div>
-					</div>
-				</div>
-			)
-		}
-	}
-
-	if (block.type === 'video' || block.type === 'youtube') {
-		return (
-			<div key={`video:${block.url}:${index}`} className="space-y-2">
-				{label && (
-					<div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-						{label}
-					</div>
-				)}
-				<div className="overflow-hidden rounded-xl border border-border bg-background p-1">
-					<video src={block.url} controls className="block max-h-[320px] w-full rounded-lg">
-						<track kind="captions" />
-					</video>
-				</div>
-			</div>
-		)
-	}
-
 	return (
-		<a
-			key={`fallback-${index}`}
-			href={block.url}
-			target="_blank"
-			rel="noopener noreferrer"
-			className="inline-flex items-center gap-1 text-info underline underline-offset-2"
-		>
-			<Play className="h-3.5 w-3.5" />
-			<span>{block.url}</span>
-		</a>
+		<div key={`image-${index}`} className="space-y-2">
+			{label && (
+				<div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+					{label}
+				</div>
+			)}
+			<button
+				type="button"
+				onClick={() => onImageOpen?.({ url: block.url, alt: block.alt ?? '' })}
+				aria-label={block.alt ? `Open image preview: ${block.alt}` : 'Open image preview'}
+				className="block w-full overflow-hidden rounded-xl border border-primary/40 bg-primary/10 text-left"
+			>
+				<img
+					src={block.url}
+					alt={block.alt ?? ''}
+					loading="lazy"
+					className="block max-h-[320px] w-full object-contain"
+				/>
+			</button>
+		</div>
 	)
 }
 
@@ -1140,6 +1311,7 @@ export function RichContentRenderer({
 	onMentionVisibilityToggle,
 	onMentionZoomTo,
 	isMentionVisible,
+	onTimeMapNavigate,
 	className = '',
 	emptyState = null,
 	onStoryViewActivate,
@@ -1151,6 +1323,12 @@ export function RichContentRenderer({
 		[content, availableFeatures],
 	)
 	const [lightboxImage, setLightboxImage] = useState<ImagePreview | null>(null)
+	const mentionCallbacks: MentionCallbacks = {
+		onMentionVisibilityToggle,
+		onMentionZoomTo,
+		isMentionVisible,
+		onTimeMapNavigate,
+	}
 
 	if (blocks.length === 0) {
 		return emptyState ? <div className={className}>{emptyState}</div> : null
@@ -1169,21 +1347,13 @@ export function RichContentRenderer({
 				if (block.type === 'paragraph') {
 					return (
 						<p key={`paragraph-${index}`} className="break-words">
-							{renderInlineTokens(block.tokens, {
-								onMentionVisibilityToggle,
-								onMentionZoomTo,
-								isMentionVisible,
-							})}
+							{renderInlineTokens(block.tokens, mentionCallbacks)}
 						</p>
 					)
 				}
 
 				if (block.type === 'heading') {
-					const headingContent = renderInlineTokens(block.tokens, {
-						onMentionVisibilityToggle,
-						onMentionZoomTo,
-						isMentionVisible,
-					})
+					const headingContent = renderInlineTokens(block.tokens, mentionCallbacks)
 					if (block.level <= 1) {
 						return (
 							<h1 key={`heading-${index}`} className="font-serif text-2xl text-foreground">
@@ -1218,11 +1388,7 @@ export function RichContentRenderer({
 							key={`quote-${index}`}
 							className="border-l-2 border-primary/40 bg-primary/10 px-4 py-2 text-foreground"
 						>
-							{renderInlineTokens(block.tokens, {
-								onMentionVisibilityToggle,
-								onMentionZoomTo,
-								isMentionVisible,
-							})}
+							{renderInlineTokens(block.tokens, mentionCallbacks)}
 						</blockquote>
 					)
 				}
@@ -1236,11 +1402,7 @@ export function RichContentRenderer({
 						>
 							{block.items.map((item, itemIndex) => (
 								<li key={`list-item-${index}-${itemIndex}`} className="pl-1">
-									{renderInlineTokens(item, {
-										onMentionVisibilityToggle,
-										onMentionZoomTo,
-										isMentionVisible,
-									})}
+									{renderInlineTokens(item, mentionCallbacks)}
 								</li>
 							))}
 						</ListTag>
@@ -1269,11 +1431,6 @@ export function RichContentRenderer({
 				}
 
 				if (block.type === 'table') {
-					const callbacks = {
-						onMentionVisibilityToggle,
-						onMentionZoomTo,
-						isMentionVisible,
-					}
 					return (
 						<div
 							// biome-ignore lint/suspicious/noArrayIndexKey: Markdown blocks are positional in the immutable source text.
@@ -1291,7 +1448,7 @@ export function RichContentRenderer({
 												className="border-b border-border px-2.5 py-2 align-top font-semibold text-foreground"
 												style={{ textAlign: block.alignments[cellIndex] ?? 'left' }}
 											>
-												{renderInlineTokens(cell, callbacks)}
+												{renderInlineTokens(cell, mentionCallbacks)}
 											</th>
 										))}
 									</tr>
@@ -1307,7 +1464,7 @@ export function RichContentRenderer({
 													className="min-w-24 break-words px-2.5 py-2 align-top text-foreground"
 													style={{ textAlign: block.alignments[cellIndex] ?? 'left' }}
 												>
-													{renderInlineTokens(cell, callbacks)}
+													{renderInlineTokens(cell, mentionCallbacks)}
 												</td>
 											))}
 										</tr>

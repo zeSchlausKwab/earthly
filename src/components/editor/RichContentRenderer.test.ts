@@ -1,8 +1,16 @@
 import { describe, expect, test } from 'bun:test'
-import { createElement } from 'react'
+import { parseHTML } from 'linkedom'
+import { nip19 } from 'nostr-tools'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { TooltipProvider } from '../ui/tooltip'
 import type { GeoFeatureItem } from './GeoRichTextEditor'
-import { parseInlineTokens, RichContentRenderer } from './RichContentRenderer'
+import {
+	parseInlineTokens,
+	RichContentRenderer,
+	type TimeMapMentionTarget,
+} from './RichContentRenderer'
 import { stringifyStoryViewMarkdownBlock } from '@/lib/map-presentation'
 
 const NADDR = 'naddr1qqxnzd3exgmrsvfkxymnyd3jqgsxyz9'
@@ -540,5 +548,236 @@ describe('RichContentRenderer nested bold and italic emphasis', () => {
 		expect(underscoreNested).toHaveLength(1)
 		expect(underscoreNested[0]?.type).toBe('strong')
 		expect(underscoreNested[0]?.children?.map((child) => child.type)).toEqual(['text', 'emphasis'])
+	})
+})
+
+describe('RichContentRenderer companion video embeds', () => {
+	const sha = 'a1b2c3d4'.repeat(8)
+	const nip71Event = nip19.neventEncode({ id: 'c'.repeat(64), kind: 22 })
+
+	function renderMarkdown(content: string) {
+		return renderToStaticMarkup(createElement(RichContentRenderer, { content, availableFeatures }))
+	}
+
+	test('renders standalone YouTube and Shorts links with click-to-load facades (no eager iframe)', () => {
+		const html = renderMarkdown(
+			[
+				'Opening briefing.',
+				'',
+				'https://www.youtube.com/shorts/abcDEF_1234',
+				'',
+				'[Watch full analysis](https://youtu.be/dQw4w9WgXcQ)',
+			].join('\n'),
+		)
+
+		expect(html).toContain('data-video-embed="youtube"')
+		expect(html).toContain('data-video-aspect="portrait"')
+		expect(html).toContain('Play YouTube Short')
+		expect(html).toContain('Play YouTube video: Watch full analysis')
+		expect(html).not.toContain('<iframe')
+	})
+
+	test('renders standalone direct MP4, Blossom, NIP-71, X, and TikTok links cleanly', () => {
+		const html = renderMarkdown(
+			[
+				`https://blossom.earthly.city/${sha}.mp4`,
+				'',
+				`Video: https://blossom.earthly.city/${sha}`,
+				'',
+				`[Nostr Short](nostr:${nip71Event})`,
+				'',
+				'[Field clip on X](https://x.com/earthlycity/status/1900123456789)',
+				'',
+				'https://www.tiktok.com/@earthlycity/video/7400123456789',
+			].join('\n'),
+		)
+
+		expect(html).toContain('loading="lazy"')
+		expect(html).toContain('preload="metadata"')
+		expect(html).toContain('width="800"')
+		expect(html).toContain('height="450"')
+		expect(html).toContain('Nostr · NIP-71 Short')
+		expect(html).toContain('Nostr Short')
+		expect(html).toContain('Field clip on X')
+		expect(html).toContain('Watch on TikTok')
+		expect(html).not.toContain('<script')
+	})
+
+	test('keeps inline video links inside prose as links and keeps fenced code blocks literal', () => {
+		const inlineHtml = renderMarkdown(
+			'See [this briefing](https://www.youtube.com/watch?v=dQw4w9WgXcQ) for context.',
+		)
+		expect(inlineHtml).not.toContain('data-video-embed=')
+		expect(inlineHtml).toContain('href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"')
+
+		const codeHtml = renderMarkdown('```\nhttps://www.youtube.com/watch?v=dQw4w9WgXcQ\n```')
+		expect(codeHtml).not.toContain('data-video-embed=')
+		expect(codeHtml).toContain('<pre')
+
+		const unsafeHtml = renderMarkdown('[Click](javascript:alert(1))')
+		expect(unsafeHtml).not.toContain('data-video-embed=')
+		expect(unsafeHtml).not.toContain('href="javascript:')
+	})
+})
+
+describe('RichContentRenderer inline Time Map (37528) references', () => {
+	const PUBKEY = 'f'.repeat(64)
+	const TIME_MAP_NADDR = nip19.naddrEncode({
+		kind: 37528,
+		pubkey: PUBKEY,
+		identifier: 'cuba-crisis-2026',
+	})
+	const MAP_NADDR = nip19.naddrEncode({
+		kind: 37515,
+		pubkey: PUBKEY,
+		identifier: 'cuba-base',
+	})
+	const featuresWithTimeMap: GeoFeatureItem[] = [
+		...availableFeatures,
+		{
+			id: 'tm-1',
+			name: 'Cuba Crisis 2026',
+			address: TIME_MAP_NADDR,
+			entityType: 'dataset',
+		},
+	]
+
+	test('parses #at=<ts> and #step=<id> fragments on kind-37528 naddr without swallowing punctuation', () => {
+		const dateTokens = parseInlineTokens(
+			`Compare nostr:${TIME_MAP_NADDR}#at=2026-12-27, nostr:${TIME_MAP_NADDR}#at=2026-12-27T14:00Z: and nostr:${TIME_MAP_NADDR}#at=-0044-03-15.`,
+			featuresWithTimeMap,
+		)
+		const dateMentions = mentions(dateTokens)
+		expect(dateMentions).toHaveLength(3)
+		expect(dateMentions[0]).toMatchObject({
+			address: TIME_MAP_NADDR,
+			entityKind: 37528,
+			timeMapAt: '2026-12-27',
+			displayName: 'Cuba Crisis 2026',
+		})
+		expect(dateMentions[1]).toMatchObject({
+			entityKind: 37528,
+			timeMapAt: '2026-12-27T14:00Z',
+		})
+		expect(dateMentions[2]).toMatchObject({
+			entityKind: 37528,
+			timeMapAt: '-0044-03-15',
+		})
+		expect(dateMentions[0]?.featureId).toBeUndefined()
+		expect(dateTokens.at(-1)).toMatchObject({ type: 'text', value: '.' })
+
+		const stepTokens = parseInlineTokens(
+			`Jump to [Day 14 Standoff](nostr:${TIME_MAP_NADDR}#step=day-14) or \`nostr:${TIME_MAP_NADDR}#at=2026-12-28\`.`,
+			featuresWithTimeMap,
+		)
+		const stepMentions = mentions(stepTokens)
+		expect(stepMentions).toHaveLength(2)
+		expect(stepMentions[0]).toMatchObject({
+			entityKind: 37528,
+			timeMapStep: 'day-14',
+			displayName: 'Day 14 Standoff',
+		})
+		expect(stepMentions[1]).toMatchObject({
+			entityKind: 37528,
+			timeMapAt: '2026-12-28',
+		})
+	})
+
+	test('rejects invalid calendar dates in #at= fragments cleanly', () => {
+		const tokens = parseInlineTokens(
+			`See nostr:${TIME_MAP_NADDR}#at=2026-02-30 now.`,
+			featuresWithTimeMap,
+		)
+		const [mention] = mentions(tokens)
+		expect(mention?.entityKind).toBe(37528)
+		expect(mention?.timeMapAt).toBeUndefined()
+	})
+
+	test('renders Time Map chips as /timemap/<naddr> links with ?at= / ?step= while leaving 37515 maps unchanged', () => {
+		const html = renderToStaticMarkup(
+			createElement(
+				TooltipProvider,
+				null,
+				createElement(RichContentRenderer, {
+					content: [
+						`Timeline: nostr:${TIME_MAP_NADDR}#at=2026-12-27 and [Phase 2](nostr:${TIME_MAP_NADDR}#step=guantanamo-standoff).`,
+						`Base map: nostr:${MAP_NADDR}#port-1.`,
+					].join('\n\n'),
+					availableFeatures: featuresWithTimeMap,
+					onMentionVisibilityToggle: () => {},
+					onMentionZoomTo: () => {},
+				}),
+			),
+		)
+
+		expect(html).toContain(`href="/timemap/${TIME_MAP_NADDR}?at=2026-12-27"`)
+		expect(html).toContain(`href="/timemap/${TIME_MAP_NADDR}?step=guantanamo-standoff"`)
+		expect(html).toContain('data-time-map-at="2026-12-27"')
+		expect(html).toContain('data-time-map-step="guantanamo-standoff"')
+		expect(html).toContain('Cuba Crisis 2026')
+		expect(html).toContain('Phase 2')
+		// Kind-37515 map still gets standard map visibility/zoom controls.
+		expect(html).toContain('Show referenced geometry on map')
+		expect(html).toContain('Zoom to referenced geometry')
+	})
+
+	test('invokes onTimeMapNavigate with parsed address, at/step, and href when clicked', async () => {
+		const originalGlobals = new Map(
+			['window', 'document', 'HTMLElement', 'Node', 'IS_REACT_ACT_ENVIRONMENT'].map(
+				(key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+			),
+		)
+		const { window } = parseHTML('<html><body></body></html>')
+		Object.assign(globalThis, {
+			window,
+			document: window.document,
+			HTMLElement: window.HTMLElement,
+			Node: window.Node,
+			IS_REACT_ACT_ENVIRONMENT: true,
+		})
+		const host = document.createElement('div')
+		document.body.append(host)
+		const root = createRoot(host)
+		const navigated: TimeMapMentionTarget[] = []
+
+		try {
+			await act(() =>
+				root.render(
+					createElement(RichContentRenderer, {
+						content: `Review nostr:${TIME_MAP_NADDR}#at=2026-12-27 and [Day 14](nostr:${TIME_MAP_NADDR}#step=day-14).`,
+						availableFeatures: featuresWithTimeMap,
+						onTimeMapNavigate: (target) => navigated.push(target),
+					}),
+				),
+			)
+
+			const links = Array.from(host.querySelectorAll('a[data-time-map-address]'))
+			expect(links).toHaveLength(2)
+
+			await act(() => {
+				;(links[0] as HTMLAnchorElement).click()
+				;(links[1] as HTMLAnchorElement).click()
+			})
+
+			expect(navigated).toEqual([
+				{
+					address: TIME_MAP_NADDR,
+					at: '2026-12-27',
+					href: `/timemap/${TIME_MAP_NADDR}?at=2026-12-27`,
+				},
+				{
+					address: TIME_MAP_NADDR,
+					step: 'day-14',
+					href: `/timemap/${TIME_MAP_NADDR}?step=day-14`,
+				},
+			])
+		} finally {
+			await act(() => root.unmount())
+			host.remove()
+			for (const [key, descriptor] of originalGlobals) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+				else Reflect.deleteProperty(globalThis, key)
+			}
+		}
 	})
 })
