@@ -7,7 +7,11 @@ import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
 import {
 	collectTimeMapReferencedAddresses,
 	getTimeMapContent,
+	getTimeMapRegions,
+	getTimeMapRoles,
 	getTimeMapSteps,
+	getTimeMapTaxonomy,
+	getTimeMapTopics,
 	isTimeMap,
 	isValidTimeMapContent,
 	TimeMap,
@@ -237,6 +241,42 @@ describe('TimeMapFactory', () => {
 		expect(store.getReplaceable(TIME_MAP_KIND, initial.pubkey, 'cuba-crisis-2026')?.id).toBe(
 			updated.id,
 		)
+	})
+
+	test('round-trips topics, regions, roles, labels, and normalized hashtags through TimeMapFactory + TimeMapCast', async () => {
+		const signed = await TimeMapFactory.create(makeSampleContent())
+			.dTag('cuba-crisis-2026')
+			.labels(['boundary'])
+			.topics(['geopolitics', 'osint', 'energy'])
+			.regions(['cu', 'us', 've'])
+			.roles(['snapshot'])
+			.hashtags(['#Cuba', 'Caribbean Sea', 'osint', 'cu', 'energy-grid'])
+			.sign(signTemplate)
+
+		expect(getTimeMapTopics(signed)).toEqual(['geopolitics', 'osint', 'energy'])
+		expect(getTimeMapRegions(signed)).toEqual(['CU', 'US', 'VE'])
+		expect(getTimeMapRoles(signed)).toEqual(['snapshot'])
+		expect(getTimeMapTaxonomy(signed)).toEqual({
+			categories: ['boundary'],
+			topics: ['geopolitics', 'osint', 'energy'],
+			regions: ['CU', 'US', 'VE'],
+			roles: ['snapshot'],
+			hashtags: ['cuba', 'caribbean-sea', 'energy-grid'],
+		})
+
+		const cast = new TimeMapCast(signed, undefined as never)
+		expect(cast.labels).toEqual(['boundary'])
+		expect(cast.topics).toEqual(['geopolitics', 'osint', 'energy'])
+		expect(cast.regions).toEqual(['CU', 'US', 'VE'])
+		expect(cast.roles).toEqual(['snapshot'])
+		expect(cast.hashtags).toEqual(['cuba', 'caribbean-sea', 'energy-grid'])
+		expect(cast.taxonomy).toEqual({
+			categories: ['boundary'],
+			topics: ['geopolitics', 'osint', 'energy'],
+			regions: ['CU', 'US', 'VE'],
+			roles: ['snapshot'],
+			hashtags: ['cuba', 'caribbean-sea', 'energy-grid'],
+		})
 	})
 
 	test('refuses to sign a Time Map that still references local drafts', async () => {

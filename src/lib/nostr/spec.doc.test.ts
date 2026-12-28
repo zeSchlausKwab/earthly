@@ -20,6 +20,7 @@
  */
 
 import { describe, expect, it } from 'bun:test'
+import { TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
 import {
 	EARTHLY_LABEL_NAMESPACE,
@@ -44,8 +45,17 @@ describe('SPEC.md v2 doc-assertion (SPEC-01)', () => {
 	})
 
 	it('documents a section for every shipped kind number', () => {
-		// Dataset 37515 / Comment 37517 / slimmed Group 37518 + the new split block.
-		for (const kind of ['37515', '37517', '37518', '37520', '37521', '37522']) {
+		// Dataset 37515 / Comment 37517 / slimmed Group 37518 + the split block + Time Map 37528.
+		for (const kind of [
+			'37515',
+			'37517',
+			'37518',
+			'37519',
+			'37520',
+			'37521',
+			'37522',
+			String(TIME_MAP_KIND),
+		]) {
 			expect(specHas(kind)).toBe(true)
 		}
 	})
@@ -56,7 +66,21 @@ describe('SPEC.md v2 doc-assertion (SPEC-01)', () => {
 		expect(specHas('Article')).toBe(true)
 		expect(specHas('Live Beacon')).toBe(true)
 		expect(specHas('Temporal Sighting')).toBe(true)
+		expect(specHas('Time Map')).toBe(true)
 		expect(specHas('Group')).toBe(true)
+	})
+
+	it('documents Time Map (TIME_MAP_KIND = 37528) across protocol, comments, proposals, routes, and MapPresentationV1', () => {
+		expect(TIME_MAP_KIND).toBe(37528)
+		expect(specHas('TIME_MAP_KIND = 37528')).toBe(true)
+		expect(specHas('TimeMapContentV1')).toBe(true)
+		expect(specHas('TimeMapStepV1')).toBe(true)
+		expect(specHas('defaultLanding')).toBe(true)
+		expect(specHas('/timemap/<naddr>')).toBe(true)
+		expect(specHas('["step"')).toBe(true)
+		expect(specHas('#at=')).toBe(true)
+		expect(specHas('#step=')).toBe(true)
+		expect(specHas('37528:<pubkey>:<d>')).toBe(true)
 	})
 
 	it('documents the modelVersion discriminator + clean-break clause', () => {

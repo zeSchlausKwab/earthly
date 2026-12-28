@@ -21,8 +21,12 @@ import {
 	getTimeMapLabels,
 	getTimeMapPrimaryImage,
 	getTimeMapReferencedAddresses,
+	getTimeMapRegions,
+	getTimeMapRoles,
 	getTimeMapSlug,
 	getTimeMapSteps,
+	getTimeMapTaxonomy,
+	getTimeMapTopics,
 	isTimeMap,
 } from './helpers'
 import { resolveTimeMapStep, type TimeMapStepQuery } from './temporal'
@@ -127,6 +131,22 @@ export class TimeMapCast extends EventCast<TimeMapEvent> {
 
 	get labels() {
 		return getTimeMapLabels(this.event)
+	}
+
+	get topics() {
+		return getTimeMapTopics(this.event)
+	}
+
+	get regions() {
+		return getTimeMapRegions(this.event)
+	}
+
+	get roles() {
+		return getTimeMapRoles(this.event)
+	}
+
+	get taxonomy() {
+		return getTimeMapTaxonomy(this.event)
 	}
 
 	get contextReferences() {

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { geoReferenceLabel, parseGeoReference, stringifyGeoReference } from '@/lib/geo/reference'
 import { parseMarkdownTableAt, type MarkdownTableAlignment } from '@/lib/markdown/table'
 import { parseVideoEmbed, type VideoEmbed } from '@/lib/markdown/videoEmbeds'
+import { TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import { decodeNostrFeatureId, stringifyNostrAddressReference } from '@/lib/nostr/references'
 import { parseStoryViewBlock, type StoryViewBlockV1 } from '@/lib/map-presentation'
 import { hasEarthlyNavigator, navigateEarthly } from '@/router/navigation'
@@ -147,7 +148,6 @@ type ContentBlock =
 	| TableBlock
 	| ThematicBreakBlock
 
-const TIME_MAP_KIND_NUMBER = 37528
 const EDTF_AT_PATTERN =
 	/^(-?\d{4,6})(?:-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01])(?:T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?Z)?)?)?$/
 const IMAGE_EXTENSIONS = /\.(jpg|jpeg|png|gif|webp|svg|avif)(\?.*)?$/i
@@ -426,7 +426,7 @@ function buildNaddrMentionToken(options: {
 }): MentionInlineToken {
 	const { rawValue, address, rawFragment, authoredLabel, availableFeatures } = options
 	const entityKind = decodeNaddrKind(address) ?? undefined
-	const isTimeMap = entityKind === TIME_MAP_KIND_NUMBER
+	const isTimeMap = entityKind === TIME_MAP_KIND
 
 	let featureId: string | undefined
 	let timeMapAt: string | undefined
@@ -1036,7 +1036,7 @@ function GeoMentionChip({
 	const address = token.address ?? ''
 	const featureId = token.featureId
 
-	if (token.entityKind === TIME_MAP_KIND_NUMBER) {
+	if (token.entityKind === TIME_MAP_KIND) {
 		const href = buildTimeMapHref(address, token.timeMapAt, token.timeMapStep)
 		const selectorLabel =
 			token.timeMapAt ?? (token.timeMapStep ? `step:${token.timeMapStep}` : undefined)

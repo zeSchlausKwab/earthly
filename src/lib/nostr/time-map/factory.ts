@@ -29,6 +29,9 @@ import {
 	setImages,
 	setLabels,
 	setReferencedAddresses,
+	setRegions,
+	setRoles,
+	setTopics,
 } from '@/lib/nostr/tags'
 import { slugifyShortlinkTitle } from '@/lib/shortlinks'
 import { publish } from '..'
@@ -189,6 +192,18 @@ export class TimeMapFactory extends EntityFactory<typeof TIME_MAP_KIND> {
 
 	labels(values: string[]): this {
 		return this.modifyPublicTags((tags: string[][]) => setLabels(tags, values))
+	}
+
+	topics(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setTopics(tags, values))
+	}
+
+	regions(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRegions(tags, values))
+	}
+
+	roles(values: string[]): this {
+		return this.modifyPublicTags((tags: string[][]) => setRoles(tags, values))
 	}
 
 	/** Attach to one or more Atlases (`c` tags). */

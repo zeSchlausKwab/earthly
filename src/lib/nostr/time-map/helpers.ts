@@ -24,6 +24,7 @@ import type { GeoBoundingBox } from '@/lib/nostr/geo-event'
 import { GEO_EVENT_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import { hasCurrentModelVersion, MODEL_VERSION } from '@/lib/nostr/modelVersion'
 import {
+	extractTaxonomy,
 	getBbox,
 	getContextRefs,
 	getGeohash,
@@ -32,6 +33,10 @@ import {
 	getLabels,
 	getPrimaryImage,
 	getReferencedAddresses,
+	getRegions,
+	getRoles,
+	getTopics,
+	type EntityTaxonomy,
 } from '@/lib/nostr/tags'
 import { compareTemporalKeys, isValidTemporalKey, sortTimeMapSteps } from './temporal'
 import {
@@ -253,6 +258,22 @@ export function getTimeMapHashtags(event: NostrEvent): string[] {
 
 export function getTimeMapLabels(event: NostrEvent): string[] {
 	return getLabels(event)
+}
+
+export function getTimeMapTopics(event: NostrEvent): string[] {
+	return getTopics(event)
+}
+
+export function getTimeMapRegions(event: NostrEvent): string[] {
+	return getRegions(event)
+}
+
+export function getTimeMapRoles(event: NostrEvent): string[] {
+	return getRoles(event)
+}
+
+export function getTimeMapTaxonomy(event: NostrEvent): EntityTaxonomy {
+	return extractTaxonomy(event)
 }
 
 export function getTimeMapContextReferences(event: NostrEvent): string[] {
