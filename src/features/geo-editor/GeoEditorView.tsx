@@ -3,7 +3,7 @@ import { Hexagon, MessageSquarePlus, PanelLeftClose, PanelLeftOpen } from 'lucid
 import type * as maplibregl from 'maplibre-gl'
 import { lazy, Suspense, useRef, useState } from 'react'
 import { AppSidebar } from '@/components/AppSidebar'
-import { EntitySearchPopover } from '@/components/entity-search'
+import { EntitySearchPopover, type EntityType } from '@/components/entity-search'
 import { MapStackPanel } from '@/components/MapStackPanel'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { ControlGroup } from '@/components/ui/map'
@@ -76,6 +76,18 @@ const LazyToolbar = lazy(() => import('./components/Toolbar').then((m) => ({ def
 const LazyBrowseMapToolsHost = lazy(() =>
 	import('./components/BrowseMapToolsHost').then((m) => ({ default: m.BrowseMapToolsHost })),
 )
+
+const GLOBAL_SEARCH_ENTITY_TYPES: EntityType[] = [
+	'dataset',
+	'timemap',
+	'story',
+	'context',
+	'sighting',
+	'person',
+	'place',
+	'beacon',
+	'feature',
+]
 
 export function GeoEditorView() {
 	const map = useRef<maplibregl.Map | null>(null)
@@ -239,17 +251,7 @@ export function GeoEditorView() {
 						sightings: catalog.sightings,
 						beacons: catalog.beacons,
 					}}
-					entityTypes={[
-						'dataset',
-						'timemap',
-						'story',
-						'context',
-						'sighting',
-						'person',
-						'place',
-						'beacon',
-						'feature',
-					]}
+					entityTypes={GLOBAL_SEARCH_ENTITY_TYPES}
 					onSelect={handleGlobalEntitySearchSelect}
 					onAsk={(query) => navigateToRoute(`/ask?q=${encodeURIComponent(query)}`)}
 					placeholder={

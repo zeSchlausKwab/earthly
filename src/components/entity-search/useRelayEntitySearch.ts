@@ -151,30 +151,40 @@ export function useRelayEntitySearch({
 	const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const subRef = useRef<Subscription | null>(null)
 
-	const activeTypes = useMemo(() => entityTypes ?? DEFAULT_RELAY_ENTITY_TYPES, [entityTypes])
-
+	const activeTypesKey = (entityTypes ?? DEFAULT_RELAY_ENTITY_TYPES).join(',')
 	const kinds = useMemo(
-		() => activeTypes.map((t) => TYPE_TO_KIND[t]).filter((k): k is number => typeof k === 'number'),
-		[activeTypes],
+		() =>
+			activeTypesKey
+				.split(',')
+				.filter(Boolean)
+				.map((t) => TYPE_TO_KIND[t as EntityType])
+				.filter((k): k is number => typeof k === 'number'),
+		[activeTypesKey],
 	)
 
+	const topicsKey = (topics ?? [])
+		.map((value) => value.trim().toLowerCase())
+		.filter(Boolean)
+		.join('\u0000')
 	const normalizedTopics = useMemo(
-		() => (topics ?? []).map((value) => value.trim().toLowerCase()).filter(Boolean),
-		[topics],
+		() => (topicsKey ? topicsKey.split('\u0000') : []),
+		[topicsKey],
 	)
+	const regionsKey = (regions ?? [])
+		.map((value) => normalizeIsoCountryCode(value))
+		.filter((value): value is string => value !== null)
+		.join('\u0000')
 	const normalizedRegions = useMemo(
-		() =>
-			(regions ?? [])
-				.map((value) => normalizeIsoCountryCode(value))
-				.filter((value): value is string => value !== null),
-		[regions],
+		() => (regionsKey ? regionsKey.split('\u0000') : []),
+		[regionsKey],
 	)
+	const hashtagsKey = (hashtags ?? [])
+		.map((value) => normalizeHashtag(value))
+		.filter((value): value is string => value !== null)
+		.join('\u0000')
 	const normalizedHashtags = useMemo(
-		() =>
-			(hashtags ?? [])
-				.map((value) => normalizeHashtag(value))
-				.filter((value): value is string => value !== null),
-		[hashtags],
+		() => (hashtagsKey ? hashtagsKey.split('\u0000') : []),
+		[hashtagsKey],
 	)
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: geo is compared by serialized value
@@ -200,9 +210,9 @@ export function useRelayEntitySearch({
 		subRef.current = null
 
 		if (!search || !enabled || kinds.length === 0) {
-			setResults([])
-			setLoading(false)
-			setEose(false)
+			setResults((prev) => (prev.length === 0 ? prev : []))
+			setLoading((prev) => (prev ? false : prev))
+			setEose((prev) => (prev ? false : prev))
 			return
 		}
 

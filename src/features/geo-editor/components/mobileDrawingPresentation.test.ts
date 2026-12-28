@@ -47,6 +47,7 @@ describe('phone drawing and Browse composition', () => {
 	test('maps every Browse type to its retained catalog rather than profile navigation', () => {
 		expect(MOBILE_BROWSE_PANEL_TABS).toEqual({
 			maps: 'datasets',
+			timemaps: 'timemaps',
 			stories: 'stories',
 			atlases: 'contexts',
 			sightings: 'sightings',

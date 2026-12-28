@@ -42,6 +42,9 @@ interface EntitySearchPopoverProps {
 	includeSnapshots?: boolean
 }
 
+const EMPTY_STRINGS: string[] = []
+const EMPTY_SOURCES: EntitySearchSources = {}
+
 const SEARCH_GROUP_ORDER: readonly EntityType[] = [
 	'dataset',
 	'timemap',
@@ -83,7 +86,7 @@ function groupSearchResults(results: EntitySearchResult[]) {
 
 export function EntitySearchPopover({
 	dragHandles = true,
-	sources = {},
+	sources = EMPTY_SOURCES,
 	entityTypes,
 	onSelect,
 	placeholder,
@@ -92,9 +95,9 @@ export function EntitySearchPopover({
 	inputClassName,
 	getDatasetName,
 	onAsk,
-	topics = [],
-	regions = [],
-	hashtags = [],
+	topics = EMPTY_STRINGS,
+	regions = EMPTY_STRINGS,
+	hashtags = EMPTY_STRINGS,
 	includeSnapshots = false,
 }: EntitySearchPopoverProps) {
 	const [query, setQuery] = useState('')
@@ -118,7 +121,7 @@ export function EntitySearchPopover({
 	const useRelay = searchMode === 'relay' || searchMode === 'both'
 
 	const localResults = useEntitySearch({
-		sources: useLocal ? sources : {},
+		sources: useLocal ? sources : EMPTY_SOURCES,
 		entityTypes,
 		filterState,
 		getDatasetName,
