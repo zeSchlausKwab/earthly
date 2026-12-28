@@ -94,7 +94,7 @@ export function parseAmbientOn(value: string | null | undefined): ParsedAmbientO
 		const lowerToken = token.toLowerCase()
 		const naddrToken = lowerToken.startsWith('nostr:naddr1') ? token.slice('nostr:'.length) : token
 		if (naddrToken.toLowerCase().startsWith('naddr1')) exactInput = naddrToCoordinate(naddrToken)
-		else if (token.startsWith('37515:')) exactInput = token
+		else if (token.startsWith('37515:') || token.startsWith('37528:')) exactInput = token
 
 		if (exactInput !== null || naddrToken.toLowerCase().startsWith('naddr1')) {
 			const parsed = parseMapPresentationSource(exactInput)
@@ -104,7 +104,7 @@ export function parseAmbientOn(value: string | null | undefined): ParsedAmbientO
 						code: 'invalid-reference' as const,
 						token,
 						index,
-						message: 'Exact ambient references must identify one kind-37515 Map.',
+						message: 'Exact ambient references must identify one kind-37515 Map or kind-37528 Time Map.',
 					}),
 				)
 				continue

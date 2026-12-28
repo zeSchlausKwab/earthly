@@ -14,6 +14,8 @@ function cloneLayer(layer: MapPresentationLayerV1): MapPresentationLayerV1 {
 		id: layer.id,
 		source: layer.source,
 		...(layer.featureIds !== undefined ? { featureIds: Object.freeze([...layer.featureIds]) } : {}),
+		...(layer.at !== undefined ? { at: layer.at } : {}),
+		...(layer.step !== undefined ? { step: layer.step } : {}),
 		visible: layer.visible,
 		opacityMultiplier: layer.opacityMultiplier,
 		...(layer.style ? { style: Object.freeze({ ...layer.style }) } : {}),
@@ -79,8 +81,18 @@ export function reduceStoryViewBlocks(
 				if (!previous) continue
 				let style: MapPresentationStyleOverrideV1 | undefined = previous.style
 				if (patch.style) style = Object.freeze({ ...previous.style, ...patch.style })
+				const hasAtPatch = patch.at !== undefined
+				const hasStepPatch = patch.step !== undefined
+				const nextAt = hasAtPatch ? patch.at : hasStepPatch ? undefined : previous.at
+				const nextStep = hasStepPatch ? patch.step : hasAtPatch ? undefined : previous.step
 				nextLayers[index] = Object.freeze({
-					...previous,
+					id: previous.id,
+					source: previous.source,
+					...(previous.featureIds !== undefined
+						? { featureIds: Object.freeze([...previous.featureIds]) }
+						: {}),
+					...(nextAt !== undefined ? { at: nextAt } : {}),
+					...(nextStep !== undefined ? { step: nextStep } : {}),
 					visible: patch.visible ?? previous.visible,
 					opacityMultiplier: patch.opacityMultiplier ?? previous.opacityMultiplier,
 					...(style ? { style } : {}),

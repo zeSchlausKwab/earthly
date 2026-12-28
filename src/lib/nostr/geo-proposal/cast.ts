@@ -13,10 +13,13 @@ import {
 	getProposalGeohash,
 	getProposalHashtags,
 	getProposalId,
+	getProposalMarkdownContent,
 	getProposalOwnerPubkey,
 	getProposalTargetAddress,
 	getProposalTargetDatasetId,
+	getProposalTargetKind,
 	getProposalTargetPubkey,
+	getProposalTimeMapContent,
 	isGeoProposal,
 	type GeoProposalEvent,
 } from './helpers'
@@ -55,6 +58,18 @@ export class GeoProposal extends EventCast<GeoProposalEvent> {
 
 	get featureCollection() {
 		return getProposalFeatureCollection(this.event)
+	}
+
+	get markdownContent() {
+		return getProposalMarkdownContent(this.event)
+	}
+
+	get timeMapContent() {
+		return getProposalTimeMapContent(this.event)
+	}
+
+	get targetKind() {
+		return getProposalTargetKind(this.event)
 	}
 
 	get targetAddress() {

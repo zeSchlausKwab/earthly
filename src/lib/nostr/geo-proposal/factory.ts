@@ -12,7 +12,9 @@ import type { EventSigner } from 'applesauce-core/factories/types'
 import type { FeatureCollection } from 'geojson'
 import type { NostrEvent } from 'nostr-tools'
 import { generateShortDTag } from '@/lib/nostr/dTag'
-import { GEO_EDIT_PROPOSAL_KIND } from '@/lib/nostr/kinds'
+import { GEO_EDIT_PROPOSAL_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
+import { isValidTimeMapContent } from '@/lib/nostr/time-map/helpers'
+import type { TimeMapContentV1 } from '@/lib/nostr/time-map/types'
 import { publish } from '..'
 import { computeBboxFor, computeGeohashFor, getProposalId, type GeoProposalEvent } from './helpers'
 
@@ -58,6 +60,40 @@ export class GeoProposalFactory extends EventFactory<typeof GEO_EDIT_PROPOSAL_KI
 		return new GeoProposalFactory((resolve) => {
 			const tpl = blankEventTemplate(GEO_EDIT_PROPOSAL_KIND)
 			tpl.content = markdownBody
+			if (!tpl.tags.some((t) => t[0] === 'd')) {
+				tpl.tags = [...tpl.tags, ['d', generateShortDTag()]]
+			}
+			tpl.tags.push(['a', target.address], ['p', target.ownerPubkey])
+			if (target.baseVersion) {
+				tpl.tags.push(['base-version', target.baseVersion])
+			}
+			resolve(tpl)
+		})
+	}
+
+	/**
+	 * Start a new Time Map proposal (kind 37519 targeting kind 37528).
+	 * Carries the full proposed `TimeMapContentV1` JSON envelope in `content`,
+	 * with `a` = `37528:<owner>:<d>` and `p` = owner pubkey. No discriminator
+	 * tag is added — `getProposalTargetKind` disambiguates via `a`.
+	 */
+	static createForTimeMap(
+		target: ProposalTarget,
+		content: TimeMapContentV1,
+	): GeoProposalFactory {
+		if (!target.address.startsWith(`${TIME_MAP_KIND}:`)) {
+			throw new Error(
+				`GeoProposalFactory.createForTimeMap: target address must reference kind ${TIME_MAP_KIND}`,
+			)
+		}
+		if (!isValidTimeMapContent(content)) {
+			throw new Error(
+				'GeoProposalFactory.createForTimeMap: content must be a valid TimeMapContentV1 payload',
+			)
+		}
+		return new GeoProposalFactory((resolve) => {
+			const tpl = blankEventTemplate(GEO_EDIT_PROPOSAL_KIND)
+			tpl.content = JSON.stringify(content)
 			if (!tpl.tags.some((t) => t[0] === 'd')) {
 				tpl.tags = [...tpl.tags, ['d', generateShortDTag()]]
 			}

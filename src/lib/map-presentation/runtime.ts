@@ -1,17 +1,24 @@
 import type { FeatureCollection } from 'geojson'
 import type { GeoDataset } from '@/lib/nostr/geo-event'
+import type { TimeMapContentV1, TimeMapEvent } from '@/lib/nostr/time-map/types'
 import {
 	authorizePresentationLayer,
 	getUsableMapPresentation,
 	type MapPresentationAuthorization,
 } from './authorization'
-import { mapPresentationSourceKey, parseMapPresentationSource } from './codec'
+import {
+	isTimeMapPresentationSource,
+	mapPresentationSourceKey,
+	parseMapPresentationSource,
+} from './codec'
 import { selectPresentationFeatures } from './featureIdentity'
+import { expandTimeMapLayer } from './timeMap'
 import type {
 	MapPresentationIssue,
 	MapPresentationLayerV1,
 	MapPresentationParseResult,
 	MapPresentationSource,
+	MapPresentationTimeMapSource,
 	MapPresentationV1,
 } from './types'
 
@@ -32,6 +39,11 @@ export type PresentationSourceResolution =
 			readonly status: 'resolved'
 			readonly sourceEvent?: GeoDataset
 			readonly featureCollection: FeatureCollection
+	  }
+	| {
+			readonly status: 'time-map'
+			readonly timeMap: TimeMapContentV1
+			readonly sourceEvent?: TimeMapEvent
 	  }
 	| {
 			readonly status: 'blob-error'
@@ -94,6 +106,38 @@ export function getPresentationDatasetSource(event: GeoDataset): MapPresentation
 	)
 }
 
+export function getPresentationTimeMapSource(
+	event: Pick<TimeMapEvent, 'kind' | 'pubkey' | 'tags'>,
+): MapPresentationTimeMapSource | null {
+	const dTag = event.tags.find((tag) => tag[0] === 'd')?.[1]
+	if (!dTag) return null
+	const parsed = parseMapPresentationSource(`${event.kind}:${event.pubkey}:${dTag}`)
+	return parsed && isTimeMapPresentationSource(parsed.coordinate) ? parsed.coordinate : null
+}
+
+/**
+ * Index exact Time Map sources deterministically. The latest replaceable event
+ * wins; event id is a stable tie-breaker for malformed relay timelines.
+ */
+export function indexPresentationTimeMapEvents(
+	events: readonly TimeMapEvent[],
+): ReadonlyMap<MapPresentationTimeMapSource, TimeMapEvent> {
+	const bySource = new Map<MapPresentationTimeMapSource, TimeMapEvent>()
+	for (const event of events) {
+		const source = getPresentationTimeMapSource(event)
+		if (!source) continue
+		const previous = bySource.get(source)
+		if (
+			!previous ||
+			event.created_at > previous.created_at ||
+			(event.created_at === previous.created_at && event.id > previous.id)
+		) {
+			bySource.set(source, event)
+		}
+	}
+	return bySource
+}
+
 /**
  * Index exact sources deterministically. The latest replaceable event wins;
  * event id is a stable tie-breaker for malformed relay timelines.
@@ -117,6 +161,62 @@ export function indexPresentationSourceEvents(
 	return bySource
 }
 
+function resolveConcreteLayerFromSources(
+	layer: MapPresentationLayerV1,
+	sources: ReadonlyMap<string, PresentationSourceResolution>,
+): PresentationLayerResolution {
+	const source: PresentationSourceResolution =
+		sources.get(mapPresentationSourceKey(layer.source)) ??
+		(typeof layer.source === 'string' ? { status: 'loading' } : { status: 'missing-source' })
+	if (source.status === 'loading') return emptyLayerResolution(layer, 'loading')
+	if (source.status === 'missing-source') {
+		return emptyLayerResolution(layer, 'missing-source', {
+			error: `Referenced Map ${mapPresentationSourceKey(layer.source)} could not be found.`,
+		})
+	}
+	if (source.status === 'blob-error') {
+		return emptyLayerResolution(layer, 'blob-error', {
+			sourceEvent: source.sourceEvent,
+			error: source.error,
+		})
+	}
+	if (source.status === 'time-map') {
+		return emptyLayerResolution(layer, 'missing-source', {
+			error: `Nested Time Map source ${mapPresentationSourceKey(layer.source)} is not supported inside another Time Map step.`,
+		})
+	}
+
+	const selection = selectPresentationFeatures(source.featureCollection, layer.featureIds)
+	if (selection.missingFeatureIds.length === 0) {
+		return Object.freeze({
+			layer,
+			status: 'resolved' as const,
+			featureCollection: selection.featureCollection,
+			sourceEvent: source.sourceEvent,
+			matchedFeatureIds: selection.matchedFeatureIds,
+			missingFeatureIds: EMPTY_IDS,
+			unauthorizedFeatureIds: EMPTY_IDS,
+		})
+	}
+	if (selection.matchedFeatureIds.length === 0) {
+		return emptyLayerResolution(layer, 'missing-features', {
+			sourceEvent: source.sourceEvent,
+			missingFeatureIds: selection.missingFeatureIds,
+			error: 'None of the selected features exist in the latest source Map.',
+		})
+	}
+	return Object.freeze({
+		layer,
+		status: 'partial-missing' as const,
+		featureCollection: selection.featureCollection,
+		sourceEvent: source.sourceEvent,
+		matchedFeatureIds: selection.matchedFeatureIds,
+		missingFeatureIds: selection.missingFeatureIds,
+		unauthorizedFeatureIds: EMPTY_IDS,
+		error: 'Some selected features no longer exist in the latest source Map.',
+	})
+}
+
 /** Resolve ordered layer instances without widening any selector. */
 export function resolvePresentationLayers(
 	result: MapPresentationParseResult,
@@ -129,68 +229,47 @@ export function resolvePresentationLayers(
 		return Object.freeze({ presentation: null, layers: Object.freeze([]), issues })
 	}
 
-	const layers = presentation.layers.map((layer): PresentationLayerResolution => {
+	const layers: PresentationLayerResolution[] = []
+	for (const layer of presentation.layers) {
 		const authorized = authorizePresentationLayer(layer, authorization)
 		if (authorized.status === 'unauthorized-source') {
-			return emptyLayerResolution(layer, 'unauthorized-source', {
-				error: `Source ${mapPresentationSourceKey(layer.source)} is not referenced by the containing object.`,
-			})
+			layers.push(
+				emptyLayerResolution(layer, 'unauthorized-source', {
+					error: `Source ${mapPresentationSourceKey(layer.source)} is not referenced by the containing object.`,
+				}),
+			)
+			continue
 		}
 		if (authorized.status === 'unauthorized-features') {
-			return emptyLayerResolution(layer, 'unauthorized-features', {
-				unauthorizedFeatureIds: authorized.featureIds,
-				error: authorized.requestedWholeMap
-					? `The containing object authorizes only cited features from ${mapPresentationSourceKey(layer.source)}.`
-					: `The layer selects features that the containing object does not reference.`,
-			})
+			layers.push(
+				emptyLayerResolution(layer, 'unauthorized-features', {
+					unauthorizedFeatureIds: authorized.featureIds,
+					error: authorized.requestedWholeMap
+						? `The containing object authorizes only cited features from ${mapPresentationSourceKey(layer.source)}.`
+						: `The layer selects features that the containing object does not reference.`,
+				}),
+			)
+			continue
 		}
 
 		const source: PresentationSourceResolution =
 			sources.get(mapPresentationSourceKey(layer.source)) ??
 			(typeof layer.source === 'string' ? { status: 'loading' } : { status: 'missing-source' })
-		if (source.status === 'loading') return emptyLayerResolution(layer, 'loading')
-		if (source.status === 'missing-source') {
-			return emptyLayerResolution(layer, 'missing-source', {
-				error: `Referenced Map ${mapPresentationSourceKey(layer.source)} could not be found.`,
-			})
-		}
-		if (source.status === 'blob-error') {
-			return emptyLayerResolution(layer, 'blob-error', {
-				sourceEvent: source.sourceEvent,
-				error: source.error,
-			})
+
+		if (source.status === 'time-map' && isTimeMapPresentationSource(layer.source)) {
+			const expanded = expandTimeMapLayer(layer, source.timeMap)
+			if (expanded.length === 0) {
+				layers.push(emptyLayerResolution(layer, 'resolved'))
+				continue
+			}
+			for (const childLayer of expanded) {
+				layers.push(resolveConcreteLayerFromSources(childLayer, sources))
+			}
+			continue
 		}
 
-		const selection = selectPresentationFeatures(source.featureCollection, layer.featureIds)
-		if (selection.missingFeatureIds.length === 0) {
-			return Object.freeze({
-				layer,
-				status: 'resolved' as const,
-				featureCollection: selection.featureCollection,
-				sourceEvent: source.sourceEvent,
-				matchedFeatureIds: selection.matchedFeatureIds,
-				missingFeatureIds: EMPTY_IDS,
-				unauthorizedFeatureIds: EMPTY_IDS,
-			})
-		}
-		if (selection.matchedFeatureIds.length === 0) {
-			return emptyLayerResolution(layer, 'missing-features', {
-				sourceEvent: source.sourceEvent,
-				missingFeatureIds: selection.missingFeatureIds,
-				error: 'None of the selected features exist in the latest source Map.',
-			})
-		}
-		return Object.freeze({
-			layer,
-			status: 'partial-missing' as const,
-			featureCollection: selection.featureCollection,
-			sourceEvent: source.sourceEvent,
-			matchedFeatureIds: selection.matchedFeatureIds,
-			missingFeatureIds: selection.missingFeatureIds,
-			unauthorizedFeatureIds: EMPTY_IDS,
-			error: 'Some selected features no longer exist in the latest source Map.',
-		})
-	})
+		layers.push(resolveConcreteLayerFromSources(layer, sources))
+	}
 
 	return Object.freeze({
 		presentation,

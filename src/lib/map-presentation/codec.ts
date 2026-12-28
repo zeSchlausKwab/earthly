@@ -1,4 +1,5 @@
 import { encodeNostrFeatureId } from '@/lib/nostr/references'
+import { isValidTemporalKey } from '@/lib/nostr/time-map/temporal'
 import {
 	BLOSSOM_NAMESPACE,
 	BLOSSOM_SHA256_RE,
@@ -15,6 +16,7 @@ import {
 } from '@/features/geo-editor/types/styleProperties'
 import {
 	MAP_PRESENTATION_SOURCE_KIND,
+	MAP_PRESENTATION_TIME_MAP_SOURCE_KIND,
 	MAP_PRESENTATION_VERSION,
 	type MapPresentationCameraV1,
 	type MapPresentationFillPatternV1,
@@ -28,7 +30,9 @@ import {
 	type MapPresentationMarkerShapeV1,
 	type MapPresentationParseResult,
 	type MapPresentationSource,
+	type MapPresentationSourceKind,
 	type MapPresentationStyleOverrideV1,
+	type MapPresentationTimeMapSource,
 	type MapPresentationV1,
 	type StoryViewBlockParseResult,
 	type StoryViewBlockV1,
@@ -118,12 +122,24 @@ function isFiniteInRange(value: unknown, minimum: number, maximum: number): valu
 	return typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= maximum
 }
 
-function isStableId(value: unknown): value is string {
+export function isStablePresentationId(value: unknown): value is string {
 	return (
 		typeof value === 'string' &&
 		value.length > 0 &&
 		value.length <= MAP_PRESENTATION_LIMITS.layerIdLength &&
 		STABLE_ID_PATTERN.test(value)
+	)
+}
+
+function isStableId(value: unknown): value is string {
+	return isStablePresentationId(value)
+}
+
+/** True for `'latest'`, `'first'`, or a valid ISO-8601/EDTF temporal key. */
+export function isValidTimeMapAtTarget(value: unknown): value is string {
+	return (
+		typeof value === 'string' &&
+		(value === 'latest' || value === 'first' || isValidTemporalKey(value))
 	)
 }
 
@@ -152,19 +168,23 @@ function isSafeColor(value: unknown): value is string {
 	)
 }
 
-/** Parse and canonicalize an exact kind-37515 `kind:pubkey:d` coordinate. */
+/** Parse and canonicalize an exact kind-37515 Map or kind-37528 Time Map `kind:pubkey:d` coordinate. */
 export function parseMapPresentationSource(value: unknown): {
-	readonly kind: typeof MAP_PRESENTATION_SOURCE_KIND
+	readonly kind: MapPresentationSourceKind
 	readonly pubkey: string
 	readonly identifier: string
 	readonly coordinate: MapPresentationSource
 } | null {
 	if (typeof value !== 'string') return null
 	const kindSeparator = value.indexOf(':')
-	if (
-		kindSeparator === -1 ||
-		value.slice(0, kindSeparator) !== String(MAP_PRESENTATION_SOURCE_KIND)
-	) {
+	if (kindSeparator === -1) return null
+	const rawKind = value.slice(0, kindSeparator)
+	let kind: MapPresentationSourceKind
+	if (rawKind === String(MAP_PRESENTATION_SOURCE_KIND)) {
+		kind = MAP_PRESENTATION_SOURCE_KIND
+	} else if (rawKind === String(MAP_PRESENTATION_TIME_MAP_SOURCE_KIND)) {
+		kind = MAP_PRESENTATION_TIME_MAP_SOURCE_KIND
+	} else {
 		return null
 	}
 	const pubkeySeparator = value.indexOf(':', kindSeparator + 1)
@@ -179,14 +199,21 @@ export function parseMapPresentationSource(value: unknown): {
 	) {
 		return null
 	}
-	const coordinate =
-		`${MAP_PRESENTATION_SOURCE_KIND}:${pubkey.toLowerCase()}:${identifier}` as const
+	const normalizedPubkey = pubkey.toLowerCase()
+	const coordinate = `${kind}:${normalizedPubkey}:${identifier}` as MapPresentationSource
 	return Object.freeze({
-		kind: MAP_PRESENTATION_SOURCE_KIND,
-		pubkey: pubkey.toLowerCase(),
+		kind,
+		pubkey: normalizedPubkey,
 		identifier,
 		coordinate,
 	})
+}
+
+/** True iff `value` is a canonicalizable kind-37528 Time Map presentation source. */
+export function isTimeMapPresentationSource(
+	value: unknown,
+): value is MapPresentationTimeMapSource {
+	return parseMapPresentationSource(value)?.kind === MAP_PRESENTATION_TIME_MAP_SOURCE_KIND
 }
 
 /** Parse the explicit draft-only source. Unknown fields cannot silently retarget it. */
@@ -768,7 +795,7 @@ function parseLayer(value: unknown, path: string): ParsedValue<MapPresentationLa
 				issue(
 					'invalid-source',
 					`${path}.source`,
-					'Layer source must be an exact kind-37515 coordinate or an explicit local-map workspace source.',
+					'Layer source must be an exact kind-37515/37528 coordinate or an explicit local-map workspace source.',
 				),
 			],
 		}
@@ -782,6 +809,48 @@ function parseLayer(value: unknown, path: string): ParsedValue<MapPresentationLa
 		// layer instead so malformed input can never widen the referenced data.
 		if (!parsed.valid) return { issues: Object.freeze(issues) }
 		featureIds = parsed.value
+	}
+
+	let at: string | undefined
+	if (hasOwn(value, 'at') && value.at !== undefined) {
+		if (!isTimeMapPresentationSource(source)) {
+			issues.push(
+				issue(
+					'invalid-temporal-target',
+					`${path}.at`,
+					'at can only be set on kind-37528 Time Map layers.',
+				),
+			)
+			return { issues: Object.freeze(issues) }
+		}
+		if (!isValidTimeMapAtTarget(value.at)) {
+			issues.push(
+				issue(
+					'invalid-temporal-target',
+					`${path}.at`,
+					"at must be 'latest', 'first', or a valid ISO-8601/EDTF temporal key.",
+				),
+			)
+			return { issues: Object.freeze(issues) }
+		}
+		at = value.at
+	}
+
+	let step: string | undefined
+	if (hasOwn(value, 'step') && value.step !== undefined) {
+		if (!isTimeMapPresentationSource(source)) {
+			issues.push(
+				issue('invalid-step-id', `${path}.step`, 'step can only be set on kind-37528 Time Map layers.'),
+			)
+			return { issues: Object.freeze(issues) }
+		}
+		if (!isStableId(value.step)) {
+			issues.push(
+				issue('invalid-step-id', `${path}.step`, 'step must be a bounded stable ASCII identifier.'),
+			)
+			return { issues: Object.freeze(issues) }
+		}
+		step = value.step
 	}
 
 	if (hasOwn(value, 'visible') && typeof value.visible !== 'boolean') {
@@ -810,6 +879,8 @@ function parseLayer(value: unknown, path: string): ParsedValue<MapPresentationLa
 		id: value.id,
 		source,
 		...(hasOwn(value, 'featureIds') ? { featureIds: featureIds ?? Object.freeze([]) } : {}),
+		...(at !== undefined ? { at } : {}),
+		...(step !== undefined ? { step } : {}),
 		visible: hasOwn(value, 'visible') ? (value.visible as boolean) : true,
 		opacityMultiplier: hasOwn(value, 'opacityMultiplier') ? (value.opacityMultiplier as number) : 1,
 		...(style ? { style } : {}),
@@ -939,6 +1010,80 @@ export function stringifyMapPresentation(value: unknown): string {
 	return JSON.stringify(normalizeMapPresentation(value))
 }
 
+/** Parse and validate a sparse layer override patch (shared by Story views and Time Map `baseLayerOverrides`). */
+export function parseStoryViewLayerPatch(
+	rawPatch: unknown,
+	patchPath = '$',
+): ParsedValue<StoryViewLayerPatchV1> {
+	if (!isRecord(rawPatch)) {
+		return {
+			issues: [issue('invalid-type', patchPath, 'Story view layer patch must be an object.')],
+		}
+	}
+	const issues: MapPresentationIssue[] = []
+	const patch: {
+		visible?: boolean
+		opacityMultiplier?: number
+		style?: MapPresentationStyleOverrideV1
+		at?: string
+		step?: string
+	} = {}
+	if (hasOwn(rawPatch, 'visible')) {
+		if (typeof rawPatch.visible === 'boolean') patch.visible = rawPatch.visible
+		else {
+			issues.push(issue('invalid-visible', `${patchPath}.visible`, 'visible must be a boolean.'))
+		}
+	}
+	if (hasOwn(rawPatch, 'opacityMultiplier')) {
+		if (isFiniteInRange(rawPatch.opacityMultiplier, 0, 1)) {
+			patch.opacityMultiplier = rawPatch.opacityMultiplier
+		} else {
+			issues.push(
+				issue(
+					'invalid-opacity',
+					`${patchPath}.opacityMultiplier`,
+					'opacityMultiplier must be a finite number in [0, 1].',
+				),
+			)
+		}
+	}
+	if (hasOwn(rawPatch, 'style')) {
+		const parsed = parseMapPresentationStyle(rawPatch.style, `${patchPath}.style`)
+		issues.push(...parsed.issues)
+		if (parsed.value) patch.style = parsed.value
+	}
+	if (hasOwn(rawPatch, 'at') && rawPatch.at !== undefined) {
+		if (isValidTimeMapAtTarget(rawPatch.at)) {
+			patch.at = rawPatch.at
+		} else {
+			issues.push(
+				issue(
+					'invalid-temporal-target',
+					`${patchPath}.at`,
+					"at must be 'latest', 'first', or a valid ISO-8601/EDTF temporal key.",
+				),
+			)
+		}
+	}
+	if (hasOwn(rawPatch, 'step') && rawPatch.step !== undefined) {
+		if (isStableId(rawPatch.step)) {
+			patch.step = rawPatch.step
+		} else {
+			issues.push(
+				issue(
+					'invalid-step-id',
+					`${patchPath}.step`,
+					'step must be a bounded stable ASCII identifier.',
+				),
+			)
+		}
+	}
+	return {
+		value: Object.keys(patch).length > 0 ? Object.freeze(patch) : undefined,
+		issues: Object.freeze(issues),
+	}
+}
+
 export function parseStoryViewBlock(value: unknown): StoryViewBlockParseResult {
 	if (!isRecord(value)) {
 		return {
@@ -1039,43 +1184,9 @@ export function parseStoryViewBlock(value: unknown): StoryViewBlockParseResult {
 					issues.push(issue('invalid-layer-id', patchPath, 'Invalid layer id in Story view.'))
 					continue
 				}
-				const rawPatch = value.layers[layerId]
-				if (!isRecord(rawPatch)) {
-					issues.push(issue('invalid-type', patchPath, 'Story view layer patch must be an object.'))
-					continue
-				}
-				const patch: {
-					visible?: boolean
-					opacityMultiplier?: number
-					style?: MapPresentationStyleOverrideV1
-				} = {}
-				if (hasOwn(rawPatch, 'visible')) {
-					if (typeof rawPatch.visible === 'boolean') patch.visible = rawPatch.visible
-					else {
-						issues.push(
-							issue('invalid-visible', `${patchPath}.visible`, 'visible must be a boolean.'),
-						)
-					}
-				}
-				if (hasOwn(rawPatch, 'opacityMultiplier')) {
-					if (isFiniteInRange(rawPatch.opacityMultiplier, 0, 1)) {
-						patch.opacityMultiplier = rawPatch.opacityMultiplier
-					} else {
-						issues.push(
-							issue(
-								'invalid-opacity',
-								`${patchPath}.opacityMultiplier`,
-								'opacityMultiplier must be a finite number in [0, 1].',
-							),
-						)
-					}
-				}
-				if (hasOwn(rawPatch, 'style')) {
-					const parsed = parseMapPresentationStyle(rawPatch.style, `${patchPath}.style`)
-					issues.push(...parsed.issues)
-					if (parsed.value) patch.style = parsed.value
-				}
-				if (Object.keys(patch).length > 0) layers[layerId] = Object.freeze(patch)
+				const parsedPatch = parseStoryViewLayerPatch(value.layers[layerId], patchPath)
+				issues.push(...parsedPatch.issues)
+				if (parsedPatch.value) layers[layerId] = parsedPatch.value
 			}
 			layers = Object.freeze(layers)
 		}

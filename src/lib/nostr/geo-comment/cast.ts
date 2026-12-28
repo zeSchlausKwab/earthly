@@ -13,6 +13,7 @@ import {
 	getCommentParentAddress,
 	getCommentParentEventId,
 	getCommentRootAddress,
+	getCommentStepId,
 	getCommentText,
 	getCommentThreading,
 	isCommentReply,
@@ -80,6 +81,10 @@ export class GeoComment extends EventCast<GeoCommentEvent> {
 	}
 	get parentEventId() {
 		return getCommentParentEventId(this.event)
+	}
+	/** Optional Time Map step anchor (`["step", "<step-id>"]`). */
+	get stepId() {
+		return getCommentStepId(this.event)
 	}
 	get isReply() {
 		return isCommentReply(this.event)

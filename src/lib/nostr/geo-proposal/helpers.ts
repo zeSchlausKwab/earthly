@@ -9,11 +9,31 @@
 import { getOrComputeCachedValue } from 'applesauce-core/helpers/cache'
 import { getTagValue, type KnownEvent, type NostrEvent } from 'applesauce-core/helpers/event'
 import type { FeatureCollection } from 'geojson'
-import { GEO_EDIT_PROPOSAL_KIND } from '@/lib/nostr/kinds'
+import {
+	ARTICLE_KIND,
+	GEO_EDIT_PROPOSAL_KIND,
+	GEO_EVENT_KIND,
+	TIME_MAP_KIND,
+} from '@/lib/nostr/kinds'
 import { computeBboxFor, computeGeohashFor, type GeoBoundingBox } from '@/lib/nostr/geo-event'
+import { parseTimeMapContent } from '@/lib/nostr/time-map/helpers'
+import type { TimeMapContentV1 } from '@/lib/nostr/time-map/types'
 import { normalizeRenderableFeatureCollection } from '@/lib/geo/normalizeGeoJSON'
 
 export type GeoProposalEvent = KnownEvent<typeof GEO_EDIT_PROPOSAL_KIND>
+
+/** Earthly target kinds supported by kind-37519 Edit Proposals. */
+export const ALLOWED_PROPOSAL_TARGET_KINDS = Object.freeze([
+	GEO_EVENT_KIND,
+	ARTICLE_KIND,
+	TIME_MAP_KIND,
+] as const)
+
+const ALLOWED_PROPOSAL_TARGET_KIND_SET = new Set<number>(ALLOWED_PROPOSAL_TARGET_KINDS)
+
+export function isAllowedProposalTargetKind(kind: number | undefined): boolean {
+	return typeof kind === 'number' && ALLOWED_PROPOSAL_TARGET_KIND_SET.has(kind)
+}
 
 const DEFAULT_COLLECTION: FeatureCollection = {
 	type: 'FeatureCollection',
@@ -21,6 +41,7 @@ const DEFAULT_COLLECTION: FeatureCollection = {
 }
 
 const FeatureCollectionSymbol = Symbol.for('geo-proposal-feature-collection')
+const TimeMapContentSymbol = Symbol.for('geo-proposal-time-map-content')
 const BoundingBoxSymbol = Symbol.for('geo-proposal-bbox')
 const HashtagsSymbol = Symbol.for('geo-proposal-hashtags')
 
@@ -59,18 +80,30 @@ export function getProposalMarkdownContent(event: NostrEvent): string {
 }
 
 /**
+ * Parse a kind-37528 Time Map proposal's JSON `TimeMapContentV1` payload.
+ * Returns `undefined` when the content is missing, malformed, or not a valid
+ * `TimeMapContentV1` (never throws).
+ */
+export function getProposalTimeMapContent(event: NostrEvent): TimeMapContentV1 | undefined {
+	return getOrComputeCachedValue(event, TimeMapContentSymbol, () => {
+		if (!event.content) return undefined
+		return parseTimeMapContent(event.content) ?? undefined
+	})
+}
+
+/**
  * The target KIND parsed from the proposal's `a` coordinate
  * (`<kind>:<pubkey>:<d>`). This is the single disambiguator for a content-type:
- * `37520` ⇒ the content is Markdown (a Story), `37515` ⇒ the content is a
- * FeatureCollection (a dataset) — SPEC.md §17. No on-event discriminator tag is
- * needed (STORY-06). Returns `undefined` for a missing or malformed coordinate,
- * so a forged `a` yields no actionable target (T-10-13).
+ * `37528` ⇒ `TimeMapContentV1` JSON envelope (a Time Map), `37520` ⇒ Markdown
+ * (a Story), `37515` ⇒ FeatureCollection (a dataset) — SPEC.md §17. No on-event
+ * discriminator tag is needed (STORY-06). Returns `undefined` for a missing or
+ * malformed coordinate, so a forged `a` yields no actionable target (T-10-13).
  */
 export function getProposalTargetKind(event: NostrEvent): number | undefined {
 	const address = getProposalTargetAddress(event)
 	if (!address) return undefined
 	const parts = address.split(':')
-	if (parts.length < 3) return undefined
+	if (parts.length < 3 || !parts[0]) return undefined
 	const kind = Number.parseInt(parts[0], 10)
 	return Number.isInteger(kind) ? kind : undefined
 }

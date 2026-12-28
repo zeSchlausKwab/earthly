@@ -13,10 +13,32 @@ import {
 	type NostrEvent,
 } from 'applesauce-core/helpers/event'
 import type { FeatureCollection, Position } from 'geojson'
-import { GEO_COMMENT_KIND } from '@/lib/nostr/kinds'
+import {
+	ARTICLE_KIND,
+	GEO_COMMENT_KIND,
+	GEO_EVENT_KIND,
+	MAP_CONTEXT_KIND,
+	TEMPORAL_SIGHTING_KIND,
+	TIME_MAP_KIND,
+} from '@/lib/nostr/kinds'
 import type { GeoBoundingBox } from '@/lib/nostr/geo-event'
 
 export type GeoCommentEvent = KnownEvent<typeof GEO_COMMENT_KIND>
+
+/** Earthly root kinds that support kind-37517 Geo Comments & Geo Annotations. */
+export const ALLOWED_COMMENT_ROOT_KINDS = Object.freeze([
+	GEO_EVENT_KIND,
+	MAP_CONTEXT_KIND,
+	ARTICLE_KIND,
+	TEMPORAL_SIGHTING_KIND,
+	TIME_MAP_KIND,
+] as const)
+
+const ALLOWED_COMMENT_ROOT_KIND_SET = new Set<number>(ALLOWED_COMMENT_ROOT_KINDS)
+
+export function isAllowedCommentRootKind(kind: number | undefined): boolean {
+	return typeof kind === 'number' && ALLOWED_COMMENT_ROOT_KIND_SET.has(kind)
+}
 
 export interface GeoCommentContent {
 	text: string
@@ -122,6 +144,15 @@ export function getCommentParentAddress(event: NostrEvent): string | undefined {
 
 export function getCommentParentEventId(event: NostrEvent): string | undefined {
 	return event.tags.find((t) => t[0] === 'e')?.[1]
+}
+
+/**
+ * Optional Time Map step anchor (`["step", "<step-id>"]`) on kind-37517 Geo
+ * Comments & Geo Annotations targeting a kind-37528 Time Map.
+ */
+export function getCommentStepId(event: NostrEvent): string | undefined {
+	const raw = getTagValue(event, 'step')?.trim()
+	return raw || undefined
 }
 
 /** True when the parent is another comment (vs a top-level dataset/context). */

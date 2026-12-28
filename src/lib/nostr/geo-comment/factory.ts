@@ -30,6 +30,8 @@ export interface RootScope {
 	kind: number
 	address: string
 	authorPubkey: string
+	/** Optional Time Map step anchor (`["step", "<step-id>"]`) when commenting on a kind-37528 Time Map. */
+	stepId?: string
 }
 
 export interface ReplyScope {
@@ -37,6 +39,8 @@ export interface ReplyScope {
 	rootAddress: string
 	rootPubkey: string
 	parent: GeoCommentEvent | { id: string; pubkey: string; commentId: string }
+	/** Optional Time Map step anchor (`["step", "<step-id>"]`) carried on the reply. */
+	stepId?: string
 }
 
 export class GeoCommentFactory extends EventFactory<typeof GEO_COMMENT_KIND> {
@@ -59,6 +63,10 @@ export class GeoCommentFactory extends EventFactory<typeof GEO_COMMENT_KIND> {
 				['P', scope.authorPubkey],
 				['p', scope.authorPubkey],
 			)
+			const trimmedStep = scope.stepId?.trim()
+			if (trimmedStep) {
+				tpl.tags.push(['step', trimmedStep])
+			}
 			resolve(tpl)
 		})
 	}
@@ -94,6 +102,10 @@ export class GeoCommentFactory extends EventFactory<typeof GEO_COMMENT_KIND> {
 			if (parentId && typeof parentId === 'string') {
 				tpl.tags.push(['e', parentId])
 			}
+			const trimmedStep = scope.stepId?.trim()
+			if (trimmedStep) {
+				tpl.tags.push(['step', trimmedStep])
+			}
 			resolve(tpl)
 		})
 	}
@@ -124,6 +136,15 @@ export class GeoCommentFactory extends EventFactory<typeof GEO_COMMENT_KIND> {
 				...tpl,
 				content: JSON.stringify({ ...parsed, geojson: fc }),
 			}
+		})
+	}
+
+	/** Replace or clear the optional Time Map step anchor (`["step", "<step-id>"]`). */
+	step(stepId: string | undefined): this {
+		return this.modifyPublicTags((tags: string[][]) => {
+			const filtered = tags.filter((t) => t[0] !== 'step')
+			const trimmed = stepId?.trim()
+			return trimmed ? [...filtered, ['step', trimmed]] : filtered
 		})
 	}
 

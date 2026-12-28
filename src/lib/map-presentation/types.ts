@@ -7,13 +7,23 @@ import type {
 	LineSymbolSide,
 	MarkerShape,
 } from '@/features/geo-editor/types/styleProperties'
-import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
+import { GEO_EVENT_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
 
 export const MAP_PRESENTATION_VERSION = 1 as const
 export const MAP_PRESENTATION_SOURCE_KIND = GEO_EVENT_KIND
+export const MAP_PRESENTATION_TIME_MAP_SOURCE_KIND = TIME_MAP_KIND
+export const MAP_PRESENTATION_SOURCE_KINDS = Object.freeze([GEO_EVENT_KIND, TIME_MAP_KIND] as const)
 
-/** A validated parameterized-replaceable Map address. */
-export type MapPresentationSource = `37515:${string}:${string}`
+export type MapPresentationSourceKind = (typeof MAP_PRESENTATION_SOURCE_KINDS)[number]
+
+/** A validated parameterized-replaceable Map (kind 37515) address. */
+export type MapPresentationMapSource = `37515:${string}:${string}`
+
+/** A validated parameterized-replaceable Time Map (kind 37528) address. */
+export type MapPresentationTimeMapSource = `37528:${string}:${string}`
+
+/** A validated parameterized-replaceable Map (37515) or Time Map (37528) address. */
+export type MapPresentationSource = MapPresentationMapSource | MapPresentationTimeMapSource
 
 /** Local authoring only; never serialized into a signed Story or Atlas. */
 export interface LocalMapPresentationSource {
@@ -80,6 +90,10 @@ export interface MapPresentationLayerV1 {
 	readonly source: MapPresentationLayerSource
 	/** Absent means the complete source Map; an empty array means no features. */
 	readonly featureIds?: readonly string[]
+	/** Optional Time Map temporal target (`at` key, `'latest'`, or `'first'`) for kind-37528 sources. */
+	readonly at?: string
+	/** Optional Time Map step id target for kind-37528 sources. */
+	readonly step?: string
 	readonly visible: boolean
 	readonly opacityMultiplier: number
 	readonly style?: MapPresentationStyleOverrideV1
@@ -100,6 +114,10 @@ export interface StoryViewLayerPatchV1 {
 	readonly visible?: boolean
 	readonly opacityMultiplier?: number
 	readonly style?: MapPresentationStyleOverrideV1
+	/** Optional Time Map temporal target (`at` key, `'latest'`, or `'first'`) patch. */
+	readonly at?: string
+	/** Optional Time Map step id patch. */
+	readonly step?: string
 }
 
 /**
@@ -133,6 +151,8 @@ export type MapPresentationIssueCode =
 	| 'invalid-opacity'
 	| 'invalid-style'
 	| 'unknown-style-key'
+	| 'invalid-temporal-target'
+	| 'invalid-step-id'
 	| 'invalid-view'
 	| 'unknown-layer-id'
 

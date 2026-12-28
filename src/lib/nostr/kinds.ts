@@ -35,6 +35,9 @@ export const MAPLET_SOURCE_KIND = 37526
 /** Operator-signed public shortlink alias registry (parameterized replaceable). */
 export const SHORTLINK_REGISTRY_KIND = 37527
 
+/** Time Map Event - chronological series of GeoJSON map snapshots (parameterized replaceable). */
+export const TIME_MAP_KIND = 37528
+
 /** NIP-34 Status Event Kinds - reused for proposal status tracking */
 export const PROPOSAL_STATUS_OPEN_KIND = 1630
 export const PROPOSAL_STATUS_APPLIED_KIND = 1631

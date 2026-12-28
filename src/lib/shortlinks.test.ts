@@ -5,6 +5,7 @@ import {
 	LIVE_BEACON_KIND,
 	MAP_CONTEXT_KIND,
 	SHORTLINK_REGISTRY_KIND,
+	TIME_MAP_KIND,
 } from './nostr/kinds'
 import {
 	buildEntityShortlinkPath,
@@ -185,5 +186,76 @@ describe('Earthly Nostr-native shortlinks', () => {
 			new URL('https://earthly.city/s/bushby?stage=1&chrome=0'),
 		)
 		expect(location).toBe('/read/naddr1abc?stage=1&chrome=0')
+	})
+
+	test('supports kind-37528 Time Maps -> /timemap/<naddr> in open, curated, and query-preserving redirects', () => {
+		const timeMapCoord = `${TIME_MAP_KIND}:${AUTHOR_B}:cuba-crisis-2026`
+		const id6 = computeShortId(timeMapCoord)
+		const canonical = canonicalPathForCoordinate(timeMapCoord)
+		expect(canonical).toStartWith('/timemap/naddr1')
+
+		// Open share path with title, slugTag, fallback, and curated vanity
+		expect(
+			buildEntityShortlinkPath({
+				kind: TIME_MAP_KIND,
+				pubkey: AUTHOR_B,
+				dTag: 'cuba-crisis-2026',
+				title: 'Cuba Crisis 2026',
+			}),
+		).toBe(`/s/cuba-crisis-2026-${id6}`)
+		expect(
+			buildEntityShortlinkPath({
+				kind: TIME_MAP_KIND,
+				pubkey: AUTHOR_B,
+				dTag: 'cuba-crisis-2026',
+			}),
+		).toBe(`/s/timemap-${id6}`)
+		expect(
+			buildEntityShortlinkPath({
+				kind: TIME_MAP_KIND,
+				pubkey: AUTHOR_B,
+				dTag: 'cuba-crisis-2026',
+				curatedSlugByAddress: { [timeMapCoord]: 'cuba-live' },
+			}),
+		).toBe('/s/cuba-live')
+
+		// Kind-37527 operator registry supports 37528 Time Maps
+		const registry = parseShortlinkRegistryEvent(
+			{
+				kind: SHORTLINK_REGISTRY_KIND,
+				pubkey: AUTHOR_A,
+				created_at: 1791800000,
+				tags: [
+					['d', SHORTLINK_REGISTRY_DTAG],
+					['a', timeMapCoord, 'wss://relay.earthly.city', 'cuba-live'],
+				],
+			},
+			[AUTHOR_A],
+		)
+		expect(registry?.bySlug['cuba-live']).toBe(timeMapCoord)
+		expect(resolveShortlinkTarget('cuba-live', { registryBySlug: registry?.bySlug })).toBe(
+			canonical,
+		)
+
+		// Open <slug>-<id6> catalog resolution survives title renames
+		expect(
+			resolveShortlinkTarget(`renamed-cuba-${id6}`, {
+				catalogItems: [{ address: timeMapCoord, path: '', shortId: id6 }],
+			}),
+		).toBe(canonical)
+
+		// Preserves ?at=... / ?step=... / ?stage=1&chrome=0 query parameters
+		expect(
+			buildShortlinkRedirectLocation(
+				canonical!,
+				new URL('https://earthly.city/s/cuba-live?at=2026-12-27&stage=1&chrome=0'),
+			),
+		).toBe(`${canonical}?at=2026-12-27&stage=1&chrome=0`)
+		expect(
+			buildShortlinkRedirectLocation(
+				canonical!,
+				new URL('https://earthly.city/s/cuba-live?step=day-14'),
+			),
+		).toBe(`${canonical}?step=day-14`)
 	})
 })

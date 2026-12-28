@@ -1,4 +1,11 @@
-import { parseStoryViewBlock, stringifyStoryViewBlock } from './codec'
+import {
+	isStablePresentationId,
+	isTimeMapPresentationSource,
+	isValidTimeMapAtTarget,
+	parseMapPresentationSource,
+	parseStoryViewBlock,
+	stringifyStoryViewBlock,
+} from './codec'
 import { reduceStoryViewBlocks } from './views'
 import type {
 	MapPresentationIssue,
@@ -8,11 +15,20 @@ import type {
 	StoryViewReductionResultV1,
 } from './types'
 import {
-	extractNostrAddressReferences,
+	decodeNostrFeatureId,
 	naddrToCoordinate,
 	type NostrAddressReference,
 } from '@/lib/nostr/references'
-import { parseMapPresentationSource } from './codec'
+
+export interface SemanticStoryAddressReference extends NostrAddressReference {
+	/** Parsed `#at=<temporalKey|latest|first>` fragment on a kind-37528 Time Map mention. */
+	readonly at?: string
+	/** Parsed `#step=<stepId>` fragment on a kind-37528 Time Map mention. */
+	readonly step?: string
+}
+
+const SEMANTIC_NADDR_PATTERN =
+	/nostr:(naddr1[a-z0-9]+)(?:#(?:(at|step)=([a-zA-Z0-9_%~.:+-]*[a-zA-Z0-9_%~+-])|([a-zA-Z0-9_%~-]+)))?/giu
 
 export const STORY_VIEW_FENCE_LANGUAGE = 'earthly-view' as const
 
@@ -330,8 +346,9 @@ export function semanticMarkdownText(markdown: string): string {
 	visible = inlineChars.join('')
 
 	// A backslash-escaped reference is literal Markdown text, not a mention.
-	return visible.replace(/\\nostr:naddr1[a-z0-9]+(?:#[a-zA-Z0-9_%~-]+)?/giu, (value) =>
-		' '.repeat(value.length),
+	return visible.replace(
+		/\\nostr:naddr1[a-z0-9]+(?:#(?:(?:at|step)=[a-zA-Z0-9_%~.:+-]*[a-zA-Z0-9_%~+-]|[a-zA-Z0-9_%~-]+))?/giu,
+		(value) => ' '.repeat(value.length),
 	)
 }
 
@@ -342,13 +359,13 @@ function maskInline(chars: string[], start: number, end: number): void {
 }
 
 /**
- * Extract only semantic kind-37515 inline references. Fenced/indented/inline
- * code and HTML comments are excluded. Document order and duplicates are kept;
- * callers decide whether whole-map and feature mentions collapse.
+ * Extract only semantic kind-37515 Map and kind-37528 Time Map inline references.
+ * Fenced/indented/inline code and HTML comments are excluded. Document order and
+ * duplicates are kept; callers decide whether whole-map and feature mentions collapse.
  */
 export function extractSemanticStoryMapReferences(
 	markdown: string | null | undefined,
-): NostrAddressReference[] {
+): SemanticStoryAddressReference[] {
 	return extractSemanticStoryAddressReferences(markdown).filter((reference) => {
 		const coordinate = naddrToCoordinate(reference.address)
 		return coordinate !== null && parseMapPresentationSource(coordinate) !== null
@@ -358,9 +375,69 @@ export function extractSemanticStoryMapReferences(
 /** Semantic NIP-27 address references of every kind, for Story query-index `a` tags. */
 export function extractSemanticStoryAddressReferences(
 	markdown: string | null | undefined,
-): NostrAddressReference[] {
+): SemanticStoryAddressReference[] {
 	if (!markdown) return []
-	return extractNostrAddressReferences(semanticMarkdownText(markdown))
+	const text = semanticMarkdownText(markdown)
+	const references: SemanticStoryAddressReference[] = []
+	const pattern = new RegExp(SEMANTIC_NADDR_PATTERN.source, SEMANTIC_NADDR_PATTERN.flags)
+	let match = pattern.exec(text)
+
+	while (match !== null) {
+		const address = match[1]
+		const paramKey = match[2]?.toLowerCase()
+		const paramRaw = match[3]
+		const featureRaw = match[4]
+		if (address) {
+			if (paramKey && paramRaw) {
+				const decoded = decodeNostrFeatureId(paramRaw)
+				if (!decoded) {
+					match = pattern.exec(text)
+					continue
+				}
+				const coordinate = naddrToCoordinate(address)
+				if (isTimeMapPresentationSource(coordinate)) {
+					if (paramKey === 'at') {
+						references.push({
+							address,
+							featureId: undefined,
+							...(isValidTimeMapAtTarget(decoded) ? { at: decoded } : {}),
+						})
+					} else {
+						references.push({
+							address,
+							featureId: undefined,
+							...(isStablePresentationId(decoded) ? { step: decoded } : {}),
+						})
+					}
+				} else {
+					// Preserve strict feature scoping for non-37528 entities so an `#at=` / `#step=`
+					// fragment on a kind-37515 Map never widens to whole-map authorization.
+					references.push({
+						address,
+						featureId: `${paramKey}=${decoded}`,
+					})
+				}
+			} else if (featureRaw) {
+				const decoded = decodeNostrFeatureId(featureRaw)
+				if (!decoded) {
+					match = pattern.exec(text)
+					continue
+				}
+				references.push({
+					address,
+					featureId: decoded,
+				})
+			} else {
+				references.push({
+					address,
+					featureId: undefined,
+				})
+			}
+		}
+		match = pattern.exec(text)
+	}
+
+	return references
 }
 
 /** Ordered, deduplicated semantic coordinates of every addressable event kind. */

@@ -7,6 +7,7 @@ import {
 	MAP_CONTEXT_KIND,
 	SHORTLINK_REGISTRY_KIND,
 	TEMPORAL_SIGHTING_KIND,
+	TIME_MAP_KIND,
 } from './nostr/kinds'
 import type { SeoCatalogItem } from './seo/catalog'
 
@@ -20,6 +21,7 @@ const SUPPORTED_SHORTLINK_KINDS = new Set<number>([
 	GEO_EVENT_KIND,
 	MAP_CONTEXT_KIND,
 	TEMPORAL_SIGHTING_KIND,
+	TIME_MAP_KIND,
 ])
 
 export interface ShortlinkRegistryEntry {
@@ -157,6 +159,9 @@ export function canonicalPathForCoordinate(address: string): string | null {
 		case TEMPORAL_SIGHTING_KIND:
 			segment = 'sighting'
 			break
+		case TIME_MAP_KIND:
+			segment = 'timemap'
+			break
 		case LIVE_BEACON_KIND:
 			segment = 'live'
 			break
@@ -185,6 +190,8 @@ function defaultSlugPrefixForKind(kind: number): string {
 			return 'atlas'
 		case TEMPORAL_SIGHTING_KIND:
 			return 'sighting'
+		case TIME_MAP_KIND:
+			return 'timemap'
 		default:
 			return 'item'
 	}

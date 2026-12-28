@@ -1,7 +1,7 @@
 import type { Filter } from 'nostr-tools'
-import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
 import { naddrToCoordinate } from '@/lib/nostr/references'
 import {
+	isTimeMapPresentationSource,
 	mapPresentationSourceKey,
 	parseLocalMapPresentationReference,
 	parseMapPresentationSource,
@@ -142,14 +142,33 @@ export function buildFallbackStoryPresentation(
 	markdown: string | null | undefined,
 ): MapPresentationV1 {
 	const authorization = deriveStoryPresentationAuthorization(markdown)
+	const timeMapHints = new Map<string, { bare: boolean; at?: string; step?: string }>()
+	for (const reference of extractSemanticStoryMapReferences(markdown)) {
+		const coordinate = naddrToCoordinate(reference.address)
+		const source = parseMapPresentationSource(coordinate)?.coordinate
+		if (!source || !isTimeMapPresentationSource(source)) continue
+		const existing = timeMapHints.get(source) ?? { bare: false }
+		if (reference.at === undefined && reference.step === undefined) {
+			existing.bare = true
+		} else if (!existing.bare && existing.at === undefined && existing.step === undefined) {
+			if (reference.at !== undefined) existing.at = reference.at
+			if (reference.step !== undefined) existing.step = reference.step
+		}
+		timeMapHints.set(source, existing)
+	}
+
 	const layers: MapPresentationLayerV1[] = []
 	let ordinal = 1
 	for (const grant of authorization.values()) {
+		const hint = typeof grant.source === 'string' ? timeMapHints.get(grant.source) : undefined
+		const useHint = hint && !hint.bare
 		layers.push(
 			Object.freeze({
 				id: `reference-${ordinal}`,
 				source: grant.source,
 				...(grant.scope === 'features' ? { featureIds: Object.freeze([...grant.featureIds]) } : {}),
+				...(useHint && hint.at !== undefined ? { at: hint.at } : {}),
+				...(useHint && hint.step !== undefined ? { step: hint.step } : {}),
 				visible: true,
 				opacityMultiplier: 1,
 			}),
@@ -231,7 +250,7 @@ export function authorizePresentationLayer(
 }
 
 /**
- * Produce one exact filter per distinct authorized kind-37515 coordinate.
+ * Produce one exact filter per distinct authorized kind-37515 or kind-37528 coordinate.
  * Duplicate render instances remain in the presentation; only their fetch is
  * deduplicated.
  */
@@ -253,7 +272,7 @@ export function buildPresentationSourceRequests(
 			Object.freeze({
 				source: source.coordinate,
 				filter: Object.freeze({
-					kinds: [GEO_EVENT_KIND],
+					kinds: [source.kind],
 					authors: [source.pubkey],
 					'#d': [source.identifier],
 				}),
