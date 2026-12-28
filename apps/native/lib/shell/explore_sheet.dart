@@ -3,6 +3,8 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../nostr/taxonomy.dart';
+import '../nostr/time_map.dart';
 import '../runtime/rust_bridge.dart';
 import '../src/rust/api/nostr_client.dart';
 import '../theme/earthly_theme.dart';
@@ -53,6 +55,11 @@ class ExploreSheet extends StatefulWidget {
     required this.onCreateAtlas,
     required this.onOpenBeaconBroadcaster,
     this.onOpenPerson,
+    this.timeMaps = const <TimeMapSummary>[],
+    this.taxonomyByAddress = const <String, EntityTaxonomy>{},
+    this.onOpenTimeMap,
+    this.onOpenTimeMapDiscussion,
+    this.onRefreshTimeMaps,
     this.galleryMode = false,
     this.galleryPreviewLoading = false,
     this.onGalleryModeChanged,
@@ -94,6 +101,11 @@ class ExploreSheet extends StatefulWidget {
   final VoidCallback onCreateAtlas;
   final VoidCallback onOpenBeaconBroadcaster;
   final ValueChanged<String>? onOpenPerson;
+  final List<TimeMapSummary> timeMaps;
+  final Map<String, EntityTaxonomy> taxonomyByAddress;
+  final ValueChanged<TimeMapSummary>? onOpenTimeMap;
+  final ValueChanged<TimeMapSummary>? onOpenTimeMapDiscussion;
+  final Future<void> Function()? onRefreshTimeMaps;
   final bool galleryMode;
   final bool galleryPreviewLoading;
   final ValueChanged<bool>? onGalleryModeChanged;
@@ -113,8 +125,12 @@ class _ExploreSheetState extends State<ExploreSheet>
   late final TabController _tabs;
   late final PageController _galleryPageController;
   final _searchController = TextEditingController();
+  final _hashtagFilterController = TextEditingController();
+  final _regionFilterController = TextEditingController();
   EarthlyCatalogSnapshot? _catalog;
   String _query = '';
+  TaxonomyFilter _taxonomyFilter = TaxonomyFilter.empty;
+  bool _taxonomyInputsExpanded = false;
   _CatalogScopeTab _scopeTab = _CatalogScopeTab.all;
   _CatalogSortOrder _sortOrder = _CatalogSortOrder.newest;
   bool _loading = false;
@@ -127,7 +143,7 @@ class _ExploreSheetState extends State<ExploreSheet>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 6, vsync: this);
+    _tabs = TabController(length: 7, vsync: this);
     _tabs.addListener(_onTabChanged);
     _galleryPageController = PageController(viewportFraction: 0.88);
     _catalog = widget.initialCatalog;
@@ -178,6 +194,8 @@ class _ExploreSheetState extends State<ExploreSheet>
     _tabs.dispose();
     _galleryPageController.dispose();
     _searchController.dispose();
+    _hashtagFilterController.dispose();
+    _regionFilterController.dispose();
     super.dispose();
   }
 
@@ -308,6 +326,26 @@ class _ExploreSheetState extends State<ExploreSheet>
 
   int _recentRank(String entityKey) => widget.recentEntityIds.indexOf(entityKey);
 
+  int _countHiddenSnapshots(List<MapSummaryDto> maps) {
+    if (_taxonomyFilter.includeSnapshots) return 0;
+    final lens = widget.activeAtlasLens;
+    final lensPinned = lens?.pinnedAddresses.toSet();
+    var count = 0;
+    for (final m in maps) {
+      if (lens != null &&
+          !(lensPinned!.contains(m.address) ||
+              m.contextRefs.contains(lens.address))) {
+        continue;
+      }
+      final tax = taxonomyForMapDto(
+        m,
+        taxonomyByAddress: widget.taxonomyByAddress,
+      );
+      if (tax.isSnapshot) count += 1;
+    }
+    return count;
+  }
+
   List<MapSummaryDto> _filteredMaps(List<MapSummaryDto> maps) {
     final lens = widget.activeAtlasLens;
     final lensPinned = lens?.pinnedAddresses.toSet();
@@ -325,12 +363,22 @@ class _ExploreSheetState extends State<ExploreSheet>
       if (_scopeTab == _CatalogScopeTab.recent && _recentRank(key) < 0) {
         return false;
       }
+      final tax = taxonomyForMapDto(
+        m,
+        taxonomyByAddress: widget.taxonomyByAddress,
+      );
+      if (!matchesTaxonomyFilter(tax, _taxonomyFilter)) {
+        return false;
+      }
       return _matchesQuery([
         m.title,
         m.description,
         _authorLabel(m.pubkey),
         ...m.hashtags,
         ...m.labels,
+        ...tax.topics,
+        ...tax.regions,
+        ...tax.hashtags,
       ]);
     }).toList();
 
@@ -373,7 +421,24 @@ class _ExploreSheetState extends State<ExploreSheet>
       if (_scopeTab == _CatalogScopeTab.recent && _recentRank(key) < 0) {
         return false;
       }
-      return _matchesQuery([s.title, s.summary, _authorLabel(s.pubkey)]);
+      final tax = taxonomyForStoryDto(
+        s,
+        taxonomyByAddress: widget.taxonomyByAddress,
+      );
+      if (!matchesTaxonomyFilter(
+        tax,
+        _taxonomyFilter.copyWith(includeSnapshots: true),
+      )) {
+        return false;
+      }
+      return _matchesQuery([
+        s.title,
+        s.summary,
+        _authorLabel(s.pubkey),
+        ...tax.topics,
+        ...tax.regions,
+        ...tax.hashtags,
+      ]);
     }).toList();
 
     if (_scopeTab == _CatalogScopeTab.recent) {
@@ -401,12 +466,25 @@ class _ExploreSheetState extends State<ExploreSheet>
       if (_scopeTab == _CatalogScopeTab.recent && _recentRank(key) < 0) {
         return false;
       }
+      final tax = taxonomyForAtlasDto(
+        a,
+        taxonomyByAddress: widget.taxonomyByAddress,
+      );
+      if (!matchesTaxonomyFilter(
+        tax,
+        _taxonomyFilter.copyWith(includeSnapshots: true),
+      )) {
+        return false;
+      }
       return _matchesQuery([
         a.name,
         a.description,
         a.governance,
         _authorLabel(a.pubkey),
         ...a.hashtags,
+        ...tax.topics,
+        ...tax.regions,
+        ...tax.hashtags,
       ]);
     }).toList();
 
@@ -423,6 +501,82 @@ class _ExploreSheetState extends State<ExploreSheet>
       list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     }
     return list;
+  }
+
+  List<TimeMapSummary> _filteredTimeMaps(List<TimeMapSummary> timeMaps) {
+    final lens = widget.activeAtlasLens;
+    final lensPinned = lens?.pinnedAddresses.toSet();
+    final list = timeMaps.where((tm) {
+      if (lens != null &&
+          !(lensPinned!.contains(tm.address) ||
+              tm.contextRefs.contains(lens.address))) {
+        return false;
+      }
+      final key = 'timemap:${tm.address}';
+      if (_scopeTab == _CatalogScopeTab.favorites &&
+          !widget.pinnedEntityIds.contains(key)) {
+        return false;
+      }
+      if (_scopeTab == _CatalogScopeTab.recent && _recentRank(key) < 0) {
+        return false;
+      }
+      final tax = widget.taxonomyByAddress[tm.address]?.merge(tm.taxonomy) ??
+          tm.taxonomy;
+      if (!matchesTaxonomyFilter(
+        tax,
+        _taxonomyFilter.copyWith(includeSnapshots: true),
+      )) {
+        return false;
+      }
+      return _matchesQuery([
+        tm.title,
+        tm.summary,
+        tm.dTag,
+        _authorLabel(tm.pubkey),
+        ...tax.topics,
+        ...tax.regions,
+        ...tax.hashtags,
+        for (final step in tm.steps) step.label,
+      ]);
+    }).toList();
+
+    if (_scopeTab == _CatalogScopeTab.recent) {
+      list.sort(
+        (a, b) => _recentRank('timemap:${a.address}')
+            .compareTo(_recentRank('timemap:${b.address}')),
+      );
+      return list;
+    }
+    if (_sortOrder == _CatalogSortOrder.titleAsc) {
+      list.sort(
+        (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+      );
+    } else {
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }
+    return list;
+  }
+
+  void _addHashtagFilterFromInput() {
+    final norm = normalizeHashtag(_hashtagFilterController.text);
+    if (norm == null) return;
+    setState(() {
+      if (!_taxonomyFilter.hashtags.contains(norm)) {
+        _taxonomyFilter = _taxonomyFilter.toggleHashtag(norm);
+      }
+      _hashtagFilterController.clear();
+    });
+  }
+
+  void _addRegionFilterFromInput() {
+    final code = normalizeIsoCountryCode(_regionFilterController.text);
+    if (code == null) return;
+    setState(() {
+      if (!_taxonomyFilter.regions.contains(code)) {
+        _taxonomyFilter = _taxonomyFilter.toggleRegion(code);
+      }
+      _regionFilterController.clear();
+    });
   }
 
   List<SightingSummaryDto> _filteredSightings(
@@ -467,6 +621,9 @@ class _ExploreSheetState extends State<ExploreSheet>
         relayUrls: widget.relayUrls,
         limitPerKind: 250,
       );
+      if (widget.onRefreshTimeMaps != null) {
+        await widget.onRefreshTimeMaps!();
+      }
       if (!mounted) return;
       setState(() => _catalog = catalog);
       widget.onCatalogLoaded(catalog);
@@ -485,9 +642,12 @@ class _ExploreSheetState extends State<ExploreSheet>
     final theme = Theme.of(context);
     final catalog = _catalog;
     final isLoading = _loading || (catalog == null && widget.catalogLoading);
-    final visibleMaps = _filteredMaps(catalog?.maps ?? const []);
+    final rawMaps = catalog?.maps ?? const <MapSummaryDto>[];
+    final hiddenSnapshotCount = _countHiddenSnapshots(rawMaps);
+    final visibleMaps = _filteredMaps(rawMaps);
     final visibleStories = _filteredStories(catalog?.stories ?? const []);
     final visibleAtlases = _filteredAtlases(catalog?.atlases ?? const []);
+    final visibleTimeMaps = _filteredTimeMaps(widget.timeMaps);
     final visibleSightings =
         _filteredSightings(catalog?.sightings ?? const []);
     final visiblePeople = _filteredPeople(catalog);
@@ -533,6 +693,10 @@ class _ExploreSheetState extends State<ExploreSheet>
                     Tab(text: 'Maps (${visibleMaps.length})'),
                     Tab(text: 'Stories (${visibleStories.length})'),
                     Tab(text: 'Atlases (${visibleAtlases.length})'),
+                    Tab(
+                      key: const Key('explore-tab-timemaps'),
+                      text: 'Time Maps (${visibleTimeMaps.length})',
+                    ),
                     Tab(text: 'Sightings (${visibleSightings.length})'),
                     Tab(text: 'Live (${catalog?.beacons.length ?? 0})'),
                     Tab(
@@ -638,14 +802,14 @@ class _ExploreSheetState extends State<ExploreSheet>
                     ),
                   ),
                 ),
-                if (_tabs.index == 3) ...[
+                if (_tabs.index == 4) ...[
                   const SizedBox(width: 8),
                   _ExploreSquareCreateButton(
                     tooltip: 'Drop Field Sighting (GPS + Photo)',
                     icon: Icons.add_a_photo_outlined,
                     onTap: widget.onCreateSighting,
                   ),
-                ] else if (_tabs.index == 4) ...[
+                ] else if (_tabs.index == 5) ...[
                   const SizedBox(width: 8),
                   _ExploreSquareCreateButton(
                     tooltip: 'Broadcast Live Beacon',
@@ -657,7 +821,14 @@ class _ExploreSheetState extends State<ExploreSheet>
             ),
           ),
 
-          if (_tabs.index <= 2)
+          if (_tabs.index <= 3)
+            _buildTaxonomyFilterStrip(
+              context,
+              showSnapshotToggle: _tabs.index == 0,
+              hiddenSnapshotCount: hiddenSnapshotCount,
+            ),
+
+          if (_tabs.index <= 3)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
               child: Row(
@@ -712,7 +883,7 @@ class _ExploreSheetState extends State<ExploreSheet>
                     ),
                   ),
                   const SizedBox(width: 4),
-                  if (!isDesktop)
+                  if (!isDesktop && _tabs.index <= 2)
                     Tooltip(
                       message: 'Gallery Mode (swipe on map)',
                       child: IconButton(
@@ -815,6 +986,7 @@ class _ExploreSheetState extends State<ExploreSheet>
                       _buildMapsList(visibleMaps),
                       _buildStoriesList(visibleStories),
                       _buildAtlasesList(visibleAtlases),
+                      _buildTimeMapsList(visibleTimeMaps),
                       _buildSightingsList(visibleSightings),
                       _buildBeaconsList(catalog?.beacons ?? const []),
                       _buildPeopleList(visiblePeople),
@@ -1516,15 +1688,15 @@ class _ExploreSheetState extends State<ExploreSheet>
         final isStarred = widget.pinnedEntityIds.contains(favKey);
         final dateStr = formatRelativeUnixDate(map.createdAt.toInt());
         final sizeStr = formatByteSize(map.sizeBytes);
-        final tagsStr = map.hashtags.isNotEmpty
-            ? map.hashtags.take(2).map((t) => '#$t').join(' ')
-            : '';
+        final mapTax = taxonomyForMapDto(
+          map,
+          taxonomyByAddress: widget.taxonomyByAddress,
+        );
         final metaParts = <String>[
           _authorLabel(map.pubkey),
           if (dateStr.isNotEmpty) dateStr,
           '${map.featureCount} feat',
           if (sizeStr.isNotEmpty) sizeStr,
-          if (tagsStr.isNotEmpty) tagsStr,
         ];
 
         return EarthlyEntityListRow(
@@ -1534,6 +1706,17 @@ class _ExploreSheetState extends State<ExploreSheet>
           ),
           title: map.title,
           meta: metaParts.join(' · '),
+          taxonomy: mapTax,
+          showSnapshotBadge: true,
+          onTapTopic: (topic) => setState(
+            () => _taxonomyFilter = _taxonomyFilter.toggleTopic(topic),
+          ),
+          onTapRegion: (region) => setState(
+            () => _taxonomyFilter = _taxonomyFilter.toggleRegion(region),
+          ),
+          onTapHashtag: (tag) => setState(
+            () => _taxonomyFilter = _taxonomyFilter.toggleHashtag(tag),
+          ),
           selected: onShelf,
           starred: isStarred,
           onTap: () => widget.onInspectMap(map),
@@ -1632,6 +1815,10 @@ class _ExploreSheetState extends State<ExploreSheet>
                     '$linkedCount map${linkedCount == 1 ? '' : 's'}',
                 ];
 
+                final storyTax = taxonomyForStoryDto(
+                  story,
+                  taxonomyByAddress: widget.taxonomyByAddress,
+                );
                 return EarthlyEntityListRow(
                   leading: EarthlyCoverThumb(
                     imageUrl: story.image,
@@ -1642,6 +1829,16 @@ class _ExploreSheetState extends State<ExploreSheet>
                       ? stripEarthlyMarkdownPreview(story.summary!)
                       : null,
                   meta: metaParts.join(' · '),
+                  taxonomy: storyTax,
+                  onTapTopic: (topic) => setState(
+                    () => _taxonomyFilter = _taxonomyFilter.toggleTopic(topic),
+                  ),
+                  onTapRegion: (region) => setState(
+                    () => _taxonomyFilter = _taxonomyFilter.toggleRegion(region),
+                  ),
+                  onTapHashtag: (tag) => setState(
+                    () => _taxonomyFilter = _taxonomyFilter.toggleHashtag(tag),
+                  ),
                   starred: isStarred,
                   badges: [
                     if (story.presentationJson != null)
@@ -1727,6 +1924,10 @@ class _ExploreSheetState extends State<ExploreSheet>
                     ? EarthlyColors.commentGreen
                     : EarthlyColors.published;
 
+                final atlasTax = taxonomyForAtlasDto(
+                  atlas,
+                  taxonomyByAddress: widget.taxonomyByAddress,
+                );
                 return EarthlyEntityListRow(
                   leading: EarthlyCoverThumb(
                     imageUrl: atlas.image,
@@ -1738,6 +1939,16 @@ class _ExploreSheetState extends State<ExploreSheet>
                       : null,
                   meta:
                       '${_authorLabel(atlas.pubkey)} · ${atlas.pinnedAddresses.length} pinned',
+                  taxonomy: atlasTax,
+                  onTapTopic: (topic) => setState(
+                    () => _taxonomyFilter = _taxonomyFilter.toggleTopic(topic),
+                  ),
+                  onTapRegion: (region) => setState(
+                    () => _taxonomyFilter = _taxonomyFilter.toggleRegion(region),
+                  ),
+                  onTapHashtag: (tag) => setState(
+                    () => _taxonomyFilter = _taxonomyFilter.toggleHashtag(tag),
+                  ),
                   selected: isLens,
                   starred: isStarred,
                   badges: [
@@ -1794,6 +2005,368 @@ class _ExploreSheetState extends State<ExploreSheet>
                         kind: 37518,
                         pubkey: atlas.pubkey,
                         dTag: atlas.dTag,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+    );
+  }
+
+  Widget _buildTaxonomyFilterStrip(
+    BuildContext context, {
+    required bool showSnapshotToggle,
+    required int hiddenSnapshotCount,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final topicColor =
+        isDark ? EarthlyColors.amber : EarthlyColors.lightAccent;
+    final tagColor =
+        isDark ? EarthlyColors.infoCyanBright : EarthlyColors.infoCyan;
+
+    Widget pill({
+      required Key key,
+      required String label,
+      required bool active,
+      required VoidCallback onTap,
+      IconData? icon,
+      Color? activeColor,
+      bool showRemove = false,
+      bool monospace = false,
+    }) {
+      final accent = activeColor ?? topicColor;
+      final fg = active
+          ? (accent == EarthlyColors.amber || accent == topicColor
+              ? (isDark ? EarthlyColors.amberInk : Colors.white)
+              : Colors.white)
+          : theme.colorScheme.onSurfaceVariant;
+      return Material(
+        color: active
+            ? accent
+            : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.72),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: BorderSide(
+            color: active ? accent : theme.dividerColor,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 11.5, color: fg),
+                  const SizedBox(width: 4),
+                ],
+                Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontFamily: monospace ? 'monospace' : null,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+                if (showRemove) ...[
+                  const SizedBox(width: 3),
+                  Icon(Icons.close, size: 11, color: fg),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      key: const Key('explore-taxonomy-strip'),
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 28,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                pill(
+                  key: const Key('explore-taxonomy-expand-btn'),
+                  label: _taxonomyFilter.activeFacetCount > 0
+                      ? '#t / ISO (${_taxonomyFilter.activeFacetCount})'
+                      : '#t / ISO',
+                  icon: Icons.tune,
+                  active: _taxonomyInputsExpanded ||
+                      _taxonomyFilter.hashtags.isNotEmpty ||
+                      _taxonomyFilter.regions.isNotEmpty,
+                  activeColor: tagColor,
+                  onTap: () => setState(
+                    () => _taxonomyInputsExpanded = !_taxonomyInputsExpanded,
+                  ),
+                ),
+                if (_taxonomyFilter.hasAnyFilter) ...[
+                  const SizedBox(width: 5),
+                  pill(
+                    key: const Key('explore-taxonomy-clear'),
+                    label: 'Clear',
+                    icon: Icons.close,
+                    active: false,
+                    onTap: () => setState(
+                      () => _taxonomyFilter = TaxonomyFilter.empty,
+                    ),
+                  ),
+                ],
+                if (showSnapshotToggle) ...[
+                  const SizedBox(width: 5),
+                  pill(
+                    key: const Key('explore-snapshots-toggle'),
+                    label: hiddenSnapshotCount > 0 &&
+                            !_taxonomyFilter.includeSnapshots
+                        ? 'Include snapshots ($hiddenSnapshotCount)'
+                        : 'Include snapshots',
+                    icon: Icons.layers_outlined,
+                    active: _taxonomyFilter.includeSnapshots,
+                    activeColor: EarthlyColors.proposedAmber,
+                    onTap: () => setState(
+                      () => _taxonomyFilter = _taxonomyFilter.copyWith(
+                        includeSnapshots: !_taxonomyFilter.includeSnapshots,
+                      ),
+                    ),
+                  ),
+                ],
+                for (final region in _taxonomyFilter.regions) ...[
+                  const SizedBox(width: 5),
+                  pill(
+                    key: Key('explore-active-region-$region'),
+                    label: region,
+                    icon: Icons.public,
+                    active: true,
+                    showRemove: true,
+                    monospace: true,
+                    onTap: () => setState(
+                      () =>
+                          _taxonomyFilter = _taxonomyFilter.toggleRegion(region),
+                    ),
+                  ),
+                ],
+                for (final tag in _taxonomyFilter.hashtags) ...[
+                  const SizedBox(width: 5),
+                  pill(
+                    key: Key('explore-active-tag-$tag'),
+                    label: '#$tag',
+                    active: true,
+                    activeColor: tagColor,
+                    showRemove: true,
+                    monospace: true,
+                    onTap: () => setState(
+                      () =>
+                          _taxonomyFilter = _taxonomyFilter.toggleHashtag(tag),
+                    ),
+                  ),
+                ],
+                for (final topic in earthlyTopicVocab) ...[
+                  const SizedBox(width: 5),
+                  pill(
+                    key: Key('explore-topic-pill-$topic'),
+                    label: formatTopicLabel(topic),
+                    active: _taxonomyFilter.topics.contains(topic),
+                    onTap: () => setState(
+                      () =>
+                          _taxonomyFilter = _taxonomyFilter.toggleTopic(topic),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (_taxonomyInputsExpanded)
+            Padding(
+              padding: const EdgeInsets.only(top: 5, bottom: 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: TextField(
+                      key: const Key('explore-hashtag-filter-input'),
+                      controller: _hashtagFilterController,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _addHashtagFilterFromInput(),
+                      style: const TextStyle(fontSize: 12),
+                      decoration: InputDecoration(
+                        hintText: '#tag (e.g. cuba)',
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 7,
+                        ),
+                        suffixIcon: IconButton(
+                          key: const Key('explore-hashtag-add-btn'),
+                          tooltip: 'Add #tag filter',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 28,
+                            minHeight: 28,
+                          ),
+                          onPressed: _addHashtagFilterFromInput,
+                          icon: const Icon(Icons.add, size: 16),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      key: const Key('explore-region-filter-input'),
+                      controller: _regionFilterController,
+                      textCapitalization: TextCapitalization.characters,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _addRegionFilterFromInput(),
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'ISO (CU)',
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 7,
+                        ),
+                        suffixIcon: IconButton(
+                          key: const Key('explore-region-add-btn'),
+                          tooltip: 'Add ISO region filter',
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 28,
+                            minHeight: 28,
+                          ),
+                          onPressed: _addRegionFilterFromInput,
+                          icon: const Icon(Icons.add, size: 16),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTimeMapsList(List<TimeMapSummary> filtered) {
+    return RefreshIndicator(
+      color: EarthlyColors.amber,
+      onRefresh: _refresh,
+      child: filtered.isEmpty
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Text(
+                    _emptyMessage('time maps'),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ],
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.fromLTRB(0, 4, 0, 24),
+              physics: const AlwaysScrollableScrollPhysics(),
+              itemCount: filtered.length,
+              itemBuilder: (context, index) {
+                final tm = filtered[index];
+                final favKey = 'timemap:${tm.address}';
+                final isStarred = widget.pinnedEntityIds.contains(favKey);
+                final span = tm.seriesSpan;
+                final stepsCount = tm.steps.length;
+                final metaParts = <String>[
+                  _authorLabel(tm.pubkey),
+                  if (span != null && span.isNotEmpty) span,
+                  '$stepsCount step${stepsCount == 1 ? '' : 's'}',
+                ];
+                final tmTax =
+                    widget.taxonomyByAddress[tm.address]?.merge(tm.taxonomy) ??
+                        tm.taxonomy;
+
+                return EarthlyEntityListRow(
+                  key: Key('explore-timemap-${tm.dTag}'),
+                  leading: EarthlyCoverThumb(
+                    imageUrl: tm.image,
+                    fallbackIcon: Icons.timeline,
+                    fallbackColor: EarthlyColors.amber,
+                  ),
+                  title: tm.title,
+                  subtitle: tm.summary != null
+                      ? stripEarthlyMarkdownPreview(tm.summary!)
+                      : null,
+                  meta: metaParts.join(' · '),
+                  taxonomy: tmTax,
+                  onTapTopic: (topic) => setState(
+                    () => _taxonomyFilter = _taxonomyFilter.toggleTopic(topic),
+                  ),
+                  onTapRegion: (region) => setState(
+                    () => _taxonomyFilter = _taxonomyFilter.toggleRegion(region),
+                  ),
+                  onTapHashtag: (tag) => setState(
+                    () => _taxonomyFilter = _taxonomyFilter.toggleHashtag(tag),
+                  ),
+                  starred: isStarred,
+                  badges: const [
+                    EarthlyBadge(
+                      label: 'TIME MAP',
+                      color: EarthlyColors.amber,
+                    ),
+                  ],
+                  onTap: () => widget.onOpenTimeMap?.call(tm),
+                  primaryAction: IconButton(
+                    tooltip: 'Open Time Map',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => widget.onOpenTimeMap?.call(tm),
+                    icon: const Icon(
+                      Icons.play_circle_outline,
+                      size: 21,
+                      color: EarthlyColors.amber,
+                    ),
+                  ),
+                  menuActions: [
+                    EntityRowMenuAction(
+                      label: 'Open Time Map & timeline',
+                      icon: Icons.timeline,
+                      onSelected: () => widget.onOpenTimeMap?.call(tm),
+                    ),
+                    EntityRowMenuAction(
+                      label: isStarred
+                          ? 'Remove from favorites'
+                          : 'Add to favorites',
+                      icon: isStarred ? Icons.star : Icons.star_outline,
+                      onSelected: () => widget.onToggleFavorite(favKey),
+                    ),
+                    if (widget.onOpenTimeMapDiscussion != null)
+                      EntityRowMenuAction(
+                        label: 'Comments & Proposals',
+                        icon: Icons.forum_outlined,
+                        onSelected: () => widget.onOpenTimeMapDiscussion!(tm),
+                      ),
+                    EntityRowMenuAction(
+                      label: 'Copy nostr:naddr1… link',
+                      icon: Icons.link,
+                      onSelected: () => _copyNaddr(
+                        kind: timeMapKind,
+                        pubkey: tm.pubkey,
+                        dTag: tm.dTag,
                       ),
                     ),
                   ],

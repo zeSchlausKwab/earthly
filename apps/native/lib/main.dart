@@ -24,6 +24,7 @@ import 'nostr/map_poster_exporter.dart';
 import 'nostr/nip55_signer.dart';
 import 'nostr/shelf_renderer.dart';
 import 'nostr/story_presentation.dart';
+import 'nostr/time_map.dart';
 import 'runtime/device_bridge.dart';
 import 'runtime/rust_bridge.dart';
 import 'shell/account_session_sheet.dart';
@@ -59,6 +60,7 @@ import 'shell/sighting_composer_sheet.dart';
 import 'shell/spaces_sheet.dart';
 import 'shell/story_composer_sheet.dart';
 import 'shell/story_reader_margin.dart';
+import 'shell/time_map_viewer_sheet.dart';
 import 'shell/zap_dialog.dart';
 import 'spike/rust_node_sheet.dart';
 import 'src/rust/api/agent.dart';
@@ -1428,14 +1430,90 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
     }
   }
 
+  Future<void> _openTimeMap(
+    TimeMapSummary timeMap, {
+    String? initialAt,
+    String? initialStepId,
+  }) async {
+    await _catalog.openTimeMap(
+      timeMap,
+      initialAt: initialAt,
+      initialStepId: initialStepId,
+      onPrepareDrawer: () {
+        if (_draft.isDrawingMode) {
+          _draft.cancelEditingDraftFeature();
+        }
+        _openDrawer(EarthlyDrawer.timeMapViewer);
+      },
+      onFlyToCamera: _flyToStoryCamera,
+      onFlyToBounds: _flyToBounds,
+      onPersist: () => unawaited(_persistAppSettings()),
+    );
+  }
+
+  Future<void> _openExternalUrl(String url) async {
+    final opened = await DeviceBridge.openExternalUri(url);
+    if (!opened && mounted) {
+      await Clipboard.setData(ClipboardData(text: url));
+      _showSuccessToast('Copied link: $url');
+    }
+  }
+
   Future<void> _jumpToNaddr(String naddrUri) async {
     await RustBridge.ensureInitialized();
-    final decoded = await decodeNaddrCoordinate(naddrUri: naddrUri);
+    // Extract optional ?at=... / ?step=... query params or #at=... / #step=... fragments.
+    String? requestedAt;
+    String? requestedStep;
+    final parsedUri = Uri.tryParse(naddrUri);
+    if (parsedUri != null) {
+      requestedAt = parsedUri.queryParameters['at'];
+      requestedStep = parsedUri.queryParameters['step'];
+      if (parsedUri.fragment.startsWith('at=')) {
+        requestedAt ??= Uri.decodeComponent(parsedUri.fragment.substring(3));
+      } else if (parsedUri.fragment.startsWith('step=')) {
+        requestedStep ??= Uri.decodeComponent(parsedUri.fragment.substring(5));
+      }
+    }
+    final cleanNaddrMatch = RegExp(
+      r'(?:nostr:)?naddr1[023456789acdefghjklmnpqrstuvwxyz]+(?:#[A-Za-z0-9_.\-%]+)?',
+      caseSensitive: false,
+    ).firstMatch(naddrUri);
+    final decodeTarget = cleanNaddrMatch?.group(0) ?? naddrUri;
+    final decoded = await decodeNaddrCoordinate(naddrUri: decodeTarget);
     if (decoded == null) {
       throw StateError('Could not decode Nostr naddr link');
     }
 
-    if (decoded.kind == 37515) {
+    if (decoded.kind == timeMapKind) {
+      final localTimeMap = _catalog.catalogTimeMaps
+          .where((tm) => tm.address == decoded.address)
+          .firstOrNull;
+      if (localTimeMap != null) {
+        await _openTimeMap(
+          localTimeMap,
+          initialAt: requestedAt,
+          initialStepId: requestedStep,
+        );
+        return;
+      }
+      final relays = <String>{
+        ..._catalog.relayUrls,
+        ...decoded.relays.where((r) => r.startsWith('wss://')),
+      }.toList(growable: false);
+      final fetchedTm = await fetchTimeMapByAddressFromRelays(
+        relayUrls: relays,
+        address: decoded.address,
+      );
+      if (fetchedTm != null) {
+        await _openTimeMap(
+          fetchedTm,
+          initialAt: requestedAt,
+          initialStepId: requestedStep,
+        );
+        return;
+      }
+      throw StateError('Time Map ${decoded.dTag} not found on configured relays');
+    } else if (decoded.kind == 37515) {
       final localMap = _catalog.shelfMaps
               .where((e) => e.summary.address == decoded.address)
               .firstOrNull
@@ -2398,6 +2476,10 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
       switch (drawer) {
         case EarthlyDrawer.storyReader:
           _catalog.closeStory();
+        case EarthlyDrawer.timeMapViewer:
+          if (!_catalog.timeMapScrubberMinimized) {
+            _catalog.closeTimeMap();
+          }
         case EarthlyDrawer.explore:
           if (_catalog.galleryModeActive) {
             _catalog.setGalleryModeActive(false);
@@ -3390,6 +3472,21 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
           },
           onOpenBeaconBroadcaster: () => _openDrawer(EarthlyDrawer.spaces),
           onOpenPerson: _openPerson,
+          timeMaps: _catalog.catalogTimeMaps,
+          taxonomyByAddress: _catalog.catalogTaxonomiesByAddress,
+          onOpenTimeMap: (tm) => unawaited(_openTimeMap(tm)),
+          onOpenTimeMapDiscussion: (tm) => _openDiscussion(
+            DiscussionTarget(
+              address: tm.address,
+              kind: timeMapKind,
+              pubkey: tm.pubkey,
+              title: tm.title,
+              eventId: tm.eventId,
+            ),
+          ),
+          onRefreshTimeMaps: () => _catalog.refreshTimeMapsAndTaxonomies(
+            isHeadlessTest: _isHeadlessTest,
+          ),
           galleryMode: _catalog.galleryModeActive,
           galleryPreviewLoading: _catalog.galleryPreviewLoading,
           onGalleryModeChanged: _catalog.setGalleryModeActive,
@@ -4447,6 +4544,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
               _accountWallet.profilesByPubkey[activeStory.pubkey]?.displayName ??
                   _accountWallet.profilesByPubkey[activeStory.pubkey]?.name,
           onOpenPerson: _openPerson,
+          taxonomy: _catalog.catalogTaxonomiesByAddress[activeStory.address],
           onEditStory: () {
             _catalog.setEditingStory(activeStory);
             _openDrawer(EarthlyDrawer.storyComposer);
@@ -4466,6 +4564,135 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
           onClose: () {
             _closeDrawer(EarthlyDrawer.storyReader);
             _catalog.closeStory();
+          },
+        );
+      case EarthlyDrawer.timeMapViewer:
+        final activeTimeMap = _catalog.activeTimeMap;
+        if (activeTimeMap == null) return null;
+        final isDesktopViewport = MediaQuery.sizeOf(context).width >= 880;
+        return TimeMapViewerSheet(
+          timeMap: activeTimeMap,
+          activeStepIndex: _catalog.activeTimeMapStepIndex,
+          relayUrls: _catalog.relayUrls,
+          datasetsByAddress: _catalog.timeMapDatasets,
+          loadingLayers: _catalog.loadingTimeMapLayers,
+          comments: _catalog.activeTimeMapComments,
+          loadingComments: _catalog.loadingTimeMapComments,
+          profilesByPubkey: _accountWallet.profilesByPubkey,
+          isPlaying: _catalog.timeMapPlaying,
+          showEmbeddedScrubber: !isDesktopViewport,
+          hasDraftGeometry: _draft.features.isNotEmpty,
+          activeCommentOverlayId: _catalog.activeCommentOverlayId,
+          currentUserPubkey: _accountWallet.account?.pubkey,
+          onBack: _backCallbackFor(target),
+          onSelectStepIndex: (idx) => _catalog.selectTimeMapStep(
+            idx,
+            onFlyToCamera: _flyToStoryCamera,
+            onFlyToBounds: _flyToBounds,
+            stopPlayback: true,
+          ),
+          onTogglePlay: () => _catalog.toggleTimeMapPlayback(
+            onFlyToCamera: _flyToStoryCamera,
+            onFlyToBounds: _flyToBounds,
+          ),
+          onMinimizeToScrubber: () {
+            _catalog.setTimeMapScrubberMinimized(true);
+            _closeDrawer(EarthlyDrawer.timeMapViewer);
+          },
+          onFitStepGeometry: () {
+            final composed = composeTimeMapStepPresentation(
+              activeTimeMap.content,
+              step: _catalog.activeTimeMapStep,
+            );
+            if (composed.camera != null) {
+              _flyToStoryCamera(composed.camera!);
+              return;
+            }
+            final bounds = computeCombinedBounds(_catalog.timeMapDatasets.values);
+            if (bounds != null) _flyToBounds(bounds);
+          },
+          onPinStepLayersToShelf: () {
+            final count = _catalog.pinActiveTimeMapStepToShelf();
+            _showSuccessToast(
+              'Pinned $count step layer${count == 1 ? '' : 's'} to Shelf',
+            );
+          },
+          onRefreshComments: _catalog.refreshActiveTimeMapComments,
+          onToggleCommentOverlay: (comment) => _catalog.toggleCommentOverlay(
+            comment,
+            resolveAuthorName: _accountWallet.displayNameForPubkey,
+          ),
+          onPostStepComment: (text, attachDraft, stepId) async {
+            await RustBridge.ensureInitialized();
+            final account = await _ensureAccount();
+            final dTag =
+                'comment-${DateTime.now().millisecondsSinceEpoch ~/ 1000}';
+            final geojson = (attachDraft && _draft.features.isNotEmpty)
+                ? draftFeaturesToGeoJson(
+                    title: 'Comment annotation',
+                    features: _draft.features,
+                  )
+                : null;
+            final prepared = await prepareUnsignedCommentEvent(
+              pubkeyOrNpub: account.pubkey,
+              dTag: dTag,
+              rootAddress: activeTimeMap.address,
+              rootKind: timeMapKind,
+              rootPubkey: activeTimeMap.pubkey,
+              text: text,
+              geojson: geojson,
+            );
+            final anchoredUnsigned = attachStepAnchorToUnsignedCommentJson(
+              prepared.unsignedEventJson,
+              stepId,
+            );
+            final signed = await _accountWallet.signUnsignedEvent(
+              account,
+              anchoredUnsigned,
+            );
+            final outcome = await _deliverForAudience(
+              DraftAudienceChoice.publicRelay,
+              signed,
+            );
+            _catalog.addLocalTimeMapComment(
+              TimeMapComment(
+                comment: GeoCommentDto(
+                  address: prepared.address,
+                  eventId: outcome.eventId,
+                  pubkey: account.pubkey,
+                  dTag: prepared.dTag,
+                  text: text,
+                  geojson: geojson,
+                  rootAddress: activeTimeMap.address,
+                  createdAt: BigInt.from(
+                    DateTime.now().millisecondsSinceEpoch ~/ 1000,
+                  ),
+                ),
+                stepId: stepId,
+              ),
+            );
+            return outcome;
+          },
+          onToggleReaction: (current) => _toggleEntityReaction(
+            address: activeTimeMap.address,
+            eventId: activeTimeMap.eventId,
+            pubkey: activeTimeMap.pubkey,
+            kind: timeMapKind,
+            current: current,
+          ),
+          onZap: () => unawaited(
+            _openZapDialogForEntity(
+              recipientPubkey: activeTimeMap.pubkey,
+              targetTitle: activeTimeMap.title,
+              targetAddress: activeTimeMap.address,
+              targetEventId: activeTimeMap.eventId,
+            ),
+          ),
+          onOpenExternalUrl: (url) => unawaited(_openExternalUrl(url)),
+          onOpenPerson: _openPerson,
+          onClose: () {
+            _catalog.closeTimeMap();
+            _closeDrawer(EarthlyDrawer.timeMapViewer);
           },
         );
       case EarthlyDrawer.storyComposer:
@@ -4643,6 +4870,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
               eventId: atlas.eventId,
             ),
           ),
+          taxonomy: _catalog.catalogTaxonomiesByAddress[atlas.address],
           onClose: () => _closeDrawer(target),
         );
       case EarthlyDrawer.datasetDetail:
@@ -4652,6 +4880,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
           map: map,
           relayUrls: _catalog.relayUrls,
           onBack: _backCallbackFor(target),
+          taxonomy: _catalog.catalogTaxonomiesByAddress[map.address],
           onShelf:
               _catalog.shelfMaps.any((e) => e.summary.address == map.address),
           isOwned: _accountWallet.account != null &&
@@ -5668,6 +5897,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
               _animateCameraPosition(lon, lat, 15.5);
             },
             onOpenPerson: _openPerson,
+            onOpenUrl: (url) => unawaited(_openExternalUrl(url)),
             resolveNaddrTitle: _catalog.resolveNaddrTitle,
             resolvePersonLabel: (pk) =>
                 _accountWallet.profilesByPubkey[pk]?.displayName ??
@@ -6569,6 +6799,11 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
         final activeAtlas = _catalog.activeAtlasLens;
         final activeCircle = _spaces.activeCircleLens;
         final pendingAi = _agent.pendingAiEdit;
+        final activeTimeMap = _catalog.activeTimeMap;
+        final showFloatingTimeMapScrubber = activeTimeMap != null &&
+            activeTimeMap.steps.isNotEmpty &&
+            !_draft.isDrawingMode &&
+            (isDesktop || !_isDrawerOpen(EarthlyDrawer.timeMapViewer));
 
         return Stack(
           fit: StackFit.expand,
@@ -7092,6 +7327,48 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
                           ),
                         ],
                       ),
+                    ),
+                  ),
+                ),
+              ),
+            if (showFloatingTimeMapScrubber)
+              Positioned(
+                key: const Key('earthly-timemap-scrubber-hud'),
+                left: hudLeftInset,
+                right: hudRightInset,
+                bottom: (!isDesktop && !_isDrawerOpen(EarthlyDrawer.timeMapViewer))
+                    ? 76.0 + bottomSafeInset
+                    : 18.0 + bottomSafeInset,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: TimeMapScrubberBar(
+                      floating: true,
+                      title: activeTimeMap.title,
+                      steps: activeTimeMap.steps,
+                      activeIndex: _catalog.activeTimeMapStepIndex,
+                      isPlaying: _catalog.timeMapPlaying,
+                      onSelectIndex: (idx) => _catalog.selectTimeMapStep(
+                        idx,
+                        onFlyToCamera: _flyToStoryCamera,
+                        onFlyToBounds: _flyToBounds,
+                        stopPlayback: true,
+                      ),
+                      onTogglePlay: () => _catalog.toggleTimeMapPlayback(
+                        onFlyToCamera: _flyToStoryCamera,
+                        onFlyToBounds: _flyToBounds,
+                      ),
+                      onExpandBriefing: _isDrawerOpen(EarthlyDrawer.timeMapViewer)
+                          ? null
+                          : () {
+                              _catalog.setTimeMapScrubberMinimized(false);
+                              _openDrawer(EarthlyDrawer.timeMapViewer);
+                            },
+                      onClose: () {
+                        _catalog.closeTimeMap();
+                        _closeDrawer(EarthlyDrawer.timeMapViewer);
+                      },
                     ),
                   ),
                 ),

@@ -240,7 +240,7 @@ final RegExp _earthlyViewFenceRe = RegExp(
 );
 
 final RegExp _naddrRefRe = RegExp(
-  r'nostr:(naddr1[023456789acdefghjklmnpqrstuvwxyz]+(?:#[A-Za-z0-9_.\-%]+)?)',
+  r'nostr:(naddr1[023456789acdefghjklmnpqrstuvwxyz]+(?:#[A-Za-z0-9_.\-%=:]+)?)',
   caseSensitive: false,
 );
 

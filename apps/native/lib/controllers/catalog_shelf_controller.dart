@@ -9,6 +9,8 @@ import '../nostr/callout_overlay.dart';
 import '../nostr/nip55_signer.dart';
 import '../nostr/shelf_renderer.dart';
 import '../nostr/story_presentation.dart';
+import '../nostr/taxonomy.dart';
+import '../nostr/time_map.dart';
 import '../runtime/rust_bridge.dart';
 import '../shell/atlas_composer_sheet.dart';
 import '../shell/desk_sheet.dart';
@@ -25,10 +27,30 @@ import '../src/rust/api/spike.dart';
 /// Sightings & Live Beacons, Active Story Reader, Comment/Proposal map
 /// overlays, Blossom blob resolution/uploads, and entity inspection targets.
 class CatalogShelfController extends ChangeNotifier {
-  CatalogShelfController({this.resolveMapBlobsOverride});
+  CatalogShelfController({
+    this.resolveMapBlobsOverride,
+    this.fetchTimeMapsOverride,
+    this.fetchCatalogTaxonomiesOverride,
+    this.fetchTimeMapCommentsOverride,
+    this.fetchMapsByAddressesOverride,
+  });
 
   /// Optional test hook replacing Rust FFI Blossom blob fetching in unit/widget tests.
   final Future<String> Function(MapSummaryDto map)? resolveMapBlobsOverride;
+
+  /// Optional test hooks replacing relay WebSocket / FFI fetches in unit/widget tests.
+  final Future<List<TimeMapSummary>> Function(List<String> relayUrls)?
+      fetchTimeMapsOverride;
+  final Future<Map<String, EntityTaxonomy>> Function(List<String> relayUrls)?
+      fetchCatalogTaxonomiesOverride;
+  final Future<List<TimeMapComment>> Function(
+    List<String> relayUrls,
+    String timeMapAddress,
+  )? fetchTimeMapCommentsOverride;
+  final Future<List<MapSummaryDto>> Function(
+    List<String> relayUrls,
+    List<String> addresses,
+  )? fetchMapsByAddressesOverride;
 
   final ChangeNotifier mapContentListenable = ChangeNotifier();
   final ChangeNotifier shelfListenable = ChangeNotifier();
@@ -111,6 +133,20 @@ class CatalogShelfController extends ChangeNotifier {
   String? focusedStoryFeatureId;
   final List<GeoPinOverlayItem> storyGeoPins = <GeoPinOverlayItem>[];
 
+  // Time Maps (`kind 37528`) & Hybrid NIP-32 / `#t` Taxonomy enrichment
+  List<TimeMapSummary> catalogTimeMaps = <TimeMapSummary>[];
+  Map<String, EntityTaxonomy> catalogTaxonomiesByAddress =
+      <String, EntityTaxonomy>{};
+  TimeMapSummary? activeTimeMap;
+  int activeTimeMapStepIndex = 0;
+  final Map<String, ShelfMapEntry> timeMapDatasets = <String, ShelfMapEntry>{};
+  bool loadingTimeMapLayers = false;
+  bool timeMapScrubberMinimized = false;
+  bool timeMapPlaying = false;
+  Timer? _timeMapPlayTimer;
+  List<TimeMapComment> activeTimeMapComments = <TimeMapComment>[];
+  bool loadingTimeMapComments = false;
+
   int shelfRevision = 0;
   int sightingsRevision = 0;
   int beaconsRevision = 0;
@@ -145,7 +181,39 @@ class CatalogShelfController extends ChangeNotifier {
     return byAddr.values.toList(growable: false);
   }
 
+  TimeMapStep? get activeTimeMapStep {
+    final tm = activeTimeMap;
+    if (tm == null) return null;
+    final steps = tm.steps;
+    if (steps.isEmpty) return null;
+    return steps[activeTimeMapStepIndex.clamp(0, steps.length - 1)];
+  }
+
   ActiveStoryRenderContext? get activeStoryContext {
+    if (activeTimeMap != null) {
+      final tm = activeTimeMap!;
+      final step = activeTimeMapStep;
+      final composed = composeTimeMapStepPresentation(
+        tm.content,
+        step: step,
+      );
+      return ActiveStoryRenderContext(
+        story: StorySummaryDto(
+          address: tm.address,
+          eventId: tm.eventId,
+          pubkey: tm.pubkey,
+          dTag: tm.dTag,
+          title: tm.title,
+          summary: tm.summary,
+          image: tm.image,
+          content: step?.content ?? '',
+          referencedAddresses: tm.referencedAddresses,
+          publishedAt: tm.createdAt,
+        ),
+        datasetsByAddress: timeMapDatasets,
+        presentationLayers: composed.layers,
+      );
+    }
     if (activeStory == null || parsedStory == null) return null;
     final layers = (activeStoryViewIndex != null &&
             activeStoryViewIndex! < parsedStory!.viewSnapshots.length)
@@ -261,11 +329,63 @@ class CatalogShelfController extends ChangeNotifier {
       );
       setCatalog(fetched);
       onCatalogLoaded?.call(fetched);
+      unawaited(refreshTimeMapsAndTaxonomies(isHeadlessTest: isHeadlessTest));
     } catch (_) {
     } finally {
       catalogLoading = false;
       notifyListeners();
     }
+  }
+
+  /// Refreshes `kind 37528` Time Maps and NIP-32 `L`/`l` + `#t` taxonomy tags
+  /// from configured relays without blocking Rust catalog fetches.
+  Future<void> refreshTimeMapsAndTaxonomies({bool isHeadlessTest = false}) async {
+    if (isHeadlessTest &&
+        fetchTimeMapsOverride == null &&
+        fetchCatalogTaxonomiesOverride == null) {
+      return;
+    }
+    try {
+      final results = await Future.wait<Object>([
+        fetchTimeMapsOverride != null
+            ? fetchTimeMapsOverride!(relayUrls)
+            : fetchTimeMapsFromRelays(relayUrls: relayUrls),
+        fetchCatalogTaxonomiesOverride != null
+            ? fetchCatalogTaxonomiesOverride!(relayUrls)
+            : fetchCatalogTaxonomiesFromRelays(relayUrls: relayUrls),
+      ]);
+      final fetchedTimeMaps = results[0] as List<TimeMapSummary>;
+      final fetchedTax = results[1] as Map<String, EntityTaxonomy>;
+      setTimeMaps(fetchedTimeMaps);
+      mergeCatalogTaxonomies(fetchedTax);
+    } catch (_) {}
+  }
+
+  void setTimeMaps(List<TimeMapSummary> next) {
+    catalogTimeMaps = List<TimeMapSummary>.unmodifiable(next);
+    for (final tm in next) {
+      if (!tm.taxonomy.isEmpty) {
+        catalogTaxonomiesByAddress[tm.address] = tm.taxonomy;
+      }
+    }
+    notifyListeners();
+  }
+
+  void upsertTimeMap(TimeMapSummary timeMap) {
+    final next = <TimeMapSummary>[
+      timeMap,
+      ...catalogTimeMaps.where((t) => t.address != timeMap.address),
+    ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    setTimeMaps(next);
+  }
+
+  void mergeCatalogTaxonomies(Map<String, EntityTaxonomy> incoming) {
+    if (incoming.isEmpty) return;
+    catalogTaxonomiesByAddress = <String, EntityTaxonomy>{
+      ...catalogTaxonomiesByAddress,
+      ...incoming,
+    };
+    notifyListeners();
   }
 
   void setCatalog(EarthlyCatalogSnapshot? next) {
@@ -420,6 +540,10 @@ class CatalogShelfController extends ChangeNotifier {
     var storyChanged = false;
     if (storyDatasets.containsKey(updated.address)) {
       storyDatasets[updated.address] = entryFromSummary(updated);
+      storyChanged = true;
+    }
+    if (timeMapDatasets.containsKey(updated.address)) {
+      timeMapDatasets[updated.address] = entryFromSummary(updated);
       storyChanged = true;
     }
     if (inspectedMap?.address == updated.address) {
@@ -752,6 +876,13 @@ class CatalogShelfController extends ChangeNotifier {
     }
 
     onPrepareDrawer();
+    if (activeTimeMap != null) {
+      _stopTimeMapPlayback();
+      activeTimeMap = null;
+      timeMapDatasets.clear();
+      timeMapScrubberMinimized = false;
+      activeTimeMapComments = <TimeMapComment>[];
+    }
     activeStory = story;
     parsedStory = parsed;
     deskStories.removeWhere((s) => s.address == story.address);
@@ -923,6 +1054,321 @@ class CatalogShelfController extends ChangeNotifier {
     focusedStoryFeatureId = null;
     storyGeoPins.clear();
     _notifyStoryChanged();
+  }
+
+  // --- Time Map (`kind 37528`) Viewer, Step Playback & Comments ---
+
+  void _stopTimeMapPlayback() {
+    _timeMapPlayTimer?.cancel();
+    _timeMapPlayTimer = null;
+    timeMapPlaying = false;
+  }
+
+  void setTimeMapScrubberMinimized(bool minimized) {
+    if (timeMapScrubberMinimized == minimized) return;
+    timeMapScrubberMinimized = minimized;
+    overlayListenable.notifyListeners();
+    notifyListeners();
+  }
+
+  /// Opens a Time Map (`kind 37528`), resolves its landing step (honoring
+  /// optional [initialAt] / [initialStepId] or `defaultLanding`), composes
+  /// `baseLayers` + `step.layers` onto the map, fetches missing `37515` layer
+  /// datasets + step-anchored `37517` comments, and flies the camera.
+  Future<void> openTimeMap(
+    TimeMapSummary timeMap, {
+    String? initialAt,
+    String? initialStepId,
+    required VoidCallback onPrepareDrawer,
+    required void Function(StoryCameraTarget camera) onFlyToCamera,
+    required void Function(GeoBox bounds) onFlyToBounds,
+    VoidCallback? onPersist,
+  }) async {
+    _stopTimeMapPlayback();
+    // Close any active Story so presentation layers never collide.
+    activeStory = null;
+    parsedStory = null;
+    storyDatasets.clear();
+    storyDecodedRefs.clear();
+    activeStoryViewIndex = null;
+
+    upsertTimeMap(timeMap);
+    recordRecentEntity('timemap:${timeMap.address}', onPersist: onPersist);
+
+    final orderedSteps = timeMap.steps;
+    final resolvedStep = resolveTimeMapStep(
+      orderedSteps,
+      at: initialAt,
+      step: initialStepId,
+      defaultLanding: timeMap.defaultLanding,
+    );
+    final initialIdx = resolvedStep != null
+        ? orderedSteps.indexWhere((s) => s.id == resolvedStep.id)
+        : 0;
+
+    final knownByAddr = <String, MapSummaryDto>{
+      for (final m in catalog?.maps ?? const <MapSummaryDto>[])
+        m.address: _withCachedBlobIfAvailable(m),
+      for (final s in shelfMaps)
+        s.summary.address: _withCachedBlobIfAvailable(s.summary),
+    };
+    final targetAddresses = timeMap.content.referencedMapAddresses;
+    final initialDatasets = <String, ShelfMapEntry>{};
+    for (final addr in targetAddresses) {
+      final found = knownByAddr[addr];
+      if (found != null) {
+        initialDatasets[addr] = entryFromSummary(found);
+      }
+    }
+
+    onPrepareDrawer();
+    activeTimeMap = timeMap;
+    activeTimeMapStepIndex = initialIdx >= 0 ? initialIdx : 0;
+    timeMapScrubberMinimized = false;
+    timeMapDatasets
+      ..clear()
+      ..addAll(initialDatasets);
+    loadingTimeMapLayers =
+        targetAddresses.any((a) => !initialDatasets.containsKey(a));
+    activeTimeMapComments = <TimeMapComment>[];
+    loadingTimeMapComments = true;
+    _notifyStoryChanged();
+    overlayListenable.notifyListeners();
+
+    _flyCameraForActiveTimeMapStep(
+      onFlyToCamera: onFlyToCamera,
+      onFlyToBounds: onFlyToBounds,
+    );
+
+    // Fetch comments asynchronously.
+    unawaited(refreshActiveTimeMapComments());
+
+    // Fetch missing 37515 snapshot/base layers asynchronously.
+    final missing = targetAddresses
+        .where((a) => !initialDatasets.containsKey(a))
+        .toList(growable: false);
+    if (missing.isNotEmpty) {
+      try {
+        final List<MapSummaryDto> fetched;
+        if (fetchMapsByAddressesOverride != null) {
+          fetched = await fetchMapsByAddressesOverride!(relayUrls, missing);
+        } else {
+          await RustBridge.ensureInitialized();
+          fetched = await fetchMapsByAddresses(
+            relayUrls: relayUrls,
+            addresses: missing,
+          );
+        }
+        if (activeTimeMap?.address != timeMap.address) return;
+        for (final m in fetched) {
+          timeMapDatasets[m.address] =
+              entryFromSummary(_withCachedBlobIfAvailable(m));
+        }
+        loadingTimeMapLayers = false;
+        _notifyStoryChanged();
+
+        for (final entry in timeMapDatasets.values) {
+          if (entry.summary.blobRefs.isNotEmpty) {
+            unawaited(ensureMapBlobsResolved(entry.summary));
+          }
+        }
+        _flyCameraForActiveTimeMapStep(
+          onFlyToCamera: onFlyToCamera,
+          onFlyToBounds: onFlyToBounds,
+        );
+      } catch (_) {
+        if (activeTimeMap?.address == timeMap.address) {
+          loadingTimeMapLayers = false;
+          notifyListeners();
+        }
+      }
+    } else {
+      for (final entry in initialDatasets.values) {
+        if (entry.summary.blobRefs.isNotEmpty) {
+          unawaited(ensureMapBlobsResolved(entry.summary));
+        }
+      }
+    }
+  }
+
+  void _flyCameraForActiveTimeMapStep({
+    required void Function(StoryCameraTarget camera) onFlyToCamera,
+    required void Function(GeoBox bounds) onFlyToBounds,
+  }) {
+    final tm = activeTimeMap;
+    if (tm == null) return;
+    final composed = composeTimeMapStepPresentation(
+      tm.content,
+      step: activeTimeMapStep,
+    );
+    if (composed.camera != null) {
+      onFlyToCamera(composed.camera!);
+      return;
+    }
+    final activeEntries = <ShelfMapEntry>[];
+    for (final layer in composed.layers) {
+      if (!layer.visible) continue;
+      final ds = timeMapDatasets[layer.sourceAddress];
+      if (ds != null) activeEntries.add(ds);
+    }
+    final bounds = _boundsForEntriesOrMaps(
+      activeEntries.isNotEmpty ? activeEntries : timeMapDatasets.values,
+      activeEntries.isNotEmpty
+          ? activeEntries.map((e) => e.summary)
+          : timeMapDatasets.values.map((e) => e.summary),
+    );
+    if (bounds != null) {
+      onFlyToBounds(bounds);
+    } else if (tm.west != null &&
+        tm.south != null &&
+        tm.east != null &&
+        tm.north != null) {
+      onFlyToBounds(
+        GeoBox(
+          west: tm.west!,
+          south: tm.south!,
+          east: tm.east!,
+          north: tm.north!,
+        ),
+      );
+    }
+  }
+
+  void selectTimeMapStep(
+    int index, {
+    required void Function(StoryCameraTarget camera) onFlyToCamera,
+    required void Function(GeoBox bounds) onFlyToBounds,
+    bool stopPlayback = false,
+  }) {
+    final tm = activeTimeMap;
+    if (tm == null) return;
+    final steps = tm.steps;
+    if (steps.isEmpty) return;
+    if (stopPlayback && timeMapPlaying) {
+      _stopTimeMapPlayback();
+    }
+    final clamped = index.clamp(0, steps.length - 1);
+    if (clamped == activeTimeMapStepIndex) return;
+    activeTimeMapStepIndex = clamped;
+    _notifyStoryChanged();
+    overlayListenable.notifyListeners();
+    _flyCameraForActiveTimeMapStep(
+      onFlyToCamera: onFlyToCamera,
+      onFlyToBounds: onFlyToBounds,
+    );
+  }
+
+  void toggleTimeMapPlayback({
+    required void Function(StoryCameraTarget camera) onFlyToCamera,
+    required void Function(GeoBox bounds) onFlyToBounds,
+    Duration cadence = const Duration(milliseconds: 2500),
+  }) {
+    final tm = activeTimeMap;
+    if (tm == null || tm.steps.length < 2) return;
+    if (timeMapPlaying) {
+      _stopTimeMapPlayback();
+      overlayListenable.notifyListeners();
+      notifyListeners();
+      return;
+    }
+    if (activeTimeMapStepIndex >= tm.steps.length - 1) {
+      selectTimeMapStep(
+        0,
+        onFlyToCamera: onFlyToCamera,
+        onFlyToBounds: onFlyToBounds,
+      );
+    }
+    timeMapPlaying = true;
+    overlayListenable.notifyListeners();
+    notifyListeners();
+    _timeMapPlayTimer = Timer.periodic(cadence, (_) {
+      final currentTm = activeTimeMap;
+      if (currentTm == null || !timeMapPlaying) {
+        _stopTimeMapPlayback();
+        return;
+      }
+      final next = activeTimeMapStepIndex + 1;
+      if (next >= currentTm.steps.length) {
+        _stopTimeMapPlayback();
+        overlayListenable.notifyListeners();
+        notifyListeners();
+        return;
+      }
+      selectTimeMapStep(
+        next,
+        onFlyToCamera: onFlyToCamera,
+        onFlyToBounds: onFlyToBounds,
+      );
+    });
+  }
+
+  Future<void> refreshActiveTimeMapComments() async {
+    final tm = activeTimeMap;
+    if (tm == null) return;
+    loadingTimeMapComments = true;
+    notifyListeners();
+    try {
+      final fetched = fetchTimeMapCommentsOverride != null
+          ? await fetchTimeMapCommentsOverride!(relayUrls, tm.address)
+          : await fetchTimeMapCommentsFromRelays(
+              relayUrls: relayUrls,
+              timeMapAddress: tm.address,
+            );
+      if (activeTimeMap?.address != tm.address) return;
+      activeTimeMapComments = List<TimeMapComment>.unmodifiable(fetched);
+    } catch (_) {
+    } finally {
+      if (activeTimeMap?.address == tm.address) {
+        loadingTimeMapComments = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void addLocalTimeMapComment(TimeMapComment comment) {
+    activeTimeMapComments = List<TimeMapComment>.unmodifiable(<TimeMapComment>[
+      comment,
+      ...activeTimeMapComments.where((c) => c.eventId != comment.eventId),
+    ]);
+    notifyListeners();
+  }
+
+  int pinActiveTimeMapStepToShelf() {
+    final tm = activeTimeMap;
+    if (tm == null) return 0;
+    final composed = composeTimeMapStepPresentation(
+      tm.content,
+      step: activeTimeMapStep,
+    );
+    var pinned = 0;
+    var addedNew = 0;
+    for (final layer in composed.layers) {
+      if (!layer.visible) continue;
+      final ds = timeMapDatasets[layer.sourceAddress];
+      if (ds == null) continue;
+      pinned += 1;
+      final exists =
+          shelfMaps.any((e) => e.summary.address == ds.summary.address);
+      if (!exists) {
+        shelfMaps.add(ds);
+        addedNew += 1;
+      }
+    }
+    if (addedNew > 0) _notifyShelfChanged();
+    return pinned;
+  }
+
+  void closeTimeMap() {
+    _stopTimeMapPlayback();
+    activeTimeMap = null;
+    activeTimeMapStepIndex = 0;
+    timeMapDatasets.clear();
+    loadingTimeMapLayers = false;
+    timeMapScrubberMinimized = false;
+    activeTimeMapComments = <TimeMapComment>[];
+    loadingTimeMapComments = false;
+    _notifyStoryChanged();
+    overlayListenable.notifyListeners();
   }
 
   // --- Mobile Gallery Ephemeral Map Preview & Auto-Zoom ---
@@ -1634,6 +2080,10 @@ class CatalogShelfController extends ChangeNotifier {
         .where((a) => a.address == decoded.address)
         .firstOrNull;
     if (catAtlas != null) return catAtlas.name;
+    final catTimeMap = catalogTimeMaps
+        .where((tm) => tm.address == decoded.address)
+        .firstOrNull;
+    if (catTimeMap != null) return catTimeMap.title;
     return null;
   }
 
@@ -2122,6 +2572,7 @@ class CatalogShelfController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _stopTimeMapPlayback();
     mapContentListenable.dispose();
     shelfListenable.dispose();
     beaconsListenable.dispose();

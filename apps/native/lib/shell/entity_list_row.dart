@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../nostr/taxonomy.dart';
 import '../theme/earthly_theme.dart';
 
 /// Standard HTTP headers so Wikimedia Commons & Blossom servers serve images
@@ -521,6 +522,196 @@ class EntityRowMenuAction {
   final bool destructive;
 }
 
+/// Compact, non-wrapping hybrid taxonomy chip strip rendering NIP-32
+/// `earthly:role/snapshot`, `earthly:topic`, `ISO-3166-1` regions, and
+/// normalized `#t` freeform hashtags without Material chip soup or mobile
+/// line-wrap glitches.
+class EarthlyTaxonomyChips extends StatelessWidget {
+  const EarthlyTaxonomyChips({
+    required this.taxonomy,
+    this.showSnapshotBadge = false,
+    this.compact = true,
+    this.maxItems,
+    this.activeTopics = const <String>[],
+    this.activeRegions = const <String>[],
+    this.activeHashtags = const <String>[],
+    this.onTapTopic,
+    this.onTapRegion,
+    this.onTapHashtag,
+    super.key,
+  });
+
+  final EntityTaxonomy taxonomy;
+  final bool showSnapshotBadge;
+  final bool compact;
+  final int? maxItems;
+  final List<String> activeTopics;
+  final List<String> activeRegions;
+  final List<String> activeHashtags;
+  final ValueChanged<String>? onTapTopic;
+  final ValueChanged<String>? onTapRegion;
+  final ValueChanged<String>? onTapHashtag;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final items = <Widget>[];
+
+    Widget buildPill({
+      required String label,
+      required Color color,
+      IconData? icon,
+      bool active = false,
+      bool monospace = false,
+      VoidCallback? onTap,
+      Key? pillKey,
+    }) {
+      final fg = active
+          ? (isDark ? EarthlyColors.amberInk : Colors.white)
+          : color;
+      final bg = active
+          ? color
+          : color.withValues(alpha: isDark ? 0.16 : 0.11);
+      final border = active ? color : color.withValues(alpha: 0.36);
+
+      final pill = Container(
+        key: pillKey,
+        constraints: const BoxConstraints(maxWidth: 164),
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 6 : 7.5,
+          vertical: compact ? 2 : 3,
+        ),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: compact ? 10 : 11, color: fg),
+              const SizedBox(width: 3),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: monospace ? 'monospace' : null,
+                  fontSize: compact ? 9.5 : 10.5,
+                  fontWeight: FontWeight.w700,
+                  height: 1.15,
+                  color: fg,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      if (onTap == null) return pill;
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: pill,
+        ),
+      );
+    }
+
+    if (showSnapshotBadge && taxonomy.isSnapshot) {
+      items.add(
+        buildPill(
+          pillKey: const Key('taxonomy-badge-snapshot'),
+          label: 'Snapshot',
+          icon: Icons.layers_outlined,
+          color: EarthlyColors.proposedAmber,
+          monospace: true,
+        ),
+      );
+    }
+
+    final topicColor =
+        isDark ? EarthlyColors.amber : EarthlyColors.lightAccent;
+    for (final topic in taxonomy.topics) {
+      final norm = topic.trim().toLowerCase();
+      if (norm.isEmpty) continue;
+      final active = activeTopics.any((t) => t.toLowerCase() == norm);
+      items.add(
+        buildPill(
+          pillKey: Key('taxonomy-topic-$norm'),
+          label: formatTopicLabel(norm),
+          color: topicColor,
+          active: active,
+          onTap: onTapTopic == null ? null : () => onTapTopic!(norm),
+        ),
+      );
+    }
+
+    final regionColor = theme.colorScheme.onSurfaceVariant;
+    for (final region in taxonomy.regions) {
+      final code = normalizeIsoCountryCode(region);
+      if (code == null) continue;
+      final active = activeRegions.any((r) => r.toUpperCase() == code);
+      items.add(
+        buildPill(
+          pillKey: Key('taxonomy-region-$code'),
+          label: code,
+          icon: Icons.public,
+          color: active ? topicColor : regionColor,
+          active: active,
+          monospace: true,
+          onTap: onTapRegion == null ? null : () => onTapRegion!(code),
+        ),
+      );
+    }
+
+    final tagColor =
+        isDark ? EarthlyColors.infoCyanBright : EarthlyColors.infoCyan;
+    for (final rawTag in taxonomy.hashtags) {
+      final norm = normalizeHashtag(rawTag);
+      if (norm == null) continue;
+      final active = activeHashtags.any((t) => normalizeHashtag(t) == norm);
+      items.add(
+        buildPill(
+          pillKey: Key('taxonomy-tag-$norm'),
+          label: '#$norm',
+          color: tagColor,
+          active: active,
+          monospace: true,
+          onTap: onTapHashtag == null ? null : () => onTapHashtag!(norm),
+        ),
+      );
+    }
+
+    if (items.isEmpty) return const SizedBox.shrink();
+
+    final limit = (maxItems != null && maxItems! > 0) ? maxItems! : items.length;
+    final visible = items.take(limit).toList(growable: true);
+    final overflow = items.length - visible.length;
+    if (overflow > 0) {
+      visible.add(
+        buildPill(
+          label: '+$overflow',
+          color: theme.colorScheme.onSurfaceVariant,
+          monospace: true,
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      children: visible,
+    );
+  }
+}
+
 /// Shared mobile-friendly Entity List Row replicating Earthly Web's `ListRow`:
 /// leading preview (`GeometryThumb` / `CoverThumb` / status disc) · title,
 /// summary, mono metadata & state badges · single primary icon action + More menu.
@@ -532,6 +723,12 @@ class EarthlyEntityListRow extends StatelessWidget {
     required this.onTap,
     this.subtitle,
     this.badges = const <Widget>[],
+    this.taxonomy,
+    this.showSnapshotBadge = false,
+    this.maxTaxonomyChips = 4,
+    this.onTapTopic,
+    this.onTapRegion,
+    this.onTapHashtag,
     this.selected = false,
     this.selectedColor,
     this.starred = false,
@@ -546,6 +743,12 @@ class EarthlyEntityListRow extends StatelessWidget {
   final String? subtitle;
   final String meta;
   final List<Widget> badges;
+  final EntityTaxonomy? taxonomy;
+  final bool showSnapshotBadge;
+  final int maxTaxonomyChips;
+  final ValueChanged<String>? onTapTopic;
+  final ValueChanged<String>? onTapRegion;
+  final ValueChanged<String>? onTapHashtag;
   final bool selected;
   final Color? selectedColor;
   final bool starred;
@@ -640,6 +843,23 @@ class EarthlyEntityListRow extends StatelessWidget {
                       if (badges.isNotEmpty) ...[
                         const SizedBox(height: 5),
                         Wrap(spacing: 5, runSpacing: 4, children: badges),
+                      ],
+                      if (taxonomy != null &&
+                          (taxonomy!.topics.isNotEmpty ||
+                              taxonomy!.regions.isNotEmpty ||
+                              taxonomy!.hashtags.isNotEmpty ||
+                              (showSnapshotBadge &&
+                                  taxonomy!.isSnapshot))) ...[
+                        const SizedBox(height: 5),
+                        EarthlyTaxonomyChips(
+                          taxonomy: taxonomy!,
+                          showSnapshotBadge: showSnapshotBadge,
+                          compact: true,
+                          maxItems: maxTaxonomyChips,
+                          onTapTopic: onTapTopic,
+                          onTapRegion: onTapRegion,
+                          onTapHashtag: onTapHashtag,
+                        ),
                       ],
                     ],
                   ),

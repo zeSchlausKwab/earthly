@@ -16,6 +16,7 @@ enum EarthlyDrawer {
   search,
   agent,
   storyReader,
+  timeMapViewer,
   storyComposer,
   atlasComposer,
   atlasDetail,
@@ -38,6 +39,7 @@ enum EarthlyDrawer {
         EarthlyDrawer.discussion ||
         EarthlyDrawer.datasetDetail ||
         EarthlyDrawer.storyReader ||
+        EarthlyDrawer.timeMapViewer ||
         EarthlyDrawer.storyComposer ||
         EarthlyDrawer.atlasComposer ||
         EarthlyDrawer.atlasDetail ||

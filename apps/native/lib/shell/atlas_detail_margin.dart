@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../nostr/atlas_schema.dart';
 import '../nostr/earthly_share.dart';
+import '../nostr/taxonomy.dart';
 import '../runtime/rust_bridge.dart';
 import '../src/rust/api/nostr_client.dart';
 import '../src/rust/api/publish.dart';
@@ -50,6 +51,7 @@ class AtlasDetailMargin extends StatefulWidget {
     this.onLockDownAtlas,
     this.onMuteAuthor,
     this.onOpenPerson,
+    this.taxonomy,
     super.key,
   });
 
@@ -81,6 +83,7 @@ class AtlasDetailMargin extends StatefulWidget {
   final Future<void> Function()? onLockDownAtlas;
   final ValueChanged<String>? onMuteAuthor;
   final ValueChanged<String>? onOpenPerson;
+  final EntityTaxonomy? taxonomy;
 
   @override
   State<AtlasDetailMargin> createState() => _AtlasDetailMarginState();
@@ -614,13 +617,23 @@ class _AtlasDetailMarginState extends State<AtlasDetailMargin> {
                   ),
                 ),
               ),
-              for (final tag in atlas.hashtags.take(4))
-                EarthlyBadge(
-                  label: '#$tag',
-                  color: EarthlyColors.infoCyan,
-                ),
             ],
           ),
+          () {
+            final resolvedTax = taxonomyFromDtoFields(
+              hashtags: atlas.hashtags,
+              wireTaxonomy: widget.taxonomy,
+            );
+            if (!resolvedTax.hasDisplayFacets) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: EarthlyTaxonomyChips(
+                taxonomy: resolvedTax,
+                compact: true,
+                maxItems: 10,
+              ),
+            );
+          }(),
           if (widget.onToggleReaction != null ||
               widget.onZap != null ||
               widget.initialSocialCounts != null) ...[

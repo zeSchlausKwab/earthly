@@ -114,7 +114,7 @@ class EarthlyRichText extends StatefulWidget {
 }
 
 final RegExp _bareNaddrScanRe = RegExp(
-  r'(?:nostr:)?naddr1[023456789acdefghjklmnpqrstuvwxyz]+(?:#[A-Za-z0-9_.\-%]+)?',
+  r'(?:nostr:)?naddr1[023456789acdefghjklmnpqrstuvwxyz]+(?:#[A-Za-z0-9_.\-%=:]+)?',
   caseSensitive: false,
 );
 
@@ -133,7 +133,7 @@ final RegExp _tableSepRe = RegExp(
 
 final RegExp _inlineTokenRe = RegExp(
   // 1-2: [label](nostr:naddr1...#feat) or [label](naddr1...#feat)
-  r'\[([^\]]+)\]\(((?:nostr:)?naddr1[023456789acdefghjklmnpqrstuvwxyz]+(?:#[A-Za-z0-9_.\-%]+)?)\)'
+  r'\[([^\]]+)\]\(((?:nostr:)?naddr1[023456789acdefghjklmnpqrstuvwxyz]+(?:#[A-Za-z0-9_.\-%=:]+)?)\)'
   // 3-4: [label](geo:lat,lon)
   r'|\[([^\]]+)\]\((geo:-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?)\)'
   // 5-6: [label](nostr:npub1...|nprofile1...)
@@ -141,7 +141,7 @@ final RegExp _inlineTokenRe = RegExp(
   // 7-8: [label](https://...)
   r'|\[([^\]]+)\]\((https?://[^\s)]+)\)'
   // 9: bare nostr:naddr1...#feat or naddr1...#feat
-  r'|((?:nostr:)?naddr1[023456789acdefghjklmnpqrstuvwxyz]+(?:#[A-Za-z0-9_.\-%]+)?)'
+  r'|((?:nostr:)?naddr1[023456789acdefghjklmnpqrstuvwxyz]+(?:#[A-Za-z0-9_.\-%=:]+)?)'
   // 10: bare nostr:npub1... or nostr:nprofile1...
   r'|(nostr:(?:npub1|nprofile1)[023456789acdefghjklmnpqrstuvwxyz]+)'
   // 11: bare geo:lat,lon
@@ -314,6 +314,7 @@ class _EarthlyRichTextState extends State<EarthlyRichText> {
       37518 => Icons.public,
       37522 => Icons.visibility_outlined,
       37521 => Icons.sensors,
+      37528 => Icons.timeline,
       _ => Icons.layers_outlined,
     };
   }
@@ -323,6 +324,7 @@ class _EarthlyRichTextState extends State<EarthlyRichText> {
     return switch (decoded.kind) {
       37518 => EarthlyColors.commentGreen,
       37520 => EarthlyColors.infoCyan,
+      37528 => EarthlyColors.amber,
       _ => theme.colorScheme.primary,
     };
   }

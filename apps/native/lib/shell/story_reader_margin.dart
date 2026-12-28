@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../nostr/earthly_share.dart';
 import '../nostr/shelf_renderer.dart';
 import '../nostr/story_presentation.dart';
+import '../nostr/taxonomy.dart';
 import '../runtime/rust_bridge.dart';
 import '../src/rust/api/nostr_client.dart';
 import '../theme/earthly_theme.dart';
@@ -50,6 +51,7 @@ class StoryReaderMargin extends StatefulWidget {
     this.initialSocialCounts,
     this.onToggleReaction,
     this.onZap,
+    this.taxonomy,
     super.key,
   });
 
@@ -80,6 +82,7 @@ class StoryReaderMargin extends StatefulWidget {
   final Future<EntitySocialCountsDto?> Function(EntitySocialCountsDto? current)?
       onToggleReaction;
   final VoidCallback? onZap;
+  final EntityTaxonomy? taxonomy;
 
   @override
   State<StoryReaderMargin> createState() => _StoryReaderMarginState();
@@ -562,6 +565,15 @@ class _StoryReaderMarginState extends State<StoryReaderMargin> {
                 ),
               ],
             ),
+            if (widget.taxonomy != null &&
+                widget.taxonomy!.hasDisplayFacets) ...[
+              const SizedBox(height: 8),
+              EarthlyTaxonomyChips(
+                taxonomy: widget.taxonomy!,
+                compact: true,
+                maxItems: 10,
+              ),
+            ],
             if (widget.onToggleReaction != null ||
                 widget.onZap != null ||
                 widget.initialSocialCounts != null) ...[

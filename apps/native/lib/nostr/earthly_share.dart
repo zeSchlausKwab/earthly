@@ -7,18 +7,24 @@ import '../shell/earthly_toast.dart';
 import '../src/rust/api/nostr_client.dart';
 
 /// Builds a canonical public https://earthly.city web URL matching Web's
-/// `/map/<naddr>`, `/story/<naddr>`, and `/context/<naddr>` routes.
+/// `/map/<naddr>`, `/story/<naddr>`, `/context/<naddr>`, and `/timemap/<naddr>` routes.
 String buildEarthlyWebShareUrl({
   required int kind,
   required String naddrUri,
+  Map<String, String>? queryParameters,
 }) {
   final bare = naddrUri.trim().replaceFirst(RegExp(r'^nostr:'), '');
   final route = switch (kind) {
     37520 => 'story',
     37518 => 'context',
+    37528 => 'timemap',
     _ => 'map',
   };
-  return 'https://earthly.city/$route/$bare';
+  final base = Uri.https('earthly.city', '/$route/$bare',
+      (queryParameters != null && queryParameters.isNotEmpty)
+          ? queryParameters
+          : null);
+  return base.toString();
 }
 
 /// Encodes a Nostr addressable coordinate as both `https://earthly.city/...`
@@ -31,6 +37,7 @@ Future<void> shareEarthlyEntity({
   required String dTag,
   required List<String> relayUrls,
   required String title,
+  Map<String, String>? queryParameters,
 }) async {
   try {
     await RustBridge.ensureInitialized();
@@ -40,7 +47,11 @@ Future<void> shareEarthlyEntity({
       dTag: dTag,
       relays: relayUrls,
     );
-    final webUrl = buildEarthlyWebShareUrl(kind: kind, naddrUri: naddrUri);
+    final webUrl = buildEarthlyWebShareUrl(
+      kind: kind,
+      naddrUri: naddrUri,
+      queryParameters: queryParameters,
+    );
     final shared = await DeviceBridge.shareText(
       text: '$title\n$webUrl\n$naddrUri',
       subject: title,

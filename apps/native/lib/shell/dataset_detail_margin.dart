@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../nostr/earthly_share.dart';
 import '../nostr/shelf_renderer.dart';
+import '../nostr/taxonomy.dart';
 import '../runtime/rust_bridge.dart';
 import '../src/rust/api/nostr_client.dart';
 import '../src/rust/api/publish.dart';
@@ -44,6 +45,7 @@ class DatasetDetailMargin extends StatefulWidget {
     this.onToggleReaction,
     this.onZap,
     this.resolvingBlobs = false,
+    this.taxonomy,
     super.key,
   });
 
@@ -66,6 +68,7 @@ class DatasetDetailMargin extends StatefulWidget {
       onToggleReaction;
   final VoidCallback? onZap;
   final bool resolvingBlobs;
+  final EntityTaxonomy? taxonomy;
   final VoidCallback? onBack;
   final VoidCallback onClose;
 
@@ -389,27 +392,42 @@ class _DatasetDetailMarginState extends State<DatasetDetailMargin> {
                         ),
                       ],
                     ),
-                    if (map.hashtags.isNotEmpty || map.blobRefs.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 5,
-                        runSpacing: 4,
-                        children: [
-                          if (map.blobRefs.isNotEmpty)
-                            EarthlyBadge(
-                              label: map.blobRefs.length == 1
-                                  ? 'BLOSSOM BLOB'
-                                  : 'BLOSSOM (${map.blobRefs.length})',
-                              color: EarthlyColors.commentGreen,
-                            ),
-                          for (final t in map.hashtags.take(5))
-                            EarthlyBadge(
-                              label: '#$t',
-                              color: EarthlyColors.infoCyan,
-                            ),
-                        ],
-                      ),
-                    ],
+                    () {
+                      final resolvedTax = taxonomyFromDtoFields(
+                        labels: map.labels,
+                        hashtags: map.hashtags,
+                        wireTaxonomy: widget.taxonomy,
+                      );
+                      if (!resolvedTax.hasDisplayFacets &&
+                          map.blobRefs.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (map.blobRefs.isNotEmpty) ...[
+                              EarthlyBadge(
+                                label: map.blobRefs.length == 1
+                                    ? 'BLOSSOM BLOB'
+                                    : 'BLOSSOM (${map.blobRefs.length})',
+                                color: EarthlyColors.commentGreen,
+                              ),
+                              if (resolvedTax.hasDisplayFacets)
+                                const SizedBox(height: 5),
+                            ],
+                            if (resolvedTax.hasDisplayFacets)
+                              EarthlyTaxonomyChips(
+                                taxonomy: resolvedTax,
+                                showSnapshotBadge: true,
+                                compact: true,
+                                maxItems: 10,
+                              ),
+                          ],
+                        ),
+                      );
+                    }(),
                   ],
                 ),
               ),
