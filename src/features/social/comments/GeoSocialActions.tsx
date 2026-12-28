@@ -226,11 +226,15 @@ export function GeoSocialActions({
 					>
 						<Heart className={`${iconSize} ${userHasReacted ? 'fill-current' : ''}`} />
 						{displayedReactions === undefined ? (
-							<span role="img" aria-label="Reaction count unavailable">
-								—
-							</span>
+							!compact && counts.reactions !== undefined ? (
+								<span role="img" aria-label="Reaction count unavailable" className="tabular-nums">
+									—
+								</span>
+							) : (
+								<span className="sr-only">Reaction count unavailable</span>
+							)
 						) : displayedReactions > 0 ? (
-							<span className="text-xs font-medium">
+							<span className="text-xs font-medium tabular-nums">
 								{counts.reactions?.approximate ? '≈' : ''}
 								{formatCount(displayedReactions)}
 							</span>
@@ -260,7 +264,9 @@ export function GeoSocialActions({
 							} rounded-none px-2 text-xs`}
 						>
 							<Zap className={`${iconSize} ${userHasZapped ? 'fill-current' : ''}`} />
-							{zapCount > 0 && <span className="text-xs font-medium">{formatCount(zapCount)}</span>}
+							{zapCount > 0 && (
+								<span className="text-xs font-medium tabular-nums">{formatCount(zapCount)}</span>
+							)}
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent>
@@ -319,11 +325,19 @@ export function GeoSocialActions({
 						>
 							<MessageCircle className={iconSize} />
 							{displayedComments === undefined ? (
-								<span role="img" aria-label="Comment count unavailable">
-									—
-								</span>
+								!compact && counts.comments !== undefined ? (
+									<span role="img" aria-label="Comment count unavailable" className="tabular-nums">
+										—
+									</span>
+								) : !compact ? (
+									<span className="text-xs font-medium">Reply</span>
+								) : (
+									<span className="sr-only">Comment count unavailable</span>
+								)
 							) : displayedComments > 0 ? (
-								<span className="text-xs font-medium">{formatCount(displayedComments)}</span>
+								<span className="text-xs font-medium tabular-nums">
+									{formatCount(displayedComments)}
+								</span>
 							) : !compact ? (
 								<span className="text-xs font-medium">Reply</span>
 							) : null}
