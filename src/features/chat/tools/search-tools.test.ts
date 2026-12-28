@@ -2,19 +2,27 @@ import { describe, expect, test } from 'bun:test'
 import type { NostrEvent } from 'nostr-tools'
 import {
 	bboxFromFeatureCollection,
+	buildEntitySearchQuery,
 	compactEntity,
+	filterSearchEvents,
 	parseBboxArg,
 	parseEntityTypes,
 	parseStringList,
 } from './search-tools'
+import { buildSearchString } from '@/lib/search'
+import { TIME_MAP_KIND } from '@/lib/nostr/kinds'
+import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
+import { setHashtags, setRegions, setRoles, setTopics } from '@/lib/nostr/tags'
 
 describe('search-tools arg parsing', () => {
-	test('parseEntityTypes defaults to all five kinds', () => {
-		expect(parseEntityTypes(undefined).sort()).toEqual([37515, 37518, 37520, 37521, 37522])
+	test('parseEntityTypes defaults to all six kinds including TIME_MAP_KIND (37528)', () => {
+		expect(parseEntityTypes(undefined).sort()).toEqual([37515, 37518, 37520, 37521, 37522, 37528])
 	})
 
-	test('parseEntityTypes maps names to kinds', () => {
+	test('parseEntityTypes maps names and time-map/timemap aliases to kinds', () => {
 		expect(parseEntityTypes(['sighting', 'beacon']).sort()).toEqual([37521, 37522])
+		expect(parseEntityTypes(['time-map'])).toEqual([TIME_MAP_KIND])
+		expect(parseEntityTypes(['timemap', 'time-map'])).toEqual([TIME_MAP_KIND])
 	})
 
 	test('parseEntityTypes rejects unknown names', () => {
@@ -110,5 +118,103 @@ describe('compactEntity', () => {
 		expect(result.type).toBe('dataset')
 		expect(result.name).toBe('ds1')
 		expect(result.naddr).toStartWith('naddr1')
+		expect(result.taxonomy).toEqual({ hashtags: [], topics: [], regions: [], roles: [] })
+	})
+
+	test('shapes a kind-37528 Time Map with structured taxonomy, stepCount, and defaultLanding', () => {
+		let tags: string[][] = [['d', 'cuba-crisis-2026']]
+		tags = setTopics(tags, ['geopolitics', 'energy'])
+		tags = setRegions(tags, ['CU', 'US'])
+		tags = setHashtags(tags, ['cuba', 'caribbean'])
+		const event: NostrEvent = {
+			...base,
+			kind: TIME_MAP_KIND,
+			tags,
+			content: JSON.stringify({
+				modelVersion: MODEL_VERSION,
+				version: 1,
+				title: 'Cuba Crisis 2026',
+				summary: 'Daily progression',
+				defaultLanding: 'latest',
+				steps: [
+					{
+						id: 'd1',
+						at: '2026-12-27',
+						layers: [{ id: 'snap1', source: `37515:${'b'.repeat(64)}:snap1` }],
+						content: 'Day 1',
+					},
+				],
+			}),
+		}
+		const result = compactEntity(event)
+		expect(result.type).toBe('time-map')
+		expect(result.name).toBe('Cuba Crisis 2026')
+		expect(result.stepCount).toBe(1)
+		expect(result.defaultLanding).toBe('latest')
+		expect(result.topics).toEqual(['geopolitics', 'energy'])
+		expect(result.regions).toEqual(['CU', 'US'])
+		expect(result.hashtags).toEqual(['cuba', 'caribbean'])
+		expect(result.roles).toEqual([])
+		expect(result.taxonomy).toEqual({
+			topics: ['geopolitics', 'energy'],
+			regions: ['CU', 'US'],
+			hashtags: ['cuba', 'caribbean'],
+			roles: [],
+		})
+	})
+})
+
+describe('hybrid taxonomy query serialization & snapshot filtering', () => {
+	test('buildEntitySearchQuery maps topics and regions to namespaced NIP-32 labels and normalizes hashtags', () => {
+		const query = buildEntitySearchQuery(
+			{
+				labels: ['natural'],
+				topics: ['Geopolitics', 'energy'],
+				regions: ['cu', 'US'],
+				hashtags: ['#Energy Grid', 'cuba'],
+			},
+			{ text: 'caribbean' },
+		)
+		expect(query.labels).toEqual([
+			'natural',
+			'earthly:topic/geopolitics',
+			'earthly:topic/energy',
+			'ISO-3166-1/CU',
+			'ISO-3166-1/US',
+		])
+		expect(query.hashtags).toEqual(['energy-grid', 'cuba'])
+		const serialized = buildSearchString(query)
+		expect(serialized).toContain('label:earthly:topic/geopolitics')
+		expect(serialized).toContain('label:ISO-3166-1/CU')
+		expect(serialized).toContain('tag:energy-grid')
+	})
+
+	test('buildEntitySearchQuery rejects invalid topics and invalid region codes', () => {
+		expect(() => buildEntitySearchQuery({ topics: ['bogus'] })).toThrow(/Valid earthly:topic values/)
+		expect(() => buildEntitySearchQuery({ regions: ['CUBA'] })).toThrow(/ISO-3166-1 alpha-2/)
+	})
+
+	test('filterSearchEvents hides earthly:role/snapshot maps by default and includes them when includeSnapshots=true', () => {
+		const base = {
+			pubkey: 'b'.repeat(64),
+			created_at: 1780000000,
+			sig: '',
+			kind: 37515,
+			content: '{}',
+		}
+		const normalMap: NostrEvent = { ...base, id: '1'.repeat(64), tags: [['d', 'normal']] }
+		const snapshotMap: NostrEvent = {
+			...base,
+			id: '2'.repeat(64),
+			tags: setRoles([['d', 'snap-1']], ['snapshot']),
+		}
+
+		const defaultFiltered = filterSearchEvents([normalMap, snapshotMap], false)
+		expect(defaultFiltered.events.map((e) => e.id)).toEqual([normalMap.id])
+		expect(defaultFiltered.filteredSnapshotCount).toBe(1)
+
+		const included = filterSearchEvents([normalMap, snapshotMap], true)
+		expect(included.events.map((e) => e.id)).toEqual([normalMap.id, snapshotMap.id])
+		expect(included.filteredSnapshotCount).toBe(0)
 	})
 })

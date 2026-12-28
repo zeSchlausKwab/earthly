@@ -10,9 +10,18 @@ import {
 	extractReferencedCoordinates,
 	setAddressReferenceTags,
 } from '@/lib/nostr/references'
+import { extractTaxonomy } from '@/lib/nostr/tags'
 import { noteSessionPublish } from '@/lib/nostr/sessionPublishes'
 import { reconcilePublishedDatasetIdentity } from '@/features/geo-editor/publicationIdentity'
 import { useEditorStore } from '@/features/geo-editor/store'
+import {
+	applyTaxonomyToFactory,
+	extractTaxonomyFromCollection,
+	mergeTaxonomies,
+	publicTaxonomyWarning,
+	stripTaxonomyFromCollection,
+	type NormalizedTaxonomy,
+} from '@/features/chat/tools/taxonomy'
 import type {
 	DatasetPublicationSnapshot,
 	DatasetPublicationMode,
@@ -107,6 +116,14 @@ export function capturedDatasetReferenceCoordinates(
 	return coordinates
 }
 
+export interface TimeMapSnapshotInheritance {
+	/** Parent Time Map coordinate (`37528:<pubkey>:<d>`). */
+	coordinate: string
+	topics?: readonly string[]
+	regions?: readonly string[]
+	hashtags?: readonly string[]
+}
+
 /** Publish the immutable payload captured at gate creation, never live editor state. */
 export async function publishCapturedPublicDataset(
 	captured: DatasetPublicationSnapshot,
@@ -114,6 +131,12 @@ export async function publishCapturedPublicDataset(
 	options: PublishCommitOptions & {
 		onSigned?: (event: NostrEvent) => void
 		onDelivery?: (event: NostrEvent, responses: ReadonlyArray<{ ok: boolean; from: string; message?: string }>) => void
+		/** Optional explicit taxonomy override (otherwise read from collection properties / base event). */
+		taxonomy?: Partial<NormalizedTaxonomy>
+		/** Optional Time Map parent to inherit topics/regions/hashtags and emit snapshot role + a-tag. */
+		snapshotOfTimeMap?: TimeMapSnapshotInheritance
+		/** Optional custom publish transport (for testing). */
+		publishEvent?: typeof publish
 	} = {},
 ): Promise<PublishedDatasetReference> {
 	validate()
@@ -132,19 +155,50 @@ export async function publishCapturedPublicDataset(
 	const base = captured.baseEvent
 	const mode = capturedDatasetPublicationMode(captured, signerPubkey)
 	const referencedCoordinates = capturedDatasetReferenceCoordinates(captured, mode)
+	if (
+		options.snapshotOfTimeMap?.coordinate &&
+		!referencedCoordinates.includes(options.snapshotOfTimeMap.coordinate)
+	) {
+		referencedCoordinates.push(options.snapshotOfTimeMap.coordinate)
+	}
+
+	const draftTaxonomy = extractTaxonomyFromCollection(captured.featureCollection)
+	const baseTaxonomy = mode === 'update' && base ? extractTaxonomy(base) : null
+	const baseNormalized: NormalizedTaxonomy = {
+		topics: baseTaxonomy?.topics ?? [],
+		regions: baseTaxonomy?.regions ?? [],
+		hashtags: baseTaxonomy?.hashtags ?? [],
+	}
+	const explicitOrDraft: NormalizedTaxonomy = {
+		topics: options.taxonomy?.topics ?? draftTaxonomy?.topics ?? baseNormalized.topics,
+		regions: options.taxonomy?.regions ?? draftTaxonomy?.regions ?? baseNormalized.regions,
+		hashtags: options.taxonomy?.hashtags ?? draftTaxonomy?.hashtags ?? baseNormalized.hashtags,
+	}
+	const roles = [...new Set([
+		...(baseTaxonomy?.roles ?? []),
+		...(options.snapshotOfTimeMap ? ['snapshot'] : []),
+	])]
+	const labels = [...(baseTaxonomy?.categories ?? [])]
+	const resolvedTaxonomy = options.snapshotOfTimeMap
+		? mergeTaxonomies(
+				{
+					topics: [...(options.snapshotOfTimeMap.topics ?? [])],
+					regions: [...(options.snapshotOfTimeMap.regions ?? [])],
+					hashtags: [...(options.snapshotOfTimeMap.hashtags ?? [])],
+				},
+				explicitOrDraft,
+				[...labels, ...roles],
+			)
+		: mergeTaxonomies(explicitOrDraft, {}, [...labels, ...roles])
+
+	const wireCollection = stripTaxonomyFromCollection(captured.featureCollection)
 
 	let factory =
 		mode === 'update' && base
 			? GeoDatasetFactory.update(
 					base as Parameters<typeof GeoDatasetFactory.update>[0],
-					captured.featureCollection,
+					wireCollection,
 				)
-					.hashtags(
-						base.tags
-							.filter((tag) => tag[0] === 't')
-							.map((tag) => tag[1])
-							.filter(Boolean) as string[],
-					)
 					.collectionReferences(
 						base.tags
 							.filter((tag) => tag[0] === 'collection')
@@ -157,13 +211,19 @@ export async function publishCapturedPublicDataset(
 							.map((tag) => tag[1])
 							.filter(Boolean) as string[],
 					)
-			: GeoDatasetFactory.create(captured.featureCollection)
+			: GeoDatasetFactory.create(wireCollection)
 
-	factory = factory
+	factory = applyTaxonomyToFactory(factory, {
+		labels,
+		topics: resolvedTaxonomy.topics,
+		regions: resolvedTaxonomy.regions,
+		roles,
+		hashtags: resolvedTaxonomy.hashtags,
+	})
 		.contextReferences(captured.contextReferences)
 		.blobReferences(captured.blobReferences)
 		.modifyPublicTags(setAddressReferenceTags(referencedCoordinates))
-	factory = applyBlobStrategy(factory, captured.featureCollection, captured.blobReferences)
+	factory = applyBlobStrategy(factory, wireCollection, captured.blobReferences)
 
 	const signed = await factory.sign({
 		getPublicKey: () => signer.getPublicKey(),
@@ -179,7 +239,7 @@ export async function publishCapturedPublicDataset(
 	validate()
 	if (accounts.active !== account || signed.pubkey !== signerPubkey)
 		throw new Error('The signing account changed. Reopen the Map and try again.')
-	const responses = await publish(signed, {
+	const responses = await (options.publishEvent ?? publish)(signed, {
 		routing: 'outbox',
 		signal: options.signal,
 		beforeCommit: () => { validate(); options.beforeCommit?.() },
@@ -203,6 +263,7 @@ export async function publishCapturedPublicDataset(
 			sourceDataset: captured.sourceDataset,
 		})
 	}
+	const taxonomyWarning = publicTaxonomyWarning(resolvedTaxonomy)
 	return {
 		mode,
 		datasetCoordinate: coordinate,
@@ -210,5 +271,12 @@ export async function publishCapturedPublicDataset(
 		featureIds: captured.featureIds,
 		addressChanged: captured.binding.baseCoordinate !== coordinate,
 		eventId: signed.id,
+		taxonomy: {
+			topics: resolvedTaxonomy.topics,
+			regions: resolvedTaxonomy.regions,
+			hashtags: resolvedTaxonomy.hashtags,
+			roles,
+		},
+		...(taxonomyWarning ? { taxonomyWarning } : {}),
 	}
 }

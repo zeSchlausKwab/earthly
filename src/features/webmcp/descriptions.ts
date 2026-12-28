@@ -5,6 +5,7 @@ import {
 	BROWSER_EXTERNAL_TOOLS,
 	BROWSER_MARKUP_TOOLS,
 	BROWSER_SYMBOL_TOOLS,
+	BROWSER_TIME_MAP_TOOLS,
 } from './catalog'
 
 const toolNames = [
@@ -13,6 +14,7 @@ const toolNames = [
 	...BROWSER_SYMBOL_TOOLS,
 	...BROWSER_EXTERNAL_TOOLS,
 	...BROWSER_ENTITY_TOOLS,
+	...BROWSER_TIME_MAP_TOOLS,
 	'create_map_draft',
 	'open_map_draft',
 	'edit_entity',

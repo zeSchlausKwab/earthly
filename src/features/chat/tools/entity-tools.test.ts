@@ -3,7 +3,8 @@ import { finalizeEvent, generateSecretKey, nip19 } from 'nostr-tools'
 import type { NostrEvent } from 'nostr-tools'
 import { type Observable, Subject, of, throwError } from 'rxjs'
 import { eventStore, pool } from '@/lib/nostr'
-import { ARTICLE_KIND, GEO_EVENT_KIND } from '@/lib/nostr/kinds'
+import { ARTICLE_KIND, GEO_EVENT_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
+import { TimeMapFactory } from '@/lib/nostr/time-map'
 import { MAP_CALLOUTS_PROPERTY } from '@/lib/geo/callouts'
 import { fetchLatestByCoordinate, parseEntityReference } from './entity-tools'
 import { dispatch } from './registry'
@@ -447,6 +448,90 @@ describe('read_entity Story presentation inventory', () => {
 			presentationTruncated: true,
 			mapAuthoring: { presentationStatus: 'unsupported' },
 			editHint: expect.stringContaining('read_story_draft'),
+		})
+	})
+})
+
+describe('read_entity Time Map (kind 37528) & taxonomy parity', () => {
+	it('reads a kind-37528 Time Map with metadata, taxonomy, defaultLanding, baseLayers, and chronological steps', async () => {
+		const secret = generateSecretKey()
+		const pubkey = finalizeEvent({ kind: 1, created_at: 1, tags: [], content: '' }, secret).pubkey
+		const baseLayerCoord = `${GEO_EVENT_KIND}:${pubkey}:base-grid` as const
+		const snap1Coord = `${GEO_EVENT_KIND}:${pubkey}:snap-1` as const
+		const snap2Coord = `${GEO_EVENT_KIND}:${pubkey}:snap-2` as const
+		const longNarrative = `Briefing ${'details '.repeat(120)}`
+
+		const timeMapEvent = await TimeMapFactory.create({
+			title: 'Cuba Crisis 2026',
+			summary: 'Chronological series',
+			defaultLanding: 'latest',
+			baseLayers: [{ id: 'grid', source: baseLayerCoord, visible: true, opacityMultiplier: 1 }],
+			steps: [
+				{
+					id: 'day-14',
+					at: '2026-12-27',
+					label: 'Day 14 · Standoff',
+					layers: [{ id: 'snap-2', source: snap2Coord, visible: true, opacityMultiplier: 1 }],
+					content: longNarrative,
+				},
+				{
+					id: 'day-01',
+					at: '2026-01-03',
+					end: '2026-01-05',
+					label: 'Caracas Prelude',
+					layers: [{ id: 'snap-1', source: snap1Coord, visible: true, opacityMultiplier: 1 }],
+					content: 'Opening movements.',
+				},
+			],
+		})
+			.dTag('cuba-crisis-2026')
+			.slug('cuba-crisis-2026')
+			.topics(['geopolitics', 'energy'])
+			.regions(['CU', 'US'])
+			.hashtags(['cuba', 'caribbean'])
+			.sign((tpl) => finalizeEvent(tpl, secret))
+
+		eventStore.add(timeMapEvent)
+		addedEventIds.push(timeMapEvent.id)
+
+		const result = (await dispatch('read_entity', {
+			reference: `${TIME_MAP_KIND}:${pubkey}:cuba-crisis-2026`,
+		})) as Record<string, unknown>
+
+		expect(result).toMatchObject({
+			ok: true,
+			type: 'time-map',
+			title: 'Cuba Crisis 2026',
+			summary: 'Chronological series',
+			slug: 'cuba-crisis-2026',
+			defaultLanding: 'latest',
+			stepCount: 2,
+			topics: ['geopolitics', 'energy'],
+			regions: ['CU', 'US'],
+			hashtags: ['cuba', 'caribbean'],
+			roles: [],
+			taxonomy: {
+				topics: ['geopolitics', 'energy'],
+				regions: ['CU', 'US'],
+				hashtags: ['cuba', 'caribbean'],
+				roles: [],
+			},
+			baseLayers: [{ id: 'grid', source: baseLayerCoord }],
+			readHint: expect.stringContaining('read_time_map'),
+		})
+		const steps = result.steps as Array<Record<string, unknown>>
+		expect(steps.map((s) => s.id)).toEqual(['day-01', 'day-14'])
+		expect(steps[0]).toMatchObject({
+			id: 'day-01',
+			at: '2026-01-03',
+			end: '2026-01-05',
+			label: 'Caracas Prelude',
+			content: 'Opening movements.',
+		})
+		expect(steps[1]).toMatchObject({
+			id: 'day-14',
+			at: '2026-12-27',
+			contentTruncated: true,
 		})
 	})
 })

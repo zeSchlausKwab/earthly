@@ -54,6 +54,14 @@ export interface PublishedDatasetReference {
 	/** New datasets and copies receive a new address, so existing prose must be retried. */
 	addressChanged: boolean
 	eventId: string
+	taxonomy?: {
+		topics: string[]
+		regions: string[]
+		hashtags: string[]
+		roles: string[]
+	}
+	/** Non-blocking notice when a public dataset has zero topics and zero hashtags. */
+	taxonomyWarning?: string
 }
 
 export type ReferencePublishDecision =

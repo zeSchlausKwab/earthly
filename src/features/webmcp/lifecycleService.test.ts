@@ -3,8 +3,16 @@ import Ajv from 'ajv'
 import { finalizeEvent, getPublicKey, type NostrEvent } from 'nostr-tools'
 import { eventStore, pool } from '@/lib/nostr'
 import { of } from 'rxjs'
-import { GEO_EVENT_KIND, ARTICLE_KIND, MAP_CONTEXT_KIND } from '@/lib/nostr/kinds'
+import {
+	GEO_EVENT_KIND,
+	ARTICLE_KIND,
+	MAP_CONTEXT_KIND,
+	TIME_MAP_KIND,
+} from '@/lib/nostr/kinds'
 import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
+import { setHashtags, setRegions, setTopics } from '@/lib/nostr/tags'
+import { TimeMapFactory } from '@/lib/nostr/time-map'
+import { readDraftTaxonomy, readMapMetaTaxonomy } from '@/features/chat/tools/taxonomy'
 import { registerDocumentDraftForm } from '@/features/chat/tools/documentDraftForms'
 import { getCurrentPubkey, setCurrentPubkey } from '@/lib/wallet/currentUser'
 import { registry, type ToolEntry } from '@/features/chat/tools/registry'
@@ -310,7 +318,7 @@ test('public search is headless, bounded and never changes its shared schema', a
 	})
 	tools = createTools()
 	expect((await call('search_entities', { query: 'Vienna' })).ok).toBe(true)
-	expect(received).toMatchObject({ entityTypes: ['dataset', 'story', 'group'], limit: 20 })
+	expect(received).toMatchObject({ entityTypes: ['dataset', 'story', 'group', 'time-map'], limit: 20 })
 	expect(JSON.stringify(registry.get('search_entities')!.schema)).toBe(originalSchema)
 	expect(await call('query_entities_in_area', {})).toMatchObject({
 		ok: false,
@@ -944,4 +952,91 @@ test('read cancellation/account changes and registry replacement cannot grant st
 		false,
 	)
 	expect(useEditorStore.getState().workspaces).toEqual({})
+})
+
+test('earthly_read_entity reads kind-37528 Time Maps with taxonomy and edit_entity seeds taxonomy onto Map/Story/Atlas drafts', async () => {
+	const baseMapCoord = `${GEO_EVENT_KIND}:${owner}:base` as const
+	const timeMapEvent = await TimeMapFactory.create({
+		title: 'Cuba 2026',
+		defaultLanding: 'latest',
+		steps: [
+			{
+				id: 'day-1',
+				at: '2026-12-27',
+				layers: [{ id: 'snap-1', source: baseMapCoord, visible: true, opacityMultiplier: 1 }],
+				content: 'Initial day.',
+			},
+		],
+	})
+		.dTag('cuba-2026')
+		.topics(['geopolitics', 'energy'])
+		.regions(['CU'])
+		.hashtags(['cuba'])
+		.sign((tpl) => finalizeEvent(tpl, secret))
+	eventStore.add(timeMapEvent)
+
+	const tmRef = `${TIME_MAP_KIND}:${owner}:cuba-2026`
+	const tmRead = await call('read_entity', { reference: tmRef })
+	expect(tmRead).toMatchObject({
+		ok: true,
+		type: 'time-map',
+		title: 'Cuba 2026',
+		stepCount: 1,
+		topics: ['geopolitics', 'energy'],
+		regions: ['CU'],
+		hashtags: ['cuba'],
+		sourceRevisionId: timeMapEvent.id,
+	})
+	expect(
+		await call('edit_entity', { reference: tmRef, revisionId: timeMapEvent.id, intent: 'edit' }),
+	).toMatchObject({ ok: false, code: 'unsupported_reference' })
+
+	// Editing a tagged Map seeds customProperties['earthly:taxonomy']
+	let mapTags: string[][] = []
+	mapTags = setTopics(mapTags, ['maritime'])
+	mapTags = setRegions(mapTags, ['CU'])
+	mapTags = setHashtags(mapTags, ['caribbean'])
+	const taggedMap = mapFixture(mapTags)
+	const mapRead = await call('read_entity', { reference: taggedMap.reference })
+	expect(mapRead.taxonomy).toEqual({
+		topics: ['maritime'],
+		regions: ['CU'],
+		hashtags: ['caribbean'],
+		roles: [],
+	})
+	const editedMap = await call('edit_entity', {
+		reference: taggedMap.reference,
+		revisionId: taggedMap.event.id,
+		intent: 'edit',
+	})
+	expect(editedMap.ok).toBe(true)
+	const draft = useEditorStore.getState().geoEditDrafts[editedMap.draftId]!
+	expect(readMapMetaTaxonomy(draft.collectionMeta.customProperties)).toEqual({
+		topics: ['maritime'],
+		regions: ['CU'],
+		hashtags: ['caribbean'],
+	})
+
+	// Editing a tagged Story seeds scoped Story taxonomy
+	let storyTags: string[][] = []
+	storyTags = setTopics(storyTags, ['history'])
+	storyTags = setRegions(storyTags, ['DE'])
+	storyTags = setHashtags(storyTags, ['westphalia'])
+	const taggedStory = fixture(
+		ARTICLE_KIND,
+		{ title: 'Tagged Story', content: 'Body text.' },
+		storyTags,
+	)
+	await call('read_entity', { reference: taggedStory.reference })
+	const editedStory = await call('edit_entity', {
+		reference: taggedStory.reference,
+		revisionId: taggedStory.event.id,
+		intent: 'edit',
+	})
+	expect(editedStory.ok).toBe(true)
+	expect(readDraftTaxonomy('story', editedStory.draftKey, owner)).toEqual({
+		topics: ['history'],
+		regions: ['DE'],
+		hashtags: ['westphalia'],
+	})
 })

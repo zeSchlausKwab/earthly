@@ -2,6 +2,7 @@
 import type { ToolEntry } from './registry'
 import type { Tool, ToolJsonSchema } from './types'
 import { storyPresentationSchema } from './story-presentation'
+import { EARTHLY_TOPIC_VOCAB_TEXT, TAXONOMY_AUTHORING_SCHEMA_PROPERTIES } from './taxonomy'
 
 export const atlasPresentationSchema: ToolJsonSchema = structuredClone(storyPresentationSchema)
 atlasPresentationSchema.description =
@@ -37,8 +38,7 @@ export const writeAtlasDraftSchema: Tool = {
 	type: 'function',
 	function: {
 		name: 'write_atlas_draft',
-		description:
-			'Create a distinct local Atlas or edit a permitted draft. Name and description, curated Map/Story references, cover and default presentation are editable; omitted fields preserve existing content, governance and schema. References must already be readable local drafts or attached published sources. This never publishes or automatically publishes a reference. Changes use the same review and Undo policy as Map/Story tools.',
+		description: `Create a distinct local Atlas or edit a permitted draft. Name and description, curated Map/Story references, cover, hybrid taxonomy (topics from ${EARTHLY_TOPIC_VOCAB_TEXT}, ISO-3166-1 regions, normalized #t hashtags), and default presentation are editable; omitted fields preserve existing content, governance and schema. References must already be readable local drafts or attached published sources. This never publishes or automatically publishes a reference. Changes use the same review and Undo policy as Map/Story tools.`,
 		parameters: {
 			type: 'object',
 			properties: {
@@ -74,6 +74,7 @@ export const writeAtlasDraftSchema: Tool = {
 					description: 'Optional cover-image URL; empty removes it.',
 				},
 				presentation: atlasPresentationSchema,
+				...TAXONOMY_AUTHORING_SCHEMA_PROPERTIES,
 			},
 			required: [],
 		},

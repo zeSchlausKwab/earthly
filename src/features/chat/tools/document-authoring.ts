@@ -25,9 +25,24 @@ import {
 import { listAllStoryDrafts } from '@/lib/nostr/story/draft'
 import { prepareStoryMapAuthoring, describeStoryMapContent } from './story-presentation'
 import { flushAllDocumentDraftForms, flushDocumentDraftForm } from './documentDraftForms'
+import {
+	clearDraftTaxonomy,
+	hasAnyTaxonomy,
+	normalizeTaxonomyInput,
+	readDraftTaxonomy,
+	writeDraftTaxonomy,
+	type NormalizedTaxonomy,
+} from './taxonomy'
 
 export type AuthoringDocumentKind = 'story' | 'atlas'
-export type AuthoringDocumentDraft = StoryDraft | GroupEditorDraft
+export type AuthoringDocumentTaxonomyFields = {
+	topics?: string[]
+	regions?: string[]
+	hashtags?: string[]
+}
+export type StoryDocumentDraft = StoryDraft & AuthoringDocumentTaxonomyFields
+export type AtlasDocumentDraft = GroupEditorDraft & AuthoringDocumentTaxonomyFields
+export type AuthoringDocumentDraft = StoryDocumentDraft | AtlasDocumentDraft
 export interface DocumentAuthoringTarget {
 	draftKey: string
 	created: boolean
@@ -108,10 +123,53 @@ function assertActive(context: DocumentAuthoringContext): void {
 	context.assertBeforeCommit()
 }
 
+function attachDraftTaxonomy<T extends StoryDraft | GroupEditorDraft>(
+	draft: T | null,
+	taxonomy: NormalizedTaxonomy | null,
+): (T & AuthoringDocumentTaxonomyFields) | null {
+	if (!draft) return null
+	if (!taxonomy || !hasAnyTaxonomy(taxonomy)) return draft
+	return {
+		...draft,
+		...(taxonomy.topics.length > 0 ? { topics: taxonomy.topics } : {}),
+		...(taxonomy.regions.length > 0 ? { regions: taxonomy.regions } : {}),
+		...(taxonomy.hashtags.length > 0 ? { hashtags: taxonomy.hashtags } : {}),
+	}
+}
+
+export function extractDocumentDraftTaxonomy(
+	draft: AuthoringDocumentDraft | null | undefined,
+): NormalizedTaxonomy {
+	return {
+		topics: Array.isArray(draft?.topics) ? [...draft.topics] : [],
+		regions: Array.isArray(draft?.regions) ? [...draft.regions] : [],
+		hashtags: Array.isArray(draft?.hashtags) ? [...draft.hashtags] : [],
+	}
+}
+
+function stripDocumentDraftTaxonomy<T extends AuthoringDocumentDraft>(
+	draft: T,
+): Omit<T, 'topics' | 'regions' | 'hashtags'> {
+	const { topics: _topics, regions: _regions, hashtags: _hashtags, ...rest } = draft
+	return rest
+}
+
+/** Read a Story or Atlas draft combined with its scoped sidecar taxonomy (when present). */
+export function readDraftWithTaxonomy(
+	kind: AuthoringDocumentKind,
+	draftKey: string,
+	pubkey: string | null,
+): AuthoringDocumentDraft | null {
+	const base =
+		kind === 'story'
+			? readStoryDraft(draftKey, pubkey)
+			: readGroupEditorDraft(draftKey, pubkey)
+	if (!base) return null
+	return attachDraftTaxonomy(base, readDraftTaxonomy(kind, draftKey, pubkey))
+}
+
 function readDraft(kind: AuthoringDocumentKind, draftKey: string, pubkey: string | null) {
-	return kind === 'story'
-		? readStoryDraft(draftKey, pubkey)
-		: readGroupEditorDraft(draftKey, pubkey)
+	return readDraftWithTaxonomy(kind, draftKey, pubkey)
 }
 
 export async function readDocumentDraft(
@@ -130,7 +188,8 @@ export async function readDocumentDraft(
 		exists: Boolean(draft),
 		draftKey: target.draftKey,
 		source: draft ? 'local' : 'empty',
-		draft: draft && kind === 'story' ? describeStoryDraft(draft as StoryDraft) : draft,
+		taxonomy: extractDocumentDraftTaxonomy(draft),
+		draft: draft && kind === 'story' ? describeStoryDraft(draft as StoryDocumentDraft) : draft,
 		...(context.listSources ? { sources: context.listSources() } : {}),
 	}
 }
@@ -261,8 +320,8 @@ export function assertDocumentReferenceScope(
 
 export function prepareStoryDocument(
 	args: Record<string, unknown>,
-	before: StoryDraft | null,
-): StoryDraft {
+	before: StoryDocumentDraft | null,
+): StoryDocumentDraft {
 	assertKeys(args, [
 		...targetKeys,
 		'storyReference',
@@ -272,6 +331,9 @@ export function prepareStoryDocument(
 		'markdown',
 		'image',
 		'presentation',
+		'topics',
+		'regions',
+		'hashtags',
 	])
 	if (
 		args.summary !== undefined &&
@@ -300,13 +362,18 @@ export function prepareStoryDocument(
 		presentation: Object.hasOwn(args, 'presentation') ? args.presentation : before?.presentation,
 		replacePresentation: Object.hasOwn(args, 'presentation'),
 	})
-	return { ...before, title, summary, image, ...mapContent, updatedAt: Date.now() }
+	const taxonomyInput = normalizeTaxonomyInput(args, before ? extractDocumentDraftTaxonomy(before) : null)
+	const baseCore = before ? stripDocumentDraftTaxonomy(before) : undefined
+	return attachDraftTaxonomy(
+		{ ...baseCore, title, summary, image, ...mapContent, updatedAt: Date.now() },
+		taxonomyInput.taxonomy,
+	)!
 }
 
 export function prepareAtlasDocument(
 	args: Record<string, unknown>,
-	before: GroupEditorDraft | null,
-): GroupEditorDraft {
+	before: AtlasDocumentDraft | null,
+): AtlasDocumentDraft {
 	assertKeys(args, [
 		...targetKeys,
 		'name',
@@ -314,24 +381,29 @@ export function prepareAtlasDocument(
 		'curatedReferences',
 		'image',
 		'presentation',
+		'topics',
+		'regions',
+		'hashtags',
 	])
 	const name = Object.hasOwn(args, 'name')
 		? boundedText(args.name, 'name', 300, true).trim()
 		: before?.name
 	if (!name?.trim()) throw new Error('A new Atlas needs a name.')
-	const base: GroupEditorDraftSnapshot = before ?? {
-		name: '',
-		description: '',
-		curatedReferences: [],
-		image: '',
-		governance: 'closed',
-		schemaMode: 'builder',
-		allowedGeometryTypes: [],
-		rows: [],
-		advancedJson: '{}',
-		sampleJson: '{}',
-	}
-	const after = {
+	const base: GroupEditorDraftSnapshot = before
+		? stripDocumentDraftTaxonomy(before)
+		: {
+				name: '',
+				description: '',
+				curatedReferences: [],
+				image: '',
+				governance: 'closed',
+				schemaMode: 'builder',
+				allowedGeometryTypes: [],
+				rows: [],
+				advancedJson: '{}',
+				sampleJson: '{}',
+			}
+	const after: GroupEditorDraft = {
 		...base,
 		name,
 		description: Object.hasOwn(args, 'description')
@@ -374,10 +446,11 @@ export function prepareAtlasDocument(
 			if (authorizePresentationLayer(layer, authorization).status !== 'authorized')
 				throw new Error(`Atlas layer '${layer.id}' must reference a Map in curatedReferences.`)
 	}
-	return after
+	const taxonomyInput = normalizeTaxonomyInput(args, before ? extractDocumentDraftTaxonomy(before) : null)
+	return attachDraftTaxonomy(after, taxonomyInput.taxonomy)!
 }
 
-function describeStoryDraft(draft: StoryDraft) {
+function describeStoryDraft(draft: StoryDocumentDraft) {
 	return {
 		...draft,
 		markdown: draft.content ?? '',
@@ -418,7 +491,8 @@ export async function writeDocumentDraft(
 			status: 'unchanged',
 			draftKey: target.draftKey,
 			mode: 'edit',
-			draft: kind === 'story' ? describeStoryDraft(before as StoryDraft) : before,
+			taxonomy: extractDocumentDraftTaxonomy(before),
+			draft: kind === 'story' ? describeStoryDraft(before as StoryDocumentDraft) : before,
 			note: 'The local draft already has these values. No content changed.',
 		}
 	}
@@ -473,8 +547,12 @@ export async function commitPreparedDocumentChange(
 	if (documentDraftRevision(readDraft(kind, draftKey, context.ownerPubkey)) !== revision)
 		throw new Error('The document changed while the AI was working. Nothing was overwritten.')
 	checkReferences()
-	if (kind === 'story') writeStoryDraft(draftKey, after as StoryDraft, context.ownerPubkey)
-	else writeGroupEditorDraft(draftKey, after as GroupEditorDraft, context.ownerPubkey)
+	const coreAfter = stripDocumentDraftTaxonomy(after)
+	const afterTaxonomy = extractDocumentDraftTaxonomy(after)
+	const beforeTaxonomy = before ? extractDocumentDraftTaxonomy(before) : null
+	if (kind === 'story') writeStoryDraft(draftKey, coreAfter as StoryDraft, context.ownerPubkey)
+	else writeGroupEditorDraft(draftKey, coreAfter as GroupEditorDraft, context.ownerPubkey)
+	writeDraftTaxonomy(kind, draftKey, afterTaxonomy, context.ownerPubkey)
 	const saved = readDraft(kind, draftKey, context.ownerPubkey)
 	if (!saved || documentDraftRevision(saved) !== documentDraftRevision(after))
 		throw new Error('The local draft could not be saved. Check browser storage and try again.')
@@ -490,15 +568,28 @@ export async function commitPreparedDocumentChange(
 			return false
 		if (kind === 'story') {
 			if (before)
-				writeStoryDraft(draftKey, before as StoryDraft, context.ownerPubkey, {
-					preservePublication: false,
-				})
+				writeStoryDraft(
+					draftKey,
+					stripDocumentDraftTaxonomy(before) as StoryDraft,
+					context.ownerPubkey,
+					{
+						preservePublication: false,
+					},
+				)
 			else clearStoryDraft(draftKey, context.ownerPubkey)
 		} else if (before)
-			writeGroupEditorDraft(draftKey, before as GroupEditorDraft, context.ownerPubkey, {
-				preserveSourceRevision: false,
-			})
+			writeGroupEditorDraft(
+				draftKey,
+				stripDocumentDraftTaxonomy(before) as GroupEditorDraft,
+				context.ownerPubkey,
+				{
+					preserveSourceRevision: false,
+				},
+			)
 		else clearGroupEditorDraft(draftKey, context.ownerPubkey)
+		if (beforeTaxonomy && hasAnyTaxonomy(beforeTaxonomy))
+			writeDraftTaxonomy(kind, draftKey, beforeTaxonomy, context.ownerPubkey)
+		else clearDraftTaxonomy(kind, draftKey, context.ownerPubkey)
 		return documentDraftRevision(readDraft(kind, draftKey, context.ownerPubkey)) === revision
 	}
 	try {
@@ -510,7 +601,8 @@ export async function commitPreparedDocumentChange(
 		ok: true,
 		draftKey,
 		mode: change.created ? 'create' : 'edit',
-		draft: kind === 'story' ? describeStoryDraft(saved as StoryDraft) : saved,
+		taxonomy: extractDocumentDraftTaxonomy(saved),
+		draft: kind === 'story' ? describeStoryDraft(saved as StoryDocumentDraft) : saved,
 		note: 'Saved a local draft. Publishing remains an explicit user action.',
 	}
 }

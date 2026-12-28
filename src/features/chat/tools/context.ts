@@ -21,6 +21,7 @@ import { BLOSSOM_UPLOAD_THRESHOLD_BYTES } from '@/features/geo-editor/constants'
 import { getFeatureCallouts, type MapCallout } from '@/lib/geo/callouts'
 import { serializedFeatureCollectionBytes } from '@/lib/geo/serializedSize'
 import { STORY_PRESENTATION_PROMPT_HINT } from './story-presentation'
+import { EARTHLY_TAXONOMY_PROPERTY, readMapMetaTaxonomy } from './taxonomy'
 
 export const mapSnapshotCache = new Map<string, CachedMapSnapshot>()
 
@@ -212,6 +213,7 @@ export function getMapContextSnapshot() {
 		name: store.collectionMeta.name,
 		description: store.collectionMeta.description,
 		color: store.collectionMeta.color,
+		taxonomy: readMapMetaTaxonomy(store.collectionMeta.customProperties),
 		customProperties: store.collectionMeta.customProperties,
 	}
 	const activeDataset = store.activeDataset
@@ -303,6 +305,7 @@ export function getMapContextSnapshotForTarget(
 			name: draft?.collectionMeta.name ?? '',
 			description: draft?.collectionMeta.description ?? '',
 			color: draft?.collectionMeta.color ?? '',
+			taxonomy: readMapMetaTaxonomy(draft?.collectionMeta.customProperties),
 			customProperties: draft?.collectionMeta.customProperties ?? {},
 		},
 		activeDataset:
@@ -389,6 +392,9 @@ function compactDatasetMetadataForTool(
 	for (const [key, value] of Object.entries(metadata.customProperties)) {
 		if (key.startsWith(GEO_CATALOG_SOURCE_MANIFEST_PREFIX)) {
 			geoCatalogSnapshotIds.push(key.slice(GEO_CATALOG_SOURCE_MANIFEST_PREFIX.length))
+			continue
+		}
+		if (key === EARTHLY_TAXONOMY_PROPERTY) {
 			continue
 		}
 		customProperties[key] = value

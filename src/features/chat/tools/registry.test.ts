@@ -832,6 +832,45 @@ describe('set_dataset_metadata host-builtin + get_editor_state datasetMetadata (
 		expect(meta.customProperties).toEqual({ source: 'osm', n: 3 })
 	})
 
+	it('set_dataset_metadata validates and persists topics, regions, and hashtags and surfaces them in get_editor_state', async () => {
+		setSafetyLevelProvider(() => 3)
+		useEditorStore.getState().setEditor(createHeadlessEditor())
+		useEditorStore.setState({
+			collectionMeta: { name: 'Cuba Grid', description: '', color: '#1d4ed8', customProperties: {} },
+			activeGeoEditDraftId: null,
+		})
+
+		const tagged = (await dispatch('set_dataset_metadata', {
+			topics: ['Energy', 'geopolitics'],
+			regions: ['cu'],
+			hashtags: ['#Power Grid', 'energy'],
+		})) as { ok: boolean; taxonomy: { topics: string[]; regions: string[]; hashtags: string[] } }
+		expect(tagged.ok).toBe(true)
+		expect(tagged.taxonomy).toEqual({
+			topics: ['energy', 'geopolitics'],
+			regions: ['CU'],
+			hashtags: ['power-grid'],
+		})
+
+		const compact = (await dispatch('get_editor_state', {})) as {
+			datasetMetadata?: {
+				taxonomy: { topics: string[]; regions: string[]; hashtags: string[] }
+				customProperties: Record<string, unknown>
+			}
+		}
+		expect(compact.datasetMetadata?.taxonomy).toEqual({
+			topics: ['energy', 'geopolitics'],
+			regions: ['CU'],
+			hashtags: ['power-grid'],
+		})
+		// Compact view omits internal serialized taxonomy JSON from raw customProperties.
+		expect(compact.datasetMetadata?.customProperties).toEqual({})
+
+		const badTopic = await dispatch('set_dataset_metadata', { topics: ['bogus'] })
+		expect(isToolError(badTopic)).toBe(true)
+		setSafetyLevelProvider(() => 2)
+	})
+
 	it('errors (not a silent no-op) when the editor is not ready', async () => {
 		useEditorStore.getState().setEditor(null)
 		const result = await dispatch('set_dataset_metadata', { name: 'x' })

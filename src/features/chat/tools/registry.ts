@@ -35,7 +35,14 @@ import { registerEntityTools } from './entity-tools'
 import { registerGeoAwarenessTools } from './geo-awareness-tools'
 import { registerStoryTools } from './story-tools'
 import { registerAtlasTools } from './atlas-tools'
+import { registerTimeMapTools } from './time-map-tools'
 import { registerWorkingSetTools } from './working-set-tools'
+import {
+	EARTHLY_TAXONOMY_PROPERTY,
+	normalizeTaxonomyInput,
+	readMapMetaTaxonomy,
+	serializeMapMetaTaxonomy,
+} from './taxonomy'
 import { registerGeometryTools } from './geometry-tools'
 import { registerCalloutTools } from './callout-tools'
 import { registerIngestTools } from './ingest-tools'
@@ -85,6 +92,7 @@ import {
 } from './types'
 import {
 	ensureExecutionTargetForMutation,
+	getExecutionCollectionMeta,
 	getExecutionEditor,
 	getExecutionFeatures,
 	getExecutionSelectedFeatureIds,
@@ -739,12 +747,22 @@ function registerHostBuiltins(): void {
 				}
 				meta.properties = props
 			}
+			const existingTaxonomy = readMapMetaTaxonomy(getExecutionCollectionMeta().customProperties)
+			const taxonomyInput = normalizeTaxonomyInput(args, existingTaxonomy)
+			if (taxonomyInput.provided) {
+				meta.properties = {
+					...(meta.properties ?? {}),
+					[EARTHLY_TAXONOMY_PROPERTY]: serializeMapMetaTaxonomy(taxonomyInput.taxonomy),
+				}
+			}
 			const result = await gateDatasetMetadata(meta)
+			const currentTaxonomy = readMapMetaTaxonomy(getExecutionCollectionMeta().customProperties)
 			return {
 				ok: result.ok,
 				name: result.name,
 				description: result.description,
 				customPropertyCount: result.customPropertyCount,
+				taxonomy: currentTaxonomy,
 				cancelled: result.cancelled,
 			}
 		},
@@ -2074,6 +2092,7 @@ function bootstrapRegistry(): void {
 	// remains a user action in the StoryEditorPanel — no publish tool exists.
 	registerStoryTools(register)
 	registerAtlasTools(register)
+	registerTimeMapTools(register)
 	registerWorkingSetTools(register)
 }
 

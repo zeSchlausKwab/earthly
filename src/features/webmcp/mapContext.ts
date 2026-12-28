@@ -2,6 +2,7 @@ import { captureVisibleDatasetReferenceTarget } from '@/features/chat/store'
 import { getMapContextSnapshot } from '@/features/chat/tools/context'
 import { getMapPresentation } from '@/features/chat/tools/map-view-tools'
 import { projectDurableFeatures } from '@/features/chat/tools/executionTarget'
+import { readMapMetaTaxonomy } from '@/features/chat/tools/taxonomy'
 import type { EditorFeature } from '@/features/geo-editor/core'
 import { useEditorStore } from '@/features/geo-editor/store'
 
@@ -64,7 +65,10 @@ export function describeMap(map: ReturnType<ReturnType<typeof createMapReader>>)
 	return {
 		mapToken: map.mapToken,
 		target: map.target,
-		metadata: map.draft.collectionMeta,
+		metadata: {
+			...map.draft.collectionMeta,
+			taxonomy: readMapMetaTaxonomy(map.draft.collectionMeta.customProperties),
+		},
 		selectedFeatureIds: map.draft.selectedFeatureIds,
 		...getMapContextSnapshot(),
 		...getMapPresentation(),

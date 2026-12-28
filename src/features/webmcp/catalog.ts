@@ -52,6 +52,15 @@ export const BROWSER_ENTITY_TOOLS = [
 	'read_entity',
 ] as const
 
+/** Time Map (kind 37528) inspection, draft authoring, and explicit publication tools. */
+export const BROWSER_TIME_MAP_TOOLS = [
+	'read_time_map',
+	'write_time_map_draft',
+	'upsert_time_map_step',
+	'remove_time_map_step',
+	'publish_time_map',
+] as const
+
 export const BROWSER_EXTERNAL_TOOLS = [
 	'query_geography',
 	'search_location',
@@ -88,6 +97,7 @@ export const READ_ONLY_TOOLS = new Set([
 	'wikipedia_lookup',
 	'wikipedia_extract',
 	'list_symbol_packs',
+	'read_time_map',
 ])
 
 export const VIEW_TOOLS = new Set(['set_map_view', 'fit_map_view', 'set_basemap_style'])

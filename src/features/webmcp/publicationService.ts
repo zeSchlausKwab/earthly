@@ -5,9 +5,17 @@ import type { NostrEvent } from 'nostr-tools'
 import { accounts, eventStore, publish } from '@/lib/nostr'
 import { config } from '@/config'
 import { readRelaysFor } from '@/lib/nostr/relay-router'
+import { generateShortDTag } from '@/lib/nostr/dTag'
 import { GeoDataset } from '@/lib/nostr/geo-event'
 import { getCurrentPubkey } from '@/lib/wallet/currentUser'
-import { ARTICLE_KIND, GEO_EVENT_KIND, MAP_CONTEXT_KIND } from '@/lib/nostr/kinds'
+import {
+	ARTICLE_KIND,
+	GEO_EVENT_KIND,
+	MAP_CONTEXT_KIND,
+	TIME_MAP_KIND,
+} from '@/lib/nostr/kinds'
+import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
+import { Article, ArticleFactory, isArticle } from '@/lib/nostr/article'
 import {
 	GroupFactory,
 	getGroupReferencedAddresses,
@@ -20,13 +28,33 @@ import {
 	extractReferencedCoordinates,
 	setAddressReferenceTags,
 } from '@/lib/nostr/references'
-import { readStoryDraft, storyContentFingerprint, writeStoryDraft } from '@/lib/nostr/story/draft'
+import { noteSessionPublish } from '@/lib/nostr/sessionPublishes'
+import { extractTaxonomy } from '@/lib/nostr/tags'
+import {
+	TIME_MAP_CONTENT_VERSION,
+	TimeMapFactory,
+	getTimeMapId,
+	isTimeMap,
+	isValidTimeMapContent,
+	sortTimeMapSteps,
+	type TimeMapContentV1,
+} from '@/lib/nostr/time-map'
+import {
+	clearStoryDraft,
+	readStoryDraft,
+	storyContentFingerprint,
+	writeStoryDraft,
+	type StoryDraft,
+} from '@/lib/nostr/story/draft'
 import { validateStoryPresentation } from '@/lib/nostr/story/lifecycle'
 import {
 	assertPublishedStoryReferences,
 	resolveLocalStoryReference,
 } from '@/lib/nostr/story/localReferences'
-import { resolveLocalMapPresentationSource } from '@/lib/map-presentation'
+import {
+	extractSemanticStoryReferencedCoordinates,
+	resolveLocalMapPresentationSource,
+} from '@/lib/map-presentation'
 import { computeSchemaHash } from '@/lib/group/schemaHash'
 import { validateSchema } from '@/lib/validation/schemaWorker'
 import {
@@ -39,10 +67,34 @@ import {
 import { compileBuilderSchema } from '@/features/groups/schemaBuilder'
 import { getAtlasEditorTarget, requestOpenAtlasEditor } from '@/features/groups/atlasEditorBridge'
 import {
+	getStoryEditorTarget,
+	requestOpenStoryEditor,
+} from '@/features/geo-editor/storyEditorBridge'
+import {
 	flushDocumentDraftForm,
 	suppressDocumentDraftFormSave,
 } from '@/features/chat/tools/documentDraftForms'
-import { documentDraftRevision } from '@/features/chat/tools/document-authoring'
+import {
+	documentDraftRevision,
+	readDraftWithTaxonomy,
+} from '@/features/chat/tools/document-authoring'
+import { parseEntityReference } from '@/features/chat/tools/entity-tools'
+import {
+	applyTaxonomyToFactory,
+	clearDraftTaxonomy,
+	extractTaxonomyFromCollection,
+	hasAnyTaxonomy,
+	publicTaxonomyWarning,
+	readDraftTaxonomy,
+	writeDraftTaxonomy,
+	type NormalizedTaxonomy,
+} from '@/features/chat/tools/taxonomy'
+import {
+	computeTimeMapSpatialMetadata,
+	readTimeMapDraft,
+	writeTimeMapDraft,
+	type TimeMapDraft,
+} from '@/features/chat/tools/time-map-tools'
 import {
 	captureLocalStoryDependencies,
 	resolveLocalStoryDependencies,
@@ -94,7 +146,7 @@ type ToolFactory = (
 ) => BrowserTool
 export type PublicationTarget =
 	| { kind: 'map'; workspaceId: string }
-	| { kind: 'story' | 'atlas'; draftKey: string }
+	| { kind: 'story' | 'atlas' | 'time-map'; draftKey: string }
 type RelayResponse = { ok: boolean; from: string; message?: string }
 export interface PublicationReceipt {
 	eventId: string
@@ -120,6 +172,8 @@ interface Plan {
 	base: NostrEvent | null
 	maps: MapLease[]
 	atlas?: GroupEditorDraft
+	timeMap?: TimeMapDraft
+	taxonomy: NormalizedTaxonomy
 	schema?: Record<string, unknown>
 	schemaHash?: string
 	storyReference?: string
@@ -183,11 +237,17 @@ function assertPublicBaseCurrent(base: NostrEvent | null) {
 		)
 }
 function documentRevision(target: Exclude<PublicationTarget, { kind: 'map' }>, owner: string) {
+	if (target.kind === 'time-map') {
+		const draft = readTimeMapDraft(target.draftKey, owner)
+		if (!draft)
+			throw new BrowserToolError(
+				'draft_not_found',
+				'This current-account Time Map draft is unavailable.',
+			)
+		return hash(draft)
+	}
 	flushDocumentDraftForm(target.kind, target.draftKey, owner)
-	const draft =
-		target.kind === 'story'
-			? readStoryDraft(target.draftKey, owner)
-			: readGroupEditorDraft(target.draftKey, owner)
+	const draft = readDraftWithTaxonomy(target.kind, target.draftKey, owner)
 	if (!draft)
 		throw new BrowserToolError(
 			'draft_not_found',
@@ -609,6 +669,33 @@ export function createPublicationTools(options: {
 	) {
 		if (receipt.target.kind === 'map') return { status: 'not_a_document' }
 		const target = receipt.target
+		if (target.kind === 'time-map') {
+			const retained = readTimeMapDraft(target.draftKey, owner)
+			if (retained?.publication?.eventId === event.id)
+				return { status: 'already_current', draftTarget: target.draftKey }
+			if (!retained || documentRevision(target, owner!) !== plan.revision)
+				return { status: 'draft_changed' }
+			active(signal, plan)
+			const dTag = getTimeMapId(event) ?? retained.dTag
+			if (!receipt.reference || !dTag) return { status: 'invalid_address' }
+			writeTimeMapDraft(
+				target.draftKey,
+				{
+					...retained,
+					sourceCoordinate: receipt.coordinate,
+					sourceRevisionId: event.id,
+					dTag,
+					publication: {
+						coordinate: receipt.coordinate,
+						mention: receipt.reference,
+						eventId: event.id,
+						publishedAt: event.created_at,
+					},
+				},
+				owner,
+			)
+			return { status: 'reconciled', draftTarget: target.draftKey }
+		}
 		const identifier = event.tags.find((tag) => tag[0] === 'd')?.[1]
 		const latest = identifier
 			? eventStore.getReplaceable(event.kind, event.pubkey, identifier)
@@ -678,7 +765,8 @@ export function createPublicationTools(options: {
 		return { status: 'reconciled', draftTarget: key }
 	}
 	function resolveObservedDependencies(plan: Plan, signal: AbortSignal) {
-		if (plan.target.kind === 'map') return { status: 'not_a_document' }
+		if (plan.target.kind === 'map' || plan.target.kind === 'time-map')
+			return { status: 'not_a_document' }
 		const target = plan.target
 		if (documentRevision(target, owner!) !== plan.revision) return { status: 'draft_changed' }
 		active(signal, plan)
@@ -749,9 +837,11 @@ export function createPublicationTools(options: {
 			revision: string,
 			title: string
 		let atlas: GroupEditorDraft | undefined,
+			timeMap: TimeMapDraft | undefined,
 			schema: Record<string, unknown> | undefined,
 			schemaHash: string | undefined,
 			storyReference: string | undefined
+		let taxonomy: NormalizedTaxonomy = { topics: [], regions: [], hashtags: [] }
 		if (target.kind === 'map') {
 			revision = mapRevision(target.workspaceId)
 			maps = captureMaps(
@@ -763,12 +853,80 @@ export function createPublicationTools(options: {
 					'draft_not_found',
 					'Could not capture the exact Map for publication.',
 				)
-			capturedDatasetPublicationMode(maps[0]!.captured, owner!)
+			const mode = capturedDatasetPublicationMode(maps[0]!.captured, owner!)
 			title = maps[0]!.captured.title
+			const draftMapTax = extractTaxonomyFromCollection(maps[0]!.captured.featureCollection)
+			const baseMapTax =
+				mode === 'update' && maps[0]!.captured.baseEvent
+					? extractTaxonomy(maps[0]!.captured.baseEvent)
+					: null
+			taxonomy = {
+				topics: draftMapTax?.topics ?? baseMapTax?.topics ?? [],
+				regions: draftMapTax?.regions ?? baseMapTax?.regions ?? [],
+				hashtags: draftMapTax?.hashtags ?? baseMapTax?.hashtags ?? [],
+			}
 		} else {
 			revision = documentRevision(target, owner!)
 			active(signal)
-			if (target.kind === 'story') {
+			if (target.kind === 'time-map') {
+				const draft = readTimeMapDraft(target.draftKey, owner)
+				if (!draft)
+					throw new BrowserToolError(
+						'draft_not_found',
+						'This current-account Time Map draft is unavailable.',
+					)
+				timeMap = structuredClone(draft)
+				title = draft.title.trim()
+				if (!title)
+					throw new BrowserToolError(
+						'invalid_time_map',
+						'A Time Map needs a title before publication.',
+					)
+				const contentPreview: TimeMapContentV1 = {
+					modelVersion: MODEL_VERSION,
+					version: TIME_MAP_CONTENT_VERSION,
+					title,
+					...(draft.summary ? { summary: draft.summary } : {}),
+					...(draft.image ? { image: draft.image } : {}),
+					defaultLanding: draft.defaultLanding,
+					...(draft.initialView ? { initialView: draft.initialView } : {}),
+					...(draft.baseLayers.length > 0 ? { baseLayers: draft.baseLayers } : {}),
+					steps: sortTimeMapSteps(draft.steps),
+				}
+				if (!isValidTimeMapContent(contentPreview))
+					throw new BrowserToolError(
+						'invalid_time_map',
+						'Time Map content failed structural validation before publication.',
+					)
+				if (draft.sourceCoordinate) {
+					const ref = parseEntityReference(draft.sourceCoordinate)
+					if (ref.kind !== TIME_MAP_KIND || ref.pubkey !== owner)
+						throw new BrowserToolError(
+							'publication_scope',
+							'Only the owner can update this published Time Map.',
+						)
+					const latest = eventStore.getReplaceable(TIME_MAP_KIND, owner!, ref.identifier)
+					if (draft.sourceRevisionId && latest && latest.id !== draft.sourceRevisionId)
+						throw new BrowserToolError(
+							'stale_source',
+							'This Time Map was opened against an older revision. Reload its latest revision before updating.',
+						)
+					const loadedBase = draft.sourceRevisionId
+						? eventStore.getEvent(draft.sourceRevisionId)
+						: latest
+					if (!loadedBase || !isTimeMap(loadedBase))
+						throw new BrowserToolError(
+							'source_not_found',
+							'Load the published Time Map revision before preparing its update.',
+						)
+					base = loadedBase
+				}
+				taxonomy = {
+					topics: [...draft.topics],
+					regions: [...draft.regions],
+					hashtags: [...draft.hashtags],
+				}
+			} else if (target.kind === 'story') {
 				const draft = readStoryDraft(target.draftKey, owner)!
 				title = draft.title?.trim() ?? ''
 				if (!title || !draft.content?.trim())
@@ -815,6 +973,13 @@ export function createPublicationTools(options: {
 				}
 				validateStoryPresentation(draft, { allowLocalDraftReferences: true })
 				maps = captureMaps(draft.content, target.draftKey)
+				const storyDraftTax = readDraftTaxonomy('story', target.draftKey, owner)
+				const storyBaseTax = base ? extractTaxonomy(base) : null
+				taxonomy = {
+					topics: storyDraftTax?.topics ?? storyBaseTax?.topics ?? [],
+					regions: storyDraftTax?.regions ?? storyBaseTax?.regions ?? [],
+					hashtags: storyDraftTax?.hashtags ?? storyBaseTax?.hashtags ?? [],
+				}
 			} else {
 				atlas = structuredClone(readGroupEditorDraft(target.draftKey, owner)!)
 				title = atlas.name.trim()
@@ -869,6 +1034,13 @@ export function createPublicationTools(options: {
 					)
 				}
 				atlasPresentation(preview, base)
+				const atlasDraftTax = readDraftTaxonomy('atlas', target.draftKey, owner)
+				const atlasBaseTax = base ? extractTaxonomy(base) : null
+				taxonomy = {
+					topics: atlasDraftTax?.topics ?? atlasBaseTax?.topics ?? [],
+					regions: atlasDraftTax?.regions ?? atlasBaseTax?.regions ?? [],
+					hashtags: atlasDraftTax?.hashtags ?? atlasBaseTax?.hashtags ?? [],
+				}
 			}
 		}
 		const plan: Plan = {
@@ -879,6 +1051,8 @@ export function createPublicationTools(options: {
 			base: base && structuredClone(base),
 			maps,
 			atlas,
+			timeMap,
+			taxonomy,
 			schema,
 			schemaHash,
 			storyReference,
@@ -889,6 +1063,205 @@ export function createPublicationTools(options: {
 		}
 		validate(plan, signal)
 		return plan
+	}
+	async function publishStoryWithTaxonomy(plan: Plan, signal: AbortSignal) {
+		if (plan.target.kind !== 'story') throw new Error('Story target required.')
+		const target = plan.target
+		const captured = readStoryDraft(target.draftKey, owner)
+		if (!captured)
+			throw new BrowserToolError('draft_not_found', 'This Story draft is unavailable.')
+		const content = {
+			title: (captured.title ?? '').trim(),
+			summary: captured.summary?.trim() || undefined,
+			image: captured.image?.trim() || undefined,
+			content: captured.content ?? '',
+			presentation: captured.presentation,
+		}
+		validateStoryPresentation(content, { allowLocalDraftReferences: true })
+		content.content = await resolveLocalStoryDependencies(content.content, {
+			storyDraftKey: target.draftKey,
+			storyTitle: content.title,
+			validate: () => validate(plan, signal),
+			publishDependency: (dep) => publishMap(plan, dep, signal),
+			onProgress: (body, _completed, _total, resolved) => {
+				if (resolved) {
+					content.presentation = resolveLocalMapPresentationSource(
+						content.presentation,
+						resolved.workspaceId,
+						resolved.published.datasetCoordinate,
+					)
+				}
+				const latest = readStoryDraft(target.draftKey, owner) ?? captured
+				writeStoryDraft(
+					target.draftKey,
+					{ ...latest, content: body, presentation: content.presentation },
+					owner,
+				)
+				plan.revision = hash(
+					documentDraftRevision(readDraftWithTaxonomy('story', target.draftKey, owner)),
+				)
+			},
+		})
+		validate(plan, signal)
+		const effectiveContent = validateStoryPresentation(content)
+		const referencedCoords = extractSemanticStoryReferencedCoordinates(effectiveContent.content)
+		const baseTaxonomy = plan.base ? extractTaxonomy(plan.base) : null
+		let factory =
+			plan.base && isArticle(plan.base)
+				? ArticleFactory.modify(plan.base).article(effectiveContent)
+				: ArticleFactory.create(effectiveContent)
+		factory = applyTaxonomyToFactory(factory, {
+			labels: baseTaxonomy?.categories ?? [],
+			roles: baseTaxonomy?.roles ?? [],
+			topics: plan.taxonomy.topics,
+			regions: plan.taxonomy.regions,
+			hashtags: plan.taxonomy.hashtags,
+		}).modifyPublicTags(setAddressReferenceTags(referencedCoords))
+
+		const hooks = receiptHooks(plan, signal)
+		const signed = await factory.sign({
+			getPublicKey: () => plan.signer.getPublicKey(),
+			signEvent: (event) => {
+				validate(plan, signal)
+				return plan.signer.signEvent(event)
+			},
+		})
+		hooks.onSigned(signed)
+		validate(plan, signal)
+		if (signed.pubkey !== owner)
+			throw new BrowserToolError(
+				'account_changed',
+				'The signer returned an event for a different account.',
+			)
+		const responses = await (options.publishEvent ?? publish)(signed, {
+			routing: 'outbox',
+			signal,
+			beforeCommit: hooks.beforeCommit,
+		})
+		hooks.onDelivery(signed, responses ?? [])
+		eventStore.add(signed)
+		const story = castEvent(signed, Article, eventStore)
+		const dTag = story.dTag
+		if (dTag) {
+			const coordinate = `${ARTICLE_KIND}:${story.pubkey}:${dTag}`
+			const reference = coordinateToNaddrReference(coordinate)
+			noteSessionPublish({ type: 'story', name: effectiveContent.title?.trim() || dTag, coordinate })
+			if (accounts.active === plan.account && getOwner() === owner && reference) {
+				flushDocumentDraftForm('story', target.draftKey, owner)
+				const latest = readStoryDraft(target.draftKey, owner) ?? captured
+				const retained: StoryDraft = {
+					...latest,
+					publication: {
+						reference,
+						eventId: signed.id,
+						fingerprint: storyContentFingerprint(effectiveContent),
+					},
+				}
+				if (target.draftKey !== dTag) {
+					clearStoryDraft(target.draftKey, owner)
+					clearDraftTaxonomy('story', target.draftKey, owner)
+				}
+				writeStoryDraft(dTag, retained, owner)
+				if (hasAnyTaxonomy(plan.taxonomy)) {
+					writeDraftTaxonomy('story', dTag, plan.taxonomy, owner)
+				}
+				const activeEditor = getStoryEditorTarget()
+				if (activeEditor && (activeEditor.draftKey ?? activeEditor.story?.dTag) === target.draftKey) {
+					requestOpenStoryEditor(story, dTag)
+				}
+			}
+		}
+		return { draftTarget: dTag }
+	}
+	async function publishTimeMapPlan(plan: Plan, signal: AbortSignal) {
+		if (plan.target.kind !== 'time-map' || !plan.timeMap)
+			throw new Error('Time Map target required.')
+		const draft = structuredClone(plan.timeMap)
+		const nextContent: TimeMapContentV1 = {
+			modelVersion: MODEL_VERSION,
+			version: TIME_MAP_CONTENT_VERSION,
+			title: draft.title.trim(),
+			...(draft.summary ? { summary: draft.summary } : {}),
+			...(draft.image ? { image: draft.image } : {}),
+			defaultLanding: draft.defaultLanding,
+			...(draft.initialView ? { initialView: draft.initialView } : {}),
+			...(draft.baseLayers.length > 0 ? { baseLayers: draft.baseLayers } : {}),
+			steps: sortTimeMapSteps(draft.steps),
+		}
+		if (!isValidTimeMapContent(nextContent))
+			throw new BrowserToolError(
+				'invalid_time_map',
+				'Time Map content failed structural validation before signing.',
+			)
+		const spatial = computeTimeMapSpatialMetadata(nextContent, plan.base)
+		const baseTaxonomy = plan.base ? extractTaxonomy(plan.base) : null
+		const dTag =
+			(plan.base && isTimeMap(plan.base) ? getTimeMapId(plan.base) : undefined) ??
+			draft.dTag?.trim() ??
+			generateShortDTag()
+		let factory =
+			plan.base && isTimeMap(plan.base)
+				? TimeMapFactory.modify(plan.base).timeMap(nextContent)
+				: TimeMapFactory.create(nextContent).dTag(dTag)
+		factory = applyTaxonomyToFactory(
+			factory
+				.slug(draft.slug)
+				.bbox(spatial.bbox)
+				.geohash(spatial.centroid)
+				.contextRefs(draft.contextRefs),
+			{
+				labels: baseTaxonomy?.categories ?? [],
+				roles: baseTaxonomy?.roles ?? [],
+				topics: plan.taxonomy.topics,
+				regions: plan.taxonomy.regions,
+				hashtags: plan.taxonomy.hashtags,
+			},
+		)
+		const hooks = receiptHooks(plan, signal)
+		const signed = await factory.sign({
+			getPublicKey: () => plan.signer.getPublicKey(),
+			signEvent: (event) => {
+				validate(plan, signal)
+				return plan.signer.signEvent(event)
+			},
+		})
+		hooks.onSigned(signed)
+		validate(plan, signal)
+		if (signed.pubkey !== owner)
+			throw new BrowserToolError(
+				'account_changed',
+				'The signer returned an event for a different account.',
+			)
+		const responses = await (options.publishEvent ?? publish)(signed, {
+			routing: 'outbox',
+			signal,
+			beforeCommit: hooks.beforeCommit,
+		})
+		hooks.onDelivery(signed, responses ?? [])
+		eventStore.add(signed)
+		const finalDTag = getTimeMapId(signed) ?? dTag
+		const coordinate = `${TIME_MAP_KIND}:${signed.pubkey}:${finalDTag}`
+		const mention = coordinateToNaddrReference(coordinate) ?? coordinate
+		noteSessionPublish({ type: 'time-map', name: nextContent.title, coordinate })
+		if (accounts.active === plan.account && getOwner() === owner) {
+			writeTimeMapDraft(
+				plan.target.draftKey,
+				{
+					...draft,
+					sourceCoordinate: coordinate,
+					sourceRevisionId: signed.id,
+					dTag: finalDTag,
+					publication: {
+						coordinate,
+						mention,
+						eventId: signed.id,
+						publishedAt: signed.created_at,
+					},
+				},
+				owner,
+			)
+		}
+		return { draftTarget: plan.target.draftKey, dTag: finalDTag }
 	}
 	async function publishAtlas(plan: Plan, signal: AbortSignal) {
 		if (plan.target.kind !== 'atlas' || !plan.atlas) throw new Error('Atlas target required.')
@@ -952,10 +1325,18 @@ export function createPublicationTools(options: {
 			schema: plan.schema,
 			presentation: atlasPresentation(draft, plan.base),
 		}
-		const factory =
+		const baseTaxonomy = plan.base ? extractTaxonomy(plan.base) : null
+		let factory =
 			plan.base && isGroup(plan.base)
 				? GroupFactory.modify(plan.base).group(content)
 				: GroupFactory.create(content)
+		factory = applyTaxonomyToFactory(factory, {
+			labels: baseTaxonomy?.categories ?? [],
+			roles: baseTaxonomy?.roles ?? [],
+			topics: plan.taxonomy.topics,
+			regions: plan.taxonomy.regions,
+			hashtags: plan.taxonomy.hashtags,
+		})
 		const hooks = receiptHooks(plan, signal)
 		const signed = await factory
 			.schemaHash(plan.schemaHash)
@@ -989,8 +1370,12 @@ export function createPublicationTools(options: {
 				if (key !== target.draftKey) {
 					suppressDocumentDraftFormSave('atlas', target.draftKey, owner)
 					clearGroupEditorDraft(target.draftKey, owner)
+					clearDraftTaxonomy('atlas', target.draftKey, owner)
 				}
 				writeGroupEditorDraft(key, { ...retained, sourceRevisionId: signed.id }, owner)
+				if (hasAnyTaxonomy(plan.taxonomy)) {
+					writeDraftTaxonomy('atlas', key, plan.taxonomy, owner)
+				}
 				if (getAtlasEditorTarget()?.draftKey === target.draftKey)
 					requestOpenAtlasEditor(key, castEvent(signed, MapContext, eventStore))
 			}
@@ -1042,7 +1427,7 @@ export function createPublicationTools(options: {
 			{
 				type: 'object',
 				properties: {
-					kind: { enum: ['story', 'atlas'] },
+					kind: { enum: ['story', 'atlas', 'time-map'] },
 					draftKey: { type: 'string', minLength: 1 },
 				},
 				required: ['kind', 'draftKey'],
@@ -1053,7 +1438,7 @@ export function createPublicationTools(options: {
 	return [
 		tool(
 			'earthly_prepare_publication',
-			'Preview publication of an exact current-account local public Map, Story or Atlas. Lists captured Map dependencies and revisions. Does not sign or publish. Review the summary, then use its previewToken with earthly_publish_publication and confirm=true under the user’s publication instruction.',
+			'Preview publication of an exact current-account local public Map, Story, Atlas or Time Map. Lists captured Map dependencies, taxonomy, and revisions. Does not sign or publish. Review the summary, then use its previewToken with earthly_publish_publication and confirm=true under the user’s publication instruction.',
 			{
 				type: 'object',
 				properties: { target: targetSchema },
@@ -1080,6 +1465,7 @@ export function createPublicationTools(options: {
 				}
 				const previewToken = crypto.randomUUID()
 				plans.set(previewToken, plan)
+				const taxonomyWarning = publicTaxonomyWarning(plan.taxonomy)
 				return {
 					ok: true,
 					previewToken,
@@ -1087,6 +1473,8 @@ export function createPublicationTools(options: {
 					owner,
 					revision: plan.revision,
 					title: plan.title,
+					taxonomy: plan.taxonomy,
+					...(taxonomyWarning ? { taxonomyWarning } : {}),
 					summary:
 						plan.target.kind === 'map'
 							? {
@@ -1102,12 +1490,19 @@ export function createPublicationTools(options: {
 										hasPresentation:
 											readStoryDraft(plan.target.draftKey, owner)?.presentation !== undefined,
 									}
-								: {
-										description: plan.atlas?.description ?? '',
-										curatedReferenceCount: plan.atlas?.curatedReferences.length ?? 0,
-										governance: plan.atlas?.governance,
-										hasPresentation: plan.atlas?.presentation !== undefined,
-									},
+								: plan.target.kind === 'time-map'
+									? {
+											summary: plan.timeMap?.summary ?? '',
+											defaultLanding: plan.timeMap?.defaultLanding ?? 'latest',
+											baseLayerCount: plan.timeMap?.baseLayers.length ?? 0,
+											stepCount: plan.timeMap?.steps.length ?? 0,
+										}
+									: {
+											description: plan.atlas?.description ?? '',
+											curatedReferenceCount: plan.atlas?.curatedReferences.length ?? 0,
+											governance: plan.atlas?.governance,
+											hasPresentation: plan.atlas?.presentation !== undefined,
+										},
 					mode:
 						plan.target.kind === 'map'
 							? capturedDatasetPublicationMode(plan.maps[0]!.captured, owner!)
@@ -1170,39 +1565,78 @@ export function createPublicationTools(options: {
 				let extra: Record<string, unknown> = {}
 				try {
 					if (plan.target.kind === 'story') {
-						const story = await (options.publishStory ?? publishSavedStory)(
-							{
-								kind: 'story',
-								draftKey: plan.target.draftKey,
-								title: plan.title,
-								storyReference: plan.storyReference,
-							},
-							{
-								...receiptHooks(plan, signal),
-								validate: () => validate(plan, signal),
-								publishDependency: (captured) => publishMap(plan, captured, signal),
-								onProgress: () => {
-									plan.revision = hash(
-										documentDraftRevision(
-											readStoryDraft((plan.target as { draftKey: string }).draftKey, owner),
-										),
-									)
+						if (options.publishStory) {
+							const story = await options.publishStory(
+								{
+									kind: 'story',
+									draftKey: plan.target.draftKey,
+									title: plan.title,
+									storyReference: plan.storyReference,
 								},
-							},
-						)
-						extra = { draftTarget: story.dTag }
+								{
+									...receiptHooks(plan, signal),
+									validate: () => validate(plan, signal),
+									publishDependency: (captured) => publishMap(plan, captured, signal),
+									onProgress: () => {
+										plan.revision = hash(
+											documentDraftRevision(
+												readDraftWithTaxonomy(
+													'story',
+													(plan.target as { draftKey: string }).draftKey,
+													owner,
+												),
+											),
+										)
+									},
+								},
+							)
+							extra = { draftTarget: story.dTag }
+						} else if (hasAnyTaxonomy(plan.taxonomy) || options.publishEvent) {
+							useEditorStore.getState().setIsPublishing(true)
+							extra = await publishStoryWithTaxonomy(plan, signal)
+						} else {
+							const story = await publishSavedStory(
+								{
+									kind: 'story',
+									draftKey: plan.target.draftKey,
+									title: plan.title,
+									storyReference: plan.storyReference,
+								},
+								{
+									...receiptHooks(plan, signal),
+									validate: () => validate(plan, signal),
+									publishDependency: (captured) => publishMap(plan, captured, signal),
+									onProgress: () => {
+										plan.revision = hash(
+											documentDraftRevision(
+												readDraftWithTaxonomy(
+													'story',
+													(plan.target as { draftKey: string }).draftKey,
+													owner,
+												),
+											),
+										)
+									},
+								},
+							)
+							extra = { draftTarget: story.dTag }
+						}
 					} else {
 						useEditorStore.getState().setIsPublishing(true)
 						if (plan.target.kind === 'map') await publishMap(plan, plan.maps[0]!.captured, signal)
+						else if (plan.target.kind === 'time-map') extra = await publishTimeMapPlan(plan, signal)
 						else extra = await publishAtlas(plan, signal)
 					}
 					const acknowledged =
 						plan.receipts.length > 0 &&
 						plan.receipts.every((receipt) => receipt.delivery === 'acknowledged')
+					const taxonomyWarning = publicTaxonomyWarning(plan.taxonomy)
 					plan.result = {
 						ok: acknowledged,
 						status: acknowledged ? 'published' : 'delivery_uncertain',
 						target: plan.target,
+						taxonomy: plan.taxonomy,
+						...(taxonomyWarning ? { taxonomyWarning } : {}),
 						...extra,
 						receipts: structuredClone(plan.receipts),
 						sideEffectsApplied: plan.receipts.length > 0,

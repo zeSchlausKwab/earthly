@@ -6,7 +6,16 @@ import { of } from 'rxjs'
 import { accounts, eventStore } from '@/lib/nostr'
 import { Article } from '@/lib/nostr/article'
 import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
-import { ARTICLE_KIND, GEO_EVENT_KIND, MAP_CONTEXT_KIND } from '@/lib/nostr/kinds'
+import {
+	ARTICLE_KIND,
+	GEO_EVENT_KIND,
+	MAP_CONTEXT_KIND,
+	TIME_MAP_KIND,
+} from '@/lib/nostr/kinds'
+import { extractTaxonomy } from '@/lib/nostr/tags'
+import { isTimeMap } from '@/lib/nostr/time-map'
+import { writeDraftTaxonomy } from '@/features/chat/tools/taxonomy'
+import { writeTimeMapDraft } from '@/features/chat/tools/time-map-tools'
 import { coordinateToNaddrReference } from '@/lib/nostr/references'
 import { getCurrentPubkey, setCurrentPubkey } from '@/lib/wallet/currentUser'
 import { readStoryDraft, writeStoryDraft } from '@/lib/nostr/story/draft'
@@ -1680,4 +1689,173 @@ test('independent explicit Map forks capture safely; malformed or implicit suffi
 		},
 	})
 	expect((await preview({ kind: 'map', workspaceId: 'forked' })).ok).toBe(false)
+})
+
+test('emits NIP-32 topics/regions and normalized #t on Atlas, Story, and Time Map publication and warns when untagged', async () => {
+	// 1. Tagged Atlas emits L/l + t tags via GroupFactory
+	writeGroupEditorDraft(
+		'thread-atlas:tax',
+		{
+			name: 'Cuba Geopolitics Atlas',
+			description: 'Overview',
+			curatedReferences: [],
+			image: '',
+			governance: 'closed',
+			schemaMode: 'builder',
+			allowedGeometryTypes: [],
+			rows: [],
+			advancedJson: '{}',
+			sampleJson: '{}',
+		},
+		owner,
+	)
+	writeDraftTaxonomy(
+		'atlas',
+		'thread-atlas:tax',
+		{ topics: ['geopolitics', 'energy'], regions: ['CU', 'US'], hashtags: ['cuba'] },
+		owner,
+	)
+	const atlasPreview = await preview({ kind: 'atlas', draftKey: 'thread-atlas:tax' })
+	expect(atlasPreview).toMatchObject({
+		ok: true,
+		taxonomy: { topics: ['geopolitics', 'energy'], regions: ['CU', 'US'], hashtags: ['cuba'] },
+	})
+	expect(atlasPreview.taxonomyWarning).toBeUndefined()
+	const atlasPub = await call('publish_publication', {
+		previewToken: atlasPreview.previewToken,
+		confirm: true,
+	})
+	expect(atlasPub.ok).toBe(true)
+	expect(atlasPub.taxonomyWarning).toBeUndefined()
+	const atlasEvent = signedEvents.get(atlasPub.receipts[0].eventId)!
+	expect(extractTaxonomy(atlasEvent)).toEqual({
+		categories: [],
+		topics: ['geopolitics', 'energy'],
+		regions: ['CU', 'US'],
+		roles: [],
+		hashtags: ['cuba'],
+	})
+
+	// 2. Untagged Atlas emits non-blocking taxonomyWarning in preview & publish
+	writeGroupEditorDraft(
+		'thread-atlas:untagged',
+		{
+			name: 'Untagged Atlas',
+			description: 'No tags yet',
+			curatedReferences: [],
+			image: '',
+			governance: 'closed',
+			schemaMode: 'builder',
+			allowedGeometryTypes: [],
+			rows: [],
+			advancedJson: '{}',
+			sampleJson: '{}',
+		},
+		owner,
+	)
+	const untaggedPreview = await preview({ kind: 'atlas', draftKey: 'thread-atlas:untagged' })
+	expect(untaggedPreview.taxonomyWarning).toContain('Published without topics or hashtags')
+	const untaggedPub = await call('publish_publication', {
+		previewToken: untaggedPreview.previewToken,
+		confirm: true,
+	})
+	expect(untaggedPub.ok).toBe(true)
+	expect(untaggedPub.taxonomyWarning).toContain('Published without topics or hashtags')
+
+	// 3. Tagged Story using real ArticleFactory path emits L/l + t tags
+	const realStoryEvents: NostrEvent[] = []
+	const storyTools = createPublicationTools({
+		owner,
+		getOwner: () => accounts.active?.pubkey ?? null,
+		sessionSignal: controller.signal,
+		tool: (name, description, inputSchema, readOnly, handler) => ({
+			name,
+			description,
+			inputSchema,
+			annotations: {
+				readOnlyHint: readOnly,
+				consequentialHint: !readOnly,
+				untrustedContentHint: true,
+			},
+			execute: async (args, context) =>
+				handler(args as Record<string, unknown>, context?.signal ?? controller.signal, 'unit-test'),
+		}),
+		publishEvent: async (event) => {
+			realStoryEvents.push(event)
+			return [{ from: 'ws://localhost:3334', ok: true }]
+		},
+	})
+	writeStoryDraft(
+		'thread-story:tagged',
+		{ title: 'Caribbean Energy Story', content: 'Detailed briefing.' },
+		owner,
+	)
+	writeDraftTaxonomy(
+		'story',
+		'thread-story:tagged',
+		{ topics: ['energy', 'maritime'], regions: ['CU'], hashtags: ['grid'] },
+		owner,
+	)
+	const prepStory = (await storyTools
+		.find((t) => t.name === 'earthly_prepare_publication')!
+		.execute({ target: { kind: 'story', draftKey: 'thread-story:tagged' } })) as any
+	expect(prepStory.ok).toBe(true)
+	const pubStory = (await storyTools
+		.find((t) => t.name === 'earthly_publish_publication')!
+		.execute({ previewToken: prepStory.previewToken, confirm: true })) as any
+	expect(pubStory.ok).toBe(true)
+	expect(realStoryEvents).toHaveLength(1)
+	expect(extractTaxonomy(realStoryEvents[0]!)).toEqual({
+		categories: [],
+		topics: ['energy', 'maritime'],
+		regions: ['CU'],
+		roles: [],
+		hashtags: ['grid'],
+	})
+
+	// 4. Time Map target through earthly_prepare_publication -> earthly_publish_publication
+	writeTimeMapDraft(
+		'tm-draft-webmcp',
+		{
+			dTag: 'webmcp-timemap',
+			title: 'WebMCP Time Map',
+			defaultLanding: 'latest',
+			baseLayers: [],
+			steps: [
+				{
+					id: 'step-1',
+					at: '2026-12-27',
+					layers: [{ id: 'snap-1', source: `${GEO_EVENT_KIND}:${owner}:s1`, visible: true, opacityMultiplier: 1 }],
+					content: 'Day 1.',
+				},
+			],
+			topics: ['geopolitics', 'osint'],
+			regions: ['CU'],
+			hashtags: ['cuba'],
+			contextRefs: [],
+		},
+		owner,
+	)
+	const prepTm = await preview({ kind: 'time-map', draftKey: 'tm-draft-webmcp' })
+	expect(prepTm).toMatchObject({
+		ok: true,
+		title: 'WebMCP Time Map',
+		summary: { stepCount: 1, defaultLanding: 'latest' },
+		taxonomy: { topics: ['geopolitics', 'osint'], regions: ['CU'], hashtags: ['cuba'] },
+	})
+	const pubTm = await call('publish_publication', {
+		previewToken: prepTm.previewToken,
+		confirm: true,
+	})
+	expect(pubTm.ok).toBe(true)
+	const tmEvent = signedEvents.get(pubTm.receipts[0].eventId)!
+	expect(tmEvent.kind).toBe(TIME_MAP_KIND)
+	expect(isTimeMap(tmEvent)).toBe(true)
+	expect(extractTaxonomy(tmEvent)).toEqual({
+		categories: [],
+		topics: ['geopolitics', 'osint'],
+		regions: ['CU'],
+		roles: [],
+		hashtags: ['cuba'],
+	})
 })

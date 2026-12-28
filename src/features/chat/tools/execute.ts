@@ -396,7 +396,10 @@ export async function executeToolCall(
 				boundContext.documentAuthoring = createChatDocumentAuthoringContext(boundContext, name, args)
 			}
 			const hasWrites = context.run.workingSet.length > 0 || context.run.allowCreate
-			if (!hasWrites && (!READ_ONLY_TOOLS.has(name) || args.toEditor === true))
+			if (
+				!hasWrites &&
+				((!READ_ONLY_TOOLS.has(name) && name !== 'read_time_map') || args.toEditor === true)
+			)
 				throw new Error(
 					'This Thread can read references, but has no permission to change or create drafts.',
 				)

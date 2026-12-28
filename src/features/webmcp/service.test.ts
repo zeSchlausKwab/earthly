@@ -34,6 +34,7 @@ import {
 	BROWSER_EXTERNAL_TOOLS,
 	BROWSER_MARKUP_TOOLS,
 	BROWSER_SYMBOL_TOOLS,
+	BROWSER_TIME_MAP_TOOLS,
 } from './catalog'
 import { BROWSER_ENTITY_TOOLS } from './lifecycleService'
 import { BROWSER_DOCUMENT_TOOLS } from './documentService'
@@ -53,6 +54,7 @@ const nativeOnlyNames = [
 	'set_activity_panel',
 	...BROWSER_MARKUP_TOOLS,
 	...BROWSER_SYMBOL_TOOLS,
+	...BROWSER_TIME_MAP_TOOLS,
 	...BROWSER_ENTITY_TOOLS,
 	...BROWSER_DOCUMENT_TOOLS,
 	...BROWSER_PUBLICATION_TOOLS,
@@ -396,6 +398,12 @@ describe('desktop agent editor bridge', () => {
 			tools.find((tool) => tool.name === 'earthly_publish_publication')?.annotations
 				.consequentialHint,
 		).toBe(true)
+		expect(
+			tools.find((tool) => tool.name === 'earthly_read_time_map')?.annotations,
+		).toMatchObject({ readOnlyHint: true, consequentialHint: false })
+		expect(
+			tools.find((tool) => tool.name === 'earthly_publish_time_map')?.annotations,
+		).toMatchObject({ readOnlyHint: false, consequentialHint: true })
 		expect(
 			tools.find((tool) => tool.name === 'earthly_set_activity_panel')?.annotations,
 		).toMatchObject({ readOnlyHint: true, consequentialHint: false })
@@ -1407,5 +1415,94 @@ describe('desktop agent editor bridge', () => {
 				useEditorStore.getState().geoEditDrafts.draft?.collectionMeta.customProperties,
 			),
 		).toEqual([])
+	})
+
+	test('exposes Time Map tools and taxonomy editing via WebMCP with strict validation and confirm gate', async () => {
+		const backing = new Map<string, string>()
+		const priorWindow = (globalThis as unknown as { window?: Record<string, unknown> }).window
+		Object.assign(globalThis, {
+			window: {
+				...(priorWindow ?? {}),
+				addEventListener: priorWindow?.addEventListener ?? (() => {}),
+				removeEventListener: priorWindow?.removeEventListener ?? (() => {}),
+				localStorage: {
+					getItem: (key: string) => backing.get(key) ?? null,
+					setItem: (key: string, value: string) => backing.set(key, value),
+					removeItem: (key: string) => backing.delete(key),
+				},
+			},
+		})
+		try {
+			// 1. Set Map taxonomy via earthly_set_dataset_metadata & inspect via earthly_get_map
+			const map = await call('earthly_get_map')
+			const tagged = await call('earthly_set_dataset_metadata', {
+				mapToken: map.mapToken,
+				name: 'Cuba Power Grid',
+				topics: ['energy', 'infrastructure'],
+				regions: ['CU'],
+				hashtags: ['#Power Grid', 'cuba'],
+			})
+			expect(tagged).toMatchObject({
+				ok: true,
+				taxonomy: {
+					topics: ['energy', 'infrastructure'],
+					regions: ['CU'],
+					hashtags: ['power-grid', 'cuba'],
+				},
+			})
+			const updatedMap = await call('earthly_get_map')
+			expect((updatedMap.metadata as { taxonomy: unknown }).taxonomy).toEqual({
+				topics: ['energy', 'infrastructure'],
+				regions: ['CU'],
+				hashtags: ['power-grid', 'cuba'],
+			})
+
+			// Reject invalid topic via Ajv schema
+			expect(
+				await call('earthly_set_dataset_metadata', {
+					mapToken: updatedMap.mapToken,
+					topics: ['not-a-canonical-topic'],
+				}),
+			).toMatchObject({ ok: false, code: 'invalid_arguments' })
+
+			// 2. Author Time Map draft, upsert step, enforce confirm:true on earthly_publish_time_map
+			const snapCoord = `${GEO_EVENT_KIND}:${'a'.repeat(64)}:snap-1`
+			const created = await call('earthly_write_time_map_draft', {
+				title: 'Cuba Live',
+				topics: ['geopolitics'],
+				regions: ['CU'],
+				hashtags: ['cuba'],
+			})
+			expect(created.ok).toBe(true)
+			const draftKey = String(created.draftKey)
+
+			const upserted = await call('earthly_upsert_time_map_step', {
+				draftKey,
+				id: 'day-1',
+				at: '2026-12-27',
+				layers: [{ id: 's1', source: snapCoord }],
+				content: 'Update 1.',
+			})
+			expect(upserted).toMatchObject({ ok: true, action: 'added', stepCount: 1 })
+
+			// dryRun previews without confirm
+			expect(
+				await call('earthly_publish_time_map', { draftKey, dryRun: true }),
+			).toMatchObject({ ok: true, dryRun: true, sideEffectsApplied: false })
+
+			// Without confirm=true and without dryRun, refuses to publish
+			expect(await call('earthly_publish_time_map', { draftKey })).toMatchObject({
+				ok: false,
+				code: 'confirmation_required',
+			})
+
+			// Remove step works cleanly
+			expect(
+				await call('earthly_remove_time_map_step', { draftKey, stepId: 'day-1' }),
+			).toMatchObject({ ok: true, removedStepId: 'day-1', stepCount: 0 })
+		} finally {
+			if (priorWindow === undefined) delete (globalThis as { window?: unknown }).window
+			else Object.assign(globalThis, { window: priorWindow })
+		}
 	})
 })

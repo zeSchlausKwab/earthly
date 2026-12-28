@@ -80,15 +80,24 @@ import {
 	BROWSER_EDITOR_TOOLS,
 	BROWSER_ENTITY_TOOLS,
 	BROWSER_EXTERNAL_TOOLS,
+	BROWSER_TIME_MAP_TOOLS,
 	READ_ONLY_TOOLS,
 	mutatesDraft,
 	needsExternalQueries,
 } from './catalog'
+import {
+	executePublishTimeMap,
+	executeReadTimeMap,
+	executeRemoveTimeMapStep,
+	executeUpsertTimeMapStep,
+	executeWriteTimeMapDraft,
+} from '@/features/chat/tools/time-map-tools'
 export {
 	BROWSER_EDITOR_TOOLS,
 	BROWSER_EXTERNAL_TOOLS,
 	BROWSER_MARKUP_TOOLS,
 	BROWSER_SYMBOL_TOOLS,
+	BROWSER_TIME_MAP_TOOLS,
 } from './catalog'
 
 const activeControllers = new Set<AbortController>()
@@ -330,10 +339,12 @@ export function createBrowserToolService(
 	let nextRunId = -1 // Separate from chat's positive, monotonically increasing run ids.
 	const names = [...BROWSER_EDITOR_TOOLS, ...(externalQueriesEnabled ? BROWSER_EXTERNAL_TOOLS : [])]
 	const entries = new Map<string, ReturnType<typeof registry.get>>(
-		[...names, ...BROWSER_DOCUMENT_TOOLS, ...BROWSER_ENTITY_TOOLS].map((name) => [
-			name,
-			registry.get(name),
-		]),
+		[
+			...names,
+			...BROWSER_DOCUMENT_TOOLS,
+			...BROWSER_ENTITY_TOOLS,
+			...BROWSER_TIME_MAP_TOOLS,
+		].map((name) => [name, registry.get(name)]),
 	)
 	function assertToolAllowed(name: string, args: Record<string, unknown>) {
 		if (needsExternalQueries(name, args) && !useWebMcpStore.getState().externalQueriesEnabled)
@@ -366,7 +377,8 @@ export function createBrowserToolService(
 			annotations: {
 				readOnlyHint: readOnly,
 				untrustedContentHint: true,
-				consequentialHint: name === 'earthly_publish_publication',
+				consequentialHint:
+					name === 'earthly_publish_publication' || name === 'earthly_publish_time_map',
 			},
 			execute: async (input, context) => {
 				let release: (() => void) | null = null
@@ -1106,9 +1118,43 @@ export function createBrowserToolService(
 		),
 	]
 
+	const timeMapTools: BrowserTool[] = BROWSER_TIME_MAP_TOOLS.map((name) => {
+		const entry = registry.get(name)
+		if (!entry || entry.kind !== 'host-builtin')
+			throw new Error(`Missing shared Time Map tool: ${name}`)
+		const readOnly = name === 'read_time_map'
+		const schema = browserSchema(entry.schema.function.parameters)
+		const inputSchema: ToolJsonSchema = {
+			...schema,
+			additionalProperties: false,
+		}
+		return tool(
+			`earthly_${name}`,
+			browserDescription(entry.schema.function.description),
+			inputSchema,
+			readOnly,
+			async (args, signal) => {
+				assertToolAllowed(name, args)
+				const context = { signal }
+				if (name === 'read_time_map') return executeReadTimeMap(args, context)
+				if (name === 'write_time_map_draft') return executeWriteTimeMapDraft(args, context)
+				if (name === 'upsert_time_map_step') return executeUpsertTimeMapStep(args, context)
+				if (name === 'remove_time_map_step') return executeRemoveTimeMapStep(args)
+				if (args.dryRun !== true && args.confirm !== true) {
+					throw new BrowserToolError(
+						'confirmation_required',
+						'Publishing a Time Map requires explicit confirm=true (or dryRun=true to preview).',
+					)
+				}
+				return executePublishTimeMap(args, context, { requireConfirm: true })
+			},
+		)
+	})
+
 	tools.push(
 		...markupTools,
 		...symbolTools,
+		...timeMapTools,
 		...createLifecycleTools({
 			tool,
 			owner: sessionOwner,

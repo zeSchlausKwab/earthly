@@ -24,15 +24,22 @@ import {
 	LIVE_BEACON_KIND,
 	MAP_CONTEXT_KIND,
 	TEMPORAL_SIGHTING_KIND,
+	TIME_MAP_KIND,
 } from '@/lib/nostr/kinds'
 import {
+	extractTaxonomy,
 	getBbox,
 	getContextRefs,
 	getGeohash,
-	getHashtags,
-	getLabels,
 	getReferencedAddresses,
 } from '@/lib/nostr/tags'
+import {
+	formatTemporalRange,
+	getTimeMapContent,
+	getTimeMapDefaultLanding,
+	getTimeMapSlug,
+	getTimeMapSteps,
+} from '@/lib/nostr/time-map'
 import {
 	coordinateToNaddrReference,
 	parseNostrAddressReference,
@@ -50,11 +57,14 @@ const KIND_TO_ENTITY_TYPE: Record<number, string> = {
 	[ARTICLE_KIND]: 'story',
 	[LIVE_BEACON_KIND]: 'beacon',
 	[TEMPORAL_SIGHTING_KIND]: 'sighting',
+	[TIME_MAP_KIND]: 'time-map',
 }
 
 const RELAY_TIMEOUT_MS = 10_000
 /** Cap on returned long-form body text (story Markdown, descriptions). */
 const MAX_BODY_CHARS = 20_000
+/** Cap on each Time Map step's Markdown preview returned in `read_entity`. */
+const MAX_TIME_MAP_STEP_PREVIEW_CHARS = 500
 /** Maximum dataset feature inventory page size. */
 const MAX_FEATURE_LIST = 150
 /** Cap on a single serialized feature returned via `featureId`. */
@@ -448,6 +458,52 @@ function shapeGroup(event: NostrEvent): Record<string, unknown> {
 	}
 }
 
+function shapeTimeMap(event: NostrEvent): Record<string, unknown> {
+	const content = getTimeMapContent(event)
+	const steps = getTimeMapSteps(event)
+	const defaultLanding = getTimeMapDefaultLanding(event)
+	const slug = getTimeMapSlug(event)
+	let anyStepTruncated = false
+
+	const stepInventory = steps.map((step) => {
+		const preview = truncate(step.content ?? '', MAX_TIME_MAP_STEP_PREVIEW_CHARS)
+		if (preview.truncated) anyStepTruncated = true
+		return {
+			id: step.id,
+			at: step.at,
+			...(step.end ? { end: step.end } : {}),
+			formattedDate: formatTemporalRange(step.at, step.end),
+			...(step.label ? { label: step.label } : {}),
+			layers: step.layers,
+			...(step.baseLayerOverrides ? { baseLayerOverrides: step.baseLayerOverrides } : {}),
+			...(step.camera ? { camera: step.camera } : {}),
+			content: preview.text,
+			contentChars: (step.content ?? '').length,
+			...(preview.truncated ? { contentTruncated: true } : {}),
+		}
+	})
+
+	return {
+		title: content.title,
+		...(content.summary ? { summary: content.summary } : {}),
+		...(content.image ? { image: content.image } : {}),
+		...(slug ? { slug } : {}),
+		defaultLanding,
+		...(content.initialView ? { initialView: content.initialView } : {}),
+		baseLayers: content.baseLayers ?? [],
+		stepCount: steps.length,
+		steps: stepInventory,
+		...(anyStepTruncated
+			? {
+					readHint:
+						'Use read_time_map with this reference (and optional step or at filter) to inspect full step Markdown.',
+				}
+			: {}),
+		referencedMentions: toMentions(getReferencedAddresses(event)),
+		attachedContextRefs: getContextRefs(event),
+	}
+}
+
 function shapeTimestamped(event: NostrEvent): Record<string, unknown> {
 	const content = parseContentJson(event)
 	const description = str(content.description)
@@ -466,7 +522,7 @@ const readEntitySchema: Tool = {
 	function: {
 		name: 'read_entity',
 		description:
-			"Fetch ONE Earthly entity's content by reference — use after search_entities (which only returns summaries) or when the user attaches/mentions an entity. Accepts an naddr (nostr:naddr1…), including an encoded #featureId selector, or a kind:pubkey:d coordinate. Returns Story Markdown, opening presentation, inline-view diagnostics and referenced mentions (read_story_draft provides a complete editable copy if truncated), a group/context's content and curated references, or a dataset's metadata and feature inventory. Dataset inventory rows include ready-to-cite fine-grained references, OSM references when present, Point coordinates, compact semantic properties, and bounded summaries of existing map callouts. Page the inventory using nextOffset and the same reference plus revisionId; stop when nextOffset is null. Pages contain at most 150 features. An explicit featureId overrides the selector in reference.",
+			"Fetch ONE Earthly entity's content and structured taxonomy { hashtags, topics, regions, roles } by reference — use after search_entities (which only returns summaries) or when the user attaches/mentions an entity. Accepts an naddr (nostr:naddr1…), including an encoded #featureId selector, or a kind:pubkey:d coordinate. Returns Story Markdown, opening presentation, inline-view diagnostics and referenced mentions (read_story_draft provides a complete editable copy if truncated), a Time Map's (kind 37528) metadata, defaultLanding, baseLayers, and chronological step inventory with id, at, end, label, layers, and content preview, a group/context's content and curated references, or a dataset's metadata and feature inventory. Dataset inventory rows include ready-to-cite fine-grained references, OSM references when present, Point coordinates, compact semantic properties, and bounded summaries of existing map callouts. Page the inventory using nextOffset and the same reference plus revisionId; stop when nextOffset is null. Pages contain at most 150 features. An explicit featureId overrides the selector in reference.",
 		parameters: {
 			type: 'object',
 			properties: {
@@ -579,12 +635,20 @@ export function registerEntityTools(register: (entry: ToolEntry) => void): void 
 				shaped = shapeStory(event)
 			} else if (ref.kind === MAP_CONTEXT_KIND) {
 				shaped = shapeGroup(event)
+			} else if (ref.kind === TIME_MAP_KIND) {
+				shaped = shapeTimeMap(event)
 			} else {
 				shaped = shapeTimestamped(event)
 			}
 
-			const hashtags = getHashtags(event)
-			const labels = getLabels(event)
+			const fullTaxonomy = extractTaxonomy(event)
+			const taxonomy = {
+				hashtags: [...fullTaxonomy.hashtags],
+				topics: [...fullTaxonomy.topics],
+				regions: [...fullTaxonomy.regions],
+				roles: [...fullTaxonomy.roles],
+			}
+			const labels = fullTaxonomy.categories
 			return {
 				ok: true,
 				type,
@@ -595,7 +659,11 @@ export function registerEntityTools(register: (entry: ToolEntry) => void): void 
 				revisionId: event.id,
 				...(getBbox(event) ? { bbox: getBbox(event) } : {}),
 				...(getGeohash(event) ? { geohash: getGeohash(event) } : {}),
-				...(hashtags.length > 0 ? { hashtags } : {}),
+				hashtags: taxonomy.hashtags,
+				topics: taxonomy.topics,
+				regions: taxonomy.regions,
+				roles: taxonomy.roles,
+				taxonomy,
 				...(labels.length > 0 ? { labels } : {}),
 				...shaped,
 			}

@@ -43,3 +43,13 @@ test('browserDescription rewrites Phase 2 symbol pack and custom symbol tool nam
 		'Call earthly_list_symbol_packs to browse presets and earthly_register_custom_symbol to add map-local NIP-30 icons.',
 	)
 })
+
+test('browserDescription rewrites Time Map tool names', () => {
+	expect(
+		browserDescription(
+			'Use read_time_map, write_time_map_draft, upsert_time_map_step, remove_time_map_step, and publish_time_map.',
+		),
+	).toBe(
+		'Use earthly_read_time_map, earthly_write_time_map_draft, earthly_upsert_time_map_step, earthly_remove_time_map_step, and earthly_publish_time_map.',
+	)
+})

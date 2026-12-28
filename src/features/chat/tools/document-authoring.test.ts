@@ -13,6 +13,7 @@ import {
 	prepareAtlasDocument,
 	prepareStoryDocument,
 	readDocumentDraft,
+	readDraftWithTaxonomy,
 	writeDocumentDraft,
 	type DocumentAuthoringContext,
 	type PreparedDocumentChange,
@@ -633,5 +634,75 @@ describe('shared draft-only document authoring', () => {
 			'whole Map or Story',
 		)
 		expect(() => canonicalDocumentReference('earthly-draft:%GG')).toThrow('Malformed')
+	})
+
+	test('persists, reads back, validates, and undoes hybrid taxonomy on Story and Atlas drafts', async () => {
+		writeStoryDraft('story-tax', { title: 'Tagged Story', content: 'Body' }, null)
+		let undoStory: (() => boolean) | undefined
+		const storyResult = await writeDocumentDraft(
+			'story',
+			{
+				topics: ['Geopolitics', 'energy'],
+				regions: ['cu', 'US'],
+				hashtags: ['#Cuba Grid', 'energy'],
+			},
+			context('story-tax', {
+				didCommit: (change) => {
+					undoStory = change.undo
+				},
+			}),
+		)
+		expect(storyResult).toMatchObject({
+			ok: true,
+			taxonomy: {
+				topics: ['geopolitics', 'energy'],
+				regions: ['CU', 'US'],
+				hashtags: ['cuba-grid'],
+			},
+		})
+		const readStory = await readDocumentDraft('story', {}, context('story-tax'))
+		expect(readStory.taxonomy).toEqual({
+			topics: ['geopolitics', 'energy'],
+			regions: ['CU', 'US'],
+			hashtags: ['cuba-grid'],
+		})
+		expect(undoStory?.()).toBe(true)
+		expect((await readDocumentDraft('story', {}, context('story-tax'))).taxonomy).toEqual({
+			topics: [],
+			regions: [],
+			hashtags: [],
+		})
+
+		writeGroupEditorDraft('atlas-tax', atlas, null)
+		const atlasResult = await writeDocumentDraft(
+			'atlas',
+			{
+				topics: ['history'],
+				regions: ['de'],
+				hashtags: ['#Westphalia 1648'],
+			},
+			context('atlas-tax'),
+		)
+		expect(atlasResult).toMatchObject({
+			ok: true,
+			taxonomy: {
+				topics: ['history'],
+				regions: ['DE'],
+				hashtags: ['westphalia-1648'],
+			},
+		})
+		await expect(
+			writeDocumentDraft(
+				'atlas',
+				{ topics: ['invalid-topic'] },
+				context('atlas-tax', {
+					resolveTarget: () => ({
+						draftKey: 'atlas-tax',
+						created: false,
+						expectedRevision: documentDraftRevision(readDraftWithTaxonomy('atlas', 'atlas-tax', null)),
+					}),
+				}),
+			),
+		).rejects.toThrow(/Valid earthly:topic values/)
 	})
 })

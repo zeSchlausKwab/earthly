@@ -8,6 +8,7 @@
  */
 
 import { BUNDLED_DISPLAY_ICON_IDS } from '@/features/geo-editor/icons/displayIcon'
+import { EARTHLY_TOPIC_VOCAB_TEXT, TAXONOMY_AUTHORING_SCHEMA_PROPERTIES } from './taxonomy'
 import type { Tool, ToolJsonSchema } from './types'
 
 const PREDICATE_FIELD_DESCRIPTION =
@@ -232,8 +233,9 @@ export const geoStaticToolSchemas: Tool[] = [
 		function: {
 			name: 'set_dataset_metadata',
 			description:
-				'Set DATASET-level metadata for the current dataset: its name, description, and arbitrary collection-level properties. ' +
-				'Use this to NAME a dataset — do NOT stamp dataset_name/dataset_description onto every feature. ' +
+				'Set DATASET-level metadata for the current dataset: its name, description, hybrid taxonomy (topics, regions, hashtags), and arbitrary collection-level properties. ' +
+				'Use this to NAME and TAG a dataset — do NOT stamp dataset_name/dataset_description onto every feature. ' +
+				`Canonical earthly:topic vocabulary: ${EARTHLY_TOPIC_VOCAB_TEXT}. ` +
 				'Only provided fields are changed; properties are MERGED into the existing collection properties. Read current values via get_editor_state.',
 			parameters: {
 				type: 'object',
@@ -246,6 +248,7 @@ export const geoStaticToolSchemas: Tool[] = [
 						type: 'string',
 						description: 'Dataset description.',
 					},
+					...TAXONOMY_AUTHORING_SCHEMA_PROPERTIES,
 					properties: {
 						type: 'object',
 						description:

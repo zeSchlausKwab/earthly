@@ -18,6 +18,7 @@ import {
 import {
 	documentDraftRevision,
 	commitPreparedDocumentChange,
+	readDraftWithTaxonomy,
 	type AuthoringDocumentKind,
 	type AuthoringDocumentDraft,
 	type PreparedDocumentChange,
@@ -89,7 +90,7 @@ export function createDocumentRebaseTools(options: {
 			)
 	}
 	function read(kind: AuthoringDocumentKind, key: string): AuthoringDocumentDraft | null {
-		return kind === 'story' ? readStoryDraft(key, owner) : readGroupEditorDraft(key, owner)
+		return readDraftWithTaxonomy(kind, key, owner)
 	}
 	function sourceRef(
 		kind: AuthoringDocumentKind,

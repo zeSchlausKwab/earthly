@@ -54,6 +54,14 @@ import {
 	STORY_VIEW_AUTHORING_HINT,
 	storyPresentationSchema,
 } from './story-presentation'
+import {
+	EARTHLY_TOPIC_VOCAB_TEXT,
+	hasAnyTaxonomy,
+	normalizeTaxonomyInput,
+	readDraftTaxonomy,
+	TAXONOMY_AUTHORING_SCHEMA_PROPERTIES,
+	writeDraftTaxonomy,
+} from './taxonomy'
 
 const MAX_TITLE_CHARS = 300
 const MAX_SUMMARY_CHARS = 2_000
@@ -180,7 +188,7 @@ export const writeStoryDraftSchema: Tool = {
 	type: 'function',
 	function: {
 		name: 'write_story_draft',
-		description: `Write a permitted local Story using workingTarget, or create a separate Story with createNew=true when creation is enabled. Supports MapPresentationV1 and inline earthly-view blocks. This never publishes or changes the visible editor. Read existing content first; preserve unrelated text and view data. Changes follow the user's review setting. ${MENTION_SYNTAX_HINT}`,
+		description: `Write a permitted local Story using workingTarget, or create a separate Story with createNew=true when creation is enabled. Supports MapPresentationV1, inline earthly-view blocks, and hybrid taxonomy (topics from ${EARTHLY_TOPIC_VOCAB_TEXT}, ISO-3166-1 regions, normalized #t hashtags). This never publishes or changes the visible editor. Read existing content first; preserve unrelated text and view data. Changes follow the user's review setting. ${MENTION_SYNTAX_HINT}`,
 		parameters: {
 			type: 'object',
 			properties: {
@@ -201,6 +209,7 @@ export const writeStoryDraftSchema: Tool = {
 					description: `The full Markdown body; omit on a scoped existing local draft to preserve user prose and named views. ${MENTION_SYNTAX_HINT} ${STORY_VIEW_AUTHORING_HINT}`,
 				},
 				presentation: storyPresentationSchema,
+				...TAXONOMY_AUTHORING_SCHEMA_PROPERTIES,
 				createNew: {
 					type: 'boolean',
 					description:
@@ -272,15 +281,27 @@ export function registerStoryTools(
 				scoped?.kind === 'story' ? scoped.draftKey : (target?.draftKey ?? NEW_STORY_DRAFT_KEY)
 			// A public address permits reading the published source, not a private local edit slot.
 			const draft = run?.workingSet && !scoped ? null : readStoryDraft(draftKey)
+			const draftTaxonomy =
+				run?.workingSet && !scoped
+					? null
+					: readDraftTaxonomy('story', draftKey, accounts.active?.pubkey ?? null)
 			sessionReadDraftKeys.add(ownershipKey(draftKey, context?.run?.chatId))
 			if (scoped)
 				sessionReadDraftRevisions.set(ownershipKey(draftKey, run?.chatId), JSON.stringify(draft))
 			if (!draft) {
+				const publishedTaxonomy = target
+					? {
+							topics: [...target.story.topics],
+							regions: [...target.story.regions],
+							hashtags: [...target.story.hashtags],
+						}
+					: null
 				return {
 					ok: true,
 					exists: Boolean(target),
 					draftKey,
 					source: target ? 'published' : 'empty',
+					...(publishedTaxonomy ? { taxonomy: publishedTaxonomy } : {}),
 					draft: target
 						? {
 								title: target.story.article.title ?? null,
@@ -288,6 +309,13 @@ export function registerStoryTools(
 								image: target.story.article.image ?? null,
 								markdown: target.story.article.content ?? null,
 								presentation: target.story.article.presentation ?? null,
+								...(publishedTaxonomy
+									? {
+											topics: publishedTaxonomy.topics,
+											regions: publishedTaxonomy.regions,
+											hashtags: publishedTaxonomy.hashtags,
+										}
+									: {}),
 								mapAuthoring: describeStoryMapContent(
 									target.story.article.presentation,
 									target.story.article.content,
@@ -297,6 +325,11 @@ export function registerStoryTools(
 						: null,
 				}
 			}
+			const effectiveTaxonomy = draftTaxonomy ?? {
+				topics: target ? [...target.story.topics] : [],
+				regions: target ? [...target.story.regions] : [],
+				hashtags: target ? [...target.story.hashtags] : [],
+			}
 			return {
 				ok: true,
 				exists: true,
@@ -304,12 +337,16 @@ export function registerStoryTools(
 				authoredByThisSession: sessionOwnedDraftKeys.has(
 					ownershipKey(draftKey, context?.run?.chatId),
 				),
+				taxonomy: effectiveTaxonomy,
 				draft: {
 					title: draft.title ?? null,
 					summary: draft.summary ?? null,
 					image: draft.image ?? null,
 					markdown: draft.content ?? null,
 					presentation: draft.presentation ?? null,
+					topics: effectiveTaxonomy.topics,
+					regions: effectiveTaxonomy.regions,
+					hashtags: effectiveTaxonomy.hashtags,
 					mapAuthoring: describeStoryMapContent(draft.presentation, draft.content),
 					updatedAt: draft.updatedAt,
 				},
@@ -374,6 +411,15 @@ export function registerStoryTools(
 				)
 			}
 			const existing = readStoryDraft(draftKey)
+			const existingTaxonomy = readDraftTaxonomy('story', draftKey, ownerPubkey)
+			const baseTaxonomy = existingTaxonomy ?? (target
+				? {
+						topics: [...target.story.topics],
+						regions: [...target.story.regions],
+						hashtags: [...target.story.hashtags],
+					}
+				: null)
+			const taxonomyInput = normalizeTaxonomyInput(args, baseTaxonomy)
 			if (
 				run?.workingSet &&
 				existing &&
@@ -524,6 +570,9 @@ export function registerStoryTools(
 				// existing target/reference approvals; omitted future data stays opaque.
 				...mapContent,
 			})
+			if (taxonomyInput.provided || hasAnyTaxonomy(taxonomyInput.taxonomy)) {
+				writeDraftTaxonomy('story', draftKey, taxonomyInput.taxonomy, ownerPubkey)
+			}
 			const savedStory = readStoryDraft(draftKey)
 			if (
 				run &&
@@ -558,6 +607,7 @@ export function registerStoryTools(
 							}
 							if (existing) writeStoryDraft(draftKey, existing)
 							else clearStoryDraft(draftKey)
+							writeDraftTaxonomy('story', draftKey, existingTaxonomy, ownerPubkey)
 							if (getStoryEditorTarget()?.draftKey === draftKey)
 								requestOpenStoryEditor(target?.story, draftKey)
 						},
@@ -575,6 +625,7 @@ export function registerStoryTools(
 				draftKey,
 				mode: target ? 'edit' : 'create',
 				workingTarget: scoped?.id,
+				taxonomy: taxonomyInput.taxonomy,
 				stats: {
 					titleChars: title.trim().length,
 					markdownChars: normalizedBody.markdown.length,

@@ -25,10 +25,13 @@ import {
 	canonicalDocumentReference,
 	documentDraftRevision,
 	listDocumentDrafts,
+	readDraftWithTaxonomy,
 	type AuthoringDocumentKind,
 	type DocumentAuthoringContext,
 	type DocumentAuthoringSource,
+	type StoryDocumentDraft,
 } from '@/features/chat/tools/document-authoring'
+import { listTimeMapDrafts } from '@/features/chat/tools/time-map-tools'
 import type { ToolJsonSchema } from '@/features/chat/tools/types'
 import type { BrowserTool } from './platform'
 import { BrowserToolError } from './mapContext'
@@ -59,7 +62,7 @@ interface Lease {
 }
 
 /** Compare editable Story content while ignoring view-only tab state and autosave timestamps. */
-function storyEditableContentRevision(draft: StoryDraft | null): string | null {
+function storyEditableContentRevision(draft: StoryDocumentDraft | null): string | null {
 	if (!draft) return null
 	return documentDraftRevision({
 		title: draft.title ?? '',
@@ -67,6 +70,9 @@ function storyEditableContentRevision(draft: StoryDraft | null): string | null {
 		image: draft.image ?? '',
 		content: draft.content ?? '',
 		...(Object.hasOwn(draft, 'presentation') ? { presentation: draft.presentation } : {}),
+		...(draft.topics?.length ? { topics: draft.topics } : {}),
+		...(draft.regions?.length ? { regions: draft.regions } : {}),
+		...(draft.hashtags?.length ? { hashtags: draft.hashtags } : {}),
 		...(draft.publication ? { publication: draft.publication } : {}),
 		updatedAt: 0,
 	})
@@ -105,7 +111,7 @@ export function createDocumentTools(options: {
 			)
 	}
 	function draft(kind: AuthoringDocumentKind, key: string) {
-		return kind === 'story' ? readStoryDraft(key, owner) : readGroupEditorDraft(key, owner)
+		return readDraftWithTaxonomy(kind, key, owner)
 	}
 	function issue(
 		kind: AuthoringDocumentKind,
@@ -224,6 +230,19 @@ export function createDocumentTools(options: {
 			async (_args, signal) => {
 				assertActive(signal)
 				const drafts = listDocumentDrafts(owner)
+				const timeMapDrafts = listTimeMapDrafts(owner).map((entry) => ({
+					kind: 'time-map' as const,
+					draftKey: entry.draftKey,
+					title: entry.title || 'Untitled Time Map',
+					stepCount: entry.steps.length,
+					defaultLanding: entry.defaultLanding,
+					taxonomy: {
+						topics: entry.topics,
+						regions: entry.regions,
+						hashtags: entry.hashtags,
+					},
+					updatedAt: entry.updatedAt,
+				}))
 				const availableSources = sources()
 				assertActive(signal)
 				creationGranted = true
@@ -231,6 +250,7 @@ export function createDocumentTools(options: {
 					ok: true,
 					creationToken,
 					drafts,
+					timeMapDrafts,
 					sources: availableSources,
 					coordinates:
 						'Cameras use [longitude, latitude]. Local Map layers use {kind:"local-map",workspaceId:"..."}. Story layers require matching semantic prose references.',
@@ -489,7 +509,7 @@ export function createDocumentTools(options: {
 						)
 					flushDocumentDraftForm('story', key, owner)
 					checkAccount()
-					const current = readStoryDraft(key, owner)
+					const current = readDraftWithTaxonomy('story', key, owner) as StoryDocumentDraft | null
 					const revisionMatches = current && lease.revision === documentDraftRevision(current)
 					const previewHydrationMatches =
 						current &&
