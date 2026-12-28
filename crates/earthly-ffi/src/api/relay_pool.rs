@@ -1074,7 +1074,10 @@ mod tests {
 
         // 2. Public geo, story, atlas, sighting, comment, reaction, and wallet writes include
         // Earthly + public defaults + NIP-65 write relays (never read-only or purplepag.es).
-        for public_kind in [37_515u16, 37_517, 37_518, 37_520, 37_522, 30_023, 7, 7_375, 7_376, 9_321, 10_019, 17_375] {
+        for public_kind in [
+            37_515u16, 37_517, 37_518, 37_520, 37_522, 37_528, 30_023, 7, 7_375, 7_376, 9_321,
+            10_019, 17_375,
+        ] {
             let writes = resolve_write_relays(&seed, Some(public_kind));
             assert!(writes.contains(&PRIMARY_EARTHLY_RELAY.to_owned()), "kind {public_kind}");
             assert!(writes.contains(&"wss://relay.damus.io".to_owned()), "kind {public_kind}");

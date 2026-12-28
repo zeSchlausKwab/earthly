@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 base64 = "0.22"
 chacha20poly1305 = "0.10"
+earthly-domain = { path = "../earthly-domain" }
 nostr = "0.44.1"
 rand = "0.8"
 rusqlite = { version = "0.32.1", features = ["bundled"] }

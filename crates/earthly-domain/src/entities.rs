@@ -6,8 +6,10 @@ use thiserror::Error;
 
 use crate::kinds::*;
 use crate::tags::{
-    ImetaAttachment, get_bbox, get_context_refs, get_expiration, get_geohash, get_hashtags,
-    get_images, get_labels, get_referenced_addresses, get_tag_value, parse_blob_references,
+    EntityTaxonomy, ImetaAttachment, extract_taxonomy, get_bbox, get_comment_step_id,
+    get_context_refs, get_expiration, get_geohash, get_hashtags, get_images, get_labels,
+    get_referenced_addresses, get_regions, get_roles, get_tag_value, get_topics,
+    is_snapshot_dataset, parse_blob_references,
 };
 
 /// Transport-neutral Nostr event representation (usable on native & WASM without
@@ -39,6 +41,16 @@ impl RawNostrEvent {
             return false;
         };
         value.get("modelVersion").and_then(|v| v.as_str()) == Some(MODEL_VERSION)
+    }
+
+    /// Extract the complete hybrid NIP-32 + `#t` taxonomy for this event.
+    pub fn taxonomy(&self) -> EntityTaxonomy {
+        extract_taxonomy(&self.tags)
+    }
+
+    /// True when this event carries `earthly:role` = `"snapshot"`.
+    pub fn is_snapshot_dataset(&self) -> bool {
+        is_snapshot_dataset(&self.tags)
     }
 }
 
@@ -102,6 +114,12 @@ pub struct MapDataset {
     pub geohash: Option<String>,
     pub hashtags: Vec<String>,
     pub labels: Vec<String>,
+    #[serde(default)]
+    pub topics: Vec<String>,
+    #[serde(default)]
+    pub regions: Vec<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
     pub context_refs: Vec<String>,
     pub blobs: Vec<BlobReference>,
     pub checksum: Option<String>,
@@ -180,11 +198,29 @@ impl MapDataset {
             geohash: get_geohash(&event.tags).map(str::to_owned),
             hashtags: get_hashtags(&event.tags),
             labels: get_labels(&event.tags),
+            topics: get_topics(&event.tags),
+            regions: get_regions(&event.tags),
+            roles: get_roles(&event.tags),
             context_refs: get_context_refs(&event.tags),
             blobs: parse_blob_references(&event.tags),
             checksum: get_tag_value(&event.tags, "checksum").map(str::to_owned),
             version: get_tag_value(&event.tags, "v").map(str::to_owned),
         })
+    }
+
+    pub fn taxonomy(&self) -> EntityTaxonomy {
+        EntityTaxonomy {
+            categories: self.labels.clone(),
+            topics: self.topics.clone(),
+            regions: self.regions.clone(),
+            roles: self.roles.clone(),
+            hashtags: self.hashtags.clone(),
+        }
+    }
+
+    /// True when this Map carries `earthly:role` = `"snapshot"` (Time Map child snapshot).
+    pub fn is_snapshot(&self) -> bool {
+        self.roles.iter().any(|role| role == "snapshot")
     }
 }
 
@@ -202,6 +238,8 @@ pub struct GeoComment {
     pub root_kind: Option<u16>,
     pub parent_address: Option<String>,
     pub parent_kind: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_id: Option<String>,
     pub bbox: Option<Bounds>,
 }
 
@@ -233,6 +271,7 @@ impl GeoComment {
             root_kind: get_tag_value(&event.tags, "K").and_then(|v| v.parse().ok()),
             parent_address: get_tag_value(&event.tags, "a").map(str::to_owned),
             parent_kind: get_tag_value(&event.tags, "k").and_then(|v| v.parse().ok()),
+            step_id: get_comment_step_id(&event.tags),
             bbox: get_bbox(&event.tags),
         })
     }
@@ -263,6 +302,12 @@ pub struct AtlasGroup {
     pub context_refs: Vec<String>,
     pub hashtags: Vec<String>,
     pub labels: Vec<String>,
+    #[serde(default)]
+    pub topics: Vec<String>,
+    #[serde(default)]
+    pub regions: Vec<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
     pub schema_hash: Option<String>,
     pub schema_json: Option<String>,
     pub bbox: Option<Bounds>,
@@ -318,6 +363,9 @@ impl AtlasGroup {
             context_refs: get_context_refs(&event.tags),
             hashtags: get_hashtags(&event.tags),
             labels: get_labels(&event.tags),
+            topics: get_topics(&event.tags),
+            regions: get_regions(&event.tags),
+            roles: get_roles(&event.tags),
             schema_hash: get_tag_value(&event.tags, "schema-hash").map(str::to_owned),
             schema_json: body
                 .get("schema")
@@ -325,6 +373,16 @@ impl AtlasGroup {
                 .and_then(|v| serde_json::to_string(v).ok()),
             bbox: get_bbox(&event.tags),
         })
+    }
+
+    pub fn taxonomy(&self) -> EntityTaxonomy {
+        EntityTaxonomy {
+            categories: self.labels.clone(),
+            topics: self.topics.clone(),
+            regions: self.regions.clone(),
+            roles: self.roles.clone(),
+            hashtags: self.hashtags.clone(),
+        }
     }
 }
 
@@ -418,6 +476,12 @@ pub struct StoryArticle {
     pub referenced_addresses: Vec<String>,
     pub hashtags: Vec<String>,
     pub labels: Vec<String>,
+    #[serde(default)]
+    pub topics: Vec<String>,
+    #[serde(default)]
+    pub regions: Vec<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
     pub bbox: Option<Bounds>,
 }
 
@@ -476,8 +540,21 @@ impl StoryArticle {
             referenced_addresses: get_referenced_addresses(&event.tags),
             hashtags: get_hashtags(&event.tags),
             labels: get_labels(&event.tags),
+            topics: get_topics(&event.tags),
+            regions: get_regions(&event.tags),
+            roles: get_roles(&event.tags),
             bbox: get_bbox(&event.tags),
         })
+    }
+
+    pub fn taxonomy(&self) -> EntityTaxonomy {
+        EntityTaxonomy {
+            categories: self.labels.clone(),
+            topics: self.topics.clone(),
+            regions: self.regions.clone(),
+            roles: self.roles.clone(),
+            hashtags: self.hashtags.clone(),
+        }
     }
 }
 
@@ -494,6 +571,16 @@ pub struct LiveBeacon {
     pub status: Option<String>,
     pub expires_at: Option<u64>,
     pub images: Vec<ImetaAttachment>,
+    #[serde(default)]
+    pub hashtags: Vec<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub topics: Vec<String>,
+    #[serde(default)]
+    pub regions: Vec<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
 }
 
 impl LiveBeacon {
@@ -527,7 +614,22 @@ impl LiveBeacon {
                 .map(str::to_owned),
             expires_at: get_expiration(&event.tags),
             images: get_images(&event.tags),
+            hashtags: get_hashtags(&event.tags),
+            labels: get_labels(&event.tags),
+            topics: get_topics(&event.tags),
+            regions: get_regions(&event.tags),
+            roles: get_roles(&event.tags),
         })
+    }
+
+    pub fn taxonomy(&self) -> EntityTaxonomy {
+        EntityTaxonomy {
+            categories: self.labels.clone(),
+            topics: self.topics.clone(),
+            regions: self.regions.clone(),
+            roles: self.roles.clone(),
+            hashtags: self.hashtags.clone(),
+        }
     }
 }
 
@@ -547,6 +649,16 @@ pub struct TemporalSighting {
     pub end: Option<u64>,
     pub expires_at: Option<u64>,
     pub images: Vec<ImetaAttachment>,
+    #[serde(default)]
+    pub hashtags: Vec<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub topics: Vec<String>,
+    #[serde(default)]
+    pub regions: Vec<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
 }
 
 impl TemporalSighting {
@@ -590,7 +702,22 @@ impl TemporalSighting {
             end: body.get("end").and_then(|v| v.as_u64()),
             expires_at: get_expiration(&event.tags),
             images: get_images(&event.tags),
+            hashtags: get_hashtags(&event.tags),
+            labels: get_labels(&event.tags),
+            topics: get_topics(&event.tags),
+            regions: get_regions(&event.tags),
+            roles: get_roles(&event.tags),
         })
+    }
+
+    pub fn taxonomy(&self) -> EntityTaxonomy {
+        EntityTaxonomy {
+            categories: self.labels.clone(),
+            topics: self.topics.clone(),
+            regions: self.regions.clone(),
+            roles: self.roles.clone(),
+            hashtags: self.hashtags.clone(),
+        }
     }
 }
 
@@ -707,5 +834,58 @@ mod tests {
         };
         let ds = MapDataset::parse(&map_ev).unwrap();
         assert_eq!(ds.name.as_deref(), Some("Earthly integration demo"));
+    }
+
+    #[test]
+    fn parses_step_anchored_time_map_comment_and_snapshot_dataset() {
+        let author = "a".repeat(64);
+        let tm_addr = format!("{TIME_MAP_KIND}:{author}:cuba-crisis-2026");
+        let comment_ev = RawNostrEvent {
+            id: "c1".to_owned(),
+            pubkey: "e".repeat(64),
+            created_at: 1_798_329_700,
+            kind: GEO_COMMENT_KIND,
+            tags: vec![
+                vec!["d".to_owned(), "comment-1".to_owned()],
+                vec!["K".to_owned(), TIME_MAP_KIND.to_string()],
+                vec!["k".to_owned(), TIME_MAP_KIND.to_string()],
+                vec!["A".to_owned(), tm_addr.clone()],
+                vec!["a".to_owned(), tm_addr.clone()],
+                vec!["step".to_owned(), "day-14".to_owned()],
+            ],
+            content: r#"{"text":"Ship positions updated at Guantanamo."}"#.to_owned(),
+        };
+        let comment = GeoComment::parse(&comment_ev).unwrap();
+        assert_eq!(comment.root_kind, Some(TIME_MAP_KIND));
+        assert!(is_allowed_comment_root_kind(comment.root_kind.unwrap()));
+        assert_eq!(comment.root_address.as_deref(), Some(tm_addr.as_str()));
+        assert_eq!(comment.step_id.as_deref(), Some("day-14"));
+
+        let snap_map = RawNostrEvent {
+            id: "m-snap".to_owned(),
+            pubkey: author.clone(),
+            created_at: 1_798_329_600,
+            kind: GEO_EVENT_KIND,
+            tags: vec![
+                vec!["d".to_owned(), "cuba-2026-12-27".to_owned()],
+                vec!["L".to_owned(), "earthly:role".to_owned()],
+                vec!["l".to_owned(), "snapshot".to_owned(), "earthly:role".to_owned()],
+                vec!["L".to_owned(), "earthly:topic".to_owned()],
+                vec!["l".to_owned(), "geopolitics".to_owned(), "earthly:topic".to_owned()],
+                vec!["L".to_owned(), "ISO-3166-1".to_owned()],
+                vec!["l".to_owned(), "CU".to_owned(), "ISO-3166-1".to_owned()],
+                vec!["t".to_owned(), "cuba".to_owned()],
+                vec!["a".to_owned(), tm_addr],
+            ],
+            content: r#"{"type":"FeatureCollection","name":"Cuba Dec 27","features":[]}"#.to_owned(),
+        };
+        assert!(snap_map.is_snapshot_dataset());
+        let ds = MapDataset::parse(&snap_map).unwrap();
+        assert!(ds.is_snapshot());
+        assert_eq!(ds.topics, vec!["geopolitics"]);
+        assert_eq!(ds.regions, vec!["CU"]);
+        assert_eq!(ds.roles, vec!["snapshot"]);
+        assert_eq!(ds.hashtags, vec!["cuba"]);
+        assert_eq!(ds.taxonomy(), snap_map.taxonomy());
     }
 }

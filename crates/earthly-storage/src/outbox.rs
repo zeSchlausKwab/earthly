@@ -1020,6 +1020,12 @@ mod tests {
             .expect_err("beacon rejected");
         assert_eq!(error.code, "ephemeral-event-not-durable");
 
+        let time_map = signed_event(earthly_domain::TIME_MAP_KIND);
+        let queued_tm = store
+            .enqueue(enqueue_input(&time_map))
+            .expect("time map should enqueue durably");
+        assert_eq!(queued_tm.event_kind, earthly_domain::TIME_MAP_KIND);
+
         let event = signed_event(1);
         let mut value: serde_json::Value = serde_json::from_str(&event.as_json()).expect("event");
         value["content"] = serde_json::Value::String("tampered".to_string());

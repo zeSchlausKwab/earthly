@@ -93,7 +93,7 @@ impl EmbeddedRelay {
         }
         let kinds = [
             5_u16, 7, 1_630, 1_631, 1_632, 1_633, 9_735, 34_444, 37_515, 37_517, 37_518, 37_519,
-            37_520, 37_521, 37_522, 37_523,
+            37_520, 37_521, 37_522, 37_523, 37_528,
         ]
         .into_iter()
         .map(Kind::from)
@@ -119,7 +119,9 @@ impl EmbeddedRelay {
     /// Return recent Earthly v2 entities stored in the local LMDB relay database
     /// (both locally authored and synced from paired Nearby Field Session peers).
     pub async fn query_earthly_events(&self, limit: usize) -> Result<Vec<Event>, NodeError> {
-        let kinds = [37_515_u16, 37_517, 37_518, 37_519, 37_520, 37_521, 37_522]
+        let kinds = [
+            37_515_u16, 37_517, 37_518, 37_519, 37_520, 37_521, 37_522, 37_528,
+        ]
             .into_iter()
             .map(Kind::from)
             .collect::<Vec<_>>();

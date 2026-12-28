@@ -7,7 +7,7 @@ use earthly_agent::{
     earthly_tool_definitions, execute_local_offline_turn,
 };
 use earthly_domain::{
-    AtlasGroup, LiveBeacon, MapDataset, RawNostrEvent, StoryArticle, TemporalSighting,
+    AtlasGroup, LiveBeacon, MapDataset, RawNostrEvent, StoryArticle, TemporalSighting, TimeMap,
     diff_feature_collections, encode_geohash,
 };
 use earthly_geo::{
@@ -39,30 +39,37 @@ pub fn parse_pmtiles_header_json(bytes: &[u8]) -> Result<String, JsValue> {
     serde_json::to_string(&header).map_err(|err| JsValue::from_str(&err.to_string()))
 }
 
+pub(crate) fn parse_earthly_entity_json_inner(raw_event_json: &str) -> Result<String, String> {
+    let event: RawNostrEvent =
+        serde_json::from_str(raw_event_json).map_err(|err| err.to_string())?;
+    let parsed: serde_json::Value = match event.kind {
+        earthly_domain::GEO_EVENT_KIND => {
+            serde_json::to_value(MapDataset::parse(&event).map_err(|err| err.to_string())?)
+        }
+        earthly_domain::MAP_CONTEXT_KIND => {
+            serde_json::to_value(AtlasGroup::parse(&event).map_err(|err| err.to_string())?)
+        }
+        earthly_domain::ARTICLE_KIND => {
+            serde_json::to_value(StoryArticle::parse(&event).map_err(|err| err.to_string())?)
+        }
+        earthly_domain::LIVE_BEACON_KIND => {
+            serde_json::to_value(LiveBeacon::parse(&event).map_err(|err| err.to_string())?)
+        }
+        earthly_domain::TEMPORAL_SIGHTING_KIND => {
+            serde_json::to_value(TemporalSighting::parse(&event).map_err(|err| err.to_string())?)
+        }
+        earthly_domain::TIME_MAP_KIND => {
+            serde_json::to_value(TimeMap::parse(&event).map_err(|err| err.to_string())?)
+        }
+        other => return Err(format!("unsupported kind {other}")),
+    }
+    .map_err(|err| err.to_string())?;
+    serde_json::to_string(&parsed).map_err(|err| err.to_string())
+}
+
 #[wasm_bindgen]
 pub fn parse_earthly_entity_json(raw_event_json: &str) -> Result<String, JsValue> {
-    let event: RawNostrEvent = serde_json::from_str(raw_event_json)
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
-    let parsed: serde_json::Value = match event.kind {
-        earthly_domain::GEO_EVENT_KIND => serde_json::to_value(
-            MapDataset::parse(&event).map_err(|err| JsValue::from_str(&err.to_string()))?,
-        ),
-        earthly_domain::MAP_CONTEXT_KIND => serde_json::to_value(
-            AtlasGroup::parse(&event).map_err(|err| JsValue::from_str(&err.to_string()))?,
-        ),
-        earthly_domain::ARTICLE_KIND => serde_json::to_value(
-            StoryArticle::parse(&event).map_err(|err| JsValue::from_str(&err.to_string()))?,
-        ),
-        earthly_domain::LIVE_BEACON_KIND => serde_json::to_value(
-            LiveBeacon::parse(&event).map_err(|err| JsValue::from_str(&err.to_string()))?,
-        ),
-        earthly_domain::TEMPORAL_SIGHTING_KIND => serde_json::to_value(
-            TemporalSighting::parse(&event).map_err(|err| JsValue::from_str(&err.to_string()))?,
-        ),
-        other => return Err(JsValue::from_str(&format!("unsupported kind {other}"))),
-    }
-    .map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&parsed).map_err(|err| JsValue::from_str(&err.to_string()))
+    parse_earthly_entity_json_inner(raw_event_json).map_err(|err| JsValue::from_str(&err))
 }
 
 #[wasm_bindgen]
@@ -550,5 +557,40 @@ mod tests {
         assert_eq!(detect_vision_support_heuristic_inner("marvel-7b"), "no-vision");
         assert_eq!(detect_vision_support_heuristic_inner("vllm-llama3"), "no-vision");
         assert_eq!(detect_vision_support_heuristic_inner(""), "no-vision");
+    }
+
+    #[test]
+    fn parses_kind_37528_time_map_entity_json() {
+        let author = "a".repeat(64);
+        let raw_event = serde_json::json!({
+            "id": "1".repeat(64),
+            "pubkey": author,
+            "created_at": 1_798_329_600,
+            "kind": 37_528,
+            "tags": [
+                ["d", "cuba-crisis-2026"],
+                ["L", "earthly:topic"],
+                ["l", "geopolitics", "earthly:topic"],
+                ["t", "cuba"]
+            ],
+            "content": serde_json::json!({
+                "modelVersion": "earthly/2",
+                "version": 1,
+                "title": "Cuba Crisis 2026",
+                "steps": [
+                    {
+                        "id": "day-1",
+                        "at": "2026-12-27",
+                        "layers": [],
+                        "content": "Briefing"
+                    }
+                ]
+            }).to_string()
+        });
+        let parsed_json = parse_earthly_entity_json_inner(&raw_event.to_string()).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&parsed_json).unwrap();
+        assert_eq!(parsed["dTag"], "cuba-crisis-2026");
+        assert_eq!(parsed["content"]["title"], "Cuba Crisis 2026");
+        assert_eq!(parsed["topics"], serde_json::json!(["geopolitics"]));
     }
 }

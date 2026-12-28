@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use earthly_domain::{TIME_MAP_KIND, is_valid_time_map_content};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -106,7 +107,14 @@ impl DraftStore {
         }
         let parsed: serde_json::Value = serde_json::from_str(&input.geojson)
             .map_err(|err| DraftStoreError::new("invalid-draft-geojson", err.to_string()))?;
-        if parsed.get("type").and_then(|v| v.as_str()) != Some("FeatureCollection") {
+        if input.entity_kind == TIME_MAP_KIND {
+            if !is_valid_time_map_content(&parsed) {
+                return Err(DraftStoreError::new(
+                    "invalid-draft-time-map",
+                    "Time Map draft payload must be a valid TimeMapContentV1 JSON document",
+                ));
+            }
+        } else if parsed.get("type").and_then(|v| v.as_str()) != Some("FeatureCollection") {
             return Err(DraftStoreError::new(
                 "invalid-draft-geojson",
                 "Draft payload must be a GeoJSON FeatureCollection",
@@ -263,5 +271,64 @@ mod tests {
         assert_eq!(reopened.list().unwrap().len(), 1);
         assert!(reopened.delete("active-map").unwrap());
         assert!(reopened.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn persists_valid_time_map_drafts_and_rejects_invalid_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("earthly.sqlite3");
+        let store = DraftStore::open(&db).unwrap();
+
+        let valid_time_map = serde_json::json!({
+            "modelVersion": "earthly/2",
+            "version": 1,
+            "title": "Cuba Crisis 2026",
+            "defaultLanding": "latest",
+            "steps": [
+                {
+                    "id": "day-1",
+                    "at": "2026-12-27",
+                    "layers": [
+                        {
+                            "id": "snap-1",
+                            "source": format!("37515:{}:cuba-2026-12-27", "a".repeat(64)),
+                            "visible": true,
+                            "opacityMultiplier": 1.0
+                        }
+                    ],
+                    "content": "Initial briefing"
+                }
+            ]
+        });
+
+        let saved = store
+            .save(SaveDraftInput {
+                draft_id: "tm-cuba".to_owned(),
+                d_tag: "cuba-crisis-2026".to_owned(),
+                entity_kind: TIME_MAP_KIND,
+                title: "Cuba Crisis 2026".to_owned(),
+                description: Some("Daily timeline".to_owned()),
+                audience_channel: "public".to_owned(),
+                audience_id: None,
+                geojson: valid_time_map.to_string(),
+            })
+            .unwrap();
+        assert_eq!(saved.entity_kind, TIME_MAP_KIND);
+        assert_eq!(store.load("tm-cuba").unwrap(), Some(saved));
+
+        let err = store
+            .save(SaveDraftInput {
+                draft_id: "tm-invalid".to_owned(),
+                d_tag: "bad-tm".to_owned(),
+                entity_kind: TIME_MAP_KIND,
+                title: "Bad".to_owned(),
+                description: None,
+                audience_channel: "public".to_owned(),
+                audience_id: None,
+                geojson: r#"{"modelVersion":"earthly/1","version":1,"title":"Old","steps":[]}"#
+                    .to_owned(),
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "invalid-draft-time-map");
     }
 }
