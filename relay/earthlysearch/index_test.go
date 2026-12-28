@@ -566,8 +566,12 @@ func TestTimeMapIndexingAndSearch(t *testing.T) {
 		{"bbox", "-85,19,-74,24"},
 		{"l", "geopolitics", "earthly:topic"},
 	})
-	if _, err := raw.ReplaceEvent(updated); err != nil {
-		t.Fatal(err)
+	// Advance CreatedAt by 1s so NIP-01 addressable replacement deterministically
+	// supersedes tm rather than colliding on same-second ID tie-breaking.
+	updated.CreatedAt = tm.CreatedAt + 1
+	updated.SetID()
+	if deleted, err := raw.ReplaceEvent(updated); err != nil || len(deleted) != 1 {
+		t.Fatalf("ReplaceEvent(updated): deleted=%d err=%v", len(deleted), err)
 	}
 	if err := b.SaveEvent(updated); err != nil {
 		t.Fatal(err)
