@@ -112,6 +112,30 @@
     {
       "slug": "dayton",
       "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:BhDZWz2zmVMoohvahnBpQ"
+    },
+    {
+      "slug": "falklands",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:gtawnDHXIxGiD_kjwqLle"
+    },
+    {
+      "slug": "malvinas",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:gtawnDHXIxGiD_kjwqLle"
+    },
+    {
+      "slug": "futures",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:qzXWdTSXTOSnK_Zg89XZ4"
+    },
+    {
+      "slug": "unbuilt",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:qzXWdTSXTOSnK_Zg89XZ4"
+    },
+    {
+      "slug": "cuba",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:2XYEM8Gk16NQYR2vmso7o"
+    },
+    {
+      "slug": "cuba-2026",
+      "address": "37520:6ef777a78b2405fad6b4db2a619116441123b03cf148688084280db15439dac4:2XYEM8Gk16NQYR2vmso7o"
     }
   ]
 }
