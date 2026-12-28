@@ -170,9 +170,9 @@ export function ListRow({
 			style={indentRem ? { paddingLeft: `${0.625 + indentRem}rem` } : undefined}
 		>
 			<div className="entity-list-row-content flex min-w-0 items-center gap-2">
-				{dragItem && <EntityDragHandle item={dragItem} onDragStart={onDragStart}/>}
+				{dragItem && <EntityDragHandle item={dragItem} onDragStart={onDragStart} />}
 				{leading ? <div className="entity-list-row-leading shrink-0">{leading}</div> : null}
-				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+				<div className="flex min-w-0 flex-1 flex-col gap-1">
 					<div className="flex min-w-0 items-center gap-1.5">
 						{onTitleClick ? (
 							<button
@@ -193,6 +193,33 @@ export function ListRow({
 						) : (
 							<span className={titleClass}>{title}</span>
 						)}
+						{hasActionBar ? (
+							<div className="entity-list-row-controls flex shrink-0 items-center gap-0.5">
+								{primaryAction}
+								{actions || engage ? (
+									<Popover>
+										<PopoverTrigger asChild>
+											<Button
+												variant="ghost"
+												size="icon-sm"
+												aria-label={`More actions${typeof title === 'string' ? ` for ${title}` : ''}`}
+												title="More actions"
+											>
+												<Ellipsis className="h-4 w-4" />
+											</Button>
+										</PopoverTrigger>
+										<PopoverContent
+											align="end"
+											className="entity-list-row-menu"
+											aria-label="Entity actions"
+										>
+											{engage ? <div className="entity-list-row-menu-social">{engage}</div> : null}
+											<div className="entity-list-row-menu-actions">{actions}</div>
+										</PopoverContent>
+									</Popover>
+								) : null}
+							</div>
+						) : null}
 					</div>
 					{meta ? (
 						<div className="entity-list-row-meta flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
@@ -205,36 +232,9 @@ export function ListRow({
 						</div>
 					) : null}
 					{note ? <div className="text-[10px] text-muted-foreground">{note}</div> : null}
+					{engage ? <div className="entity-list-row-engage">{engage}</div> : null}
 				</div>
 			</div>
-			{hasActionBar ? (
-				<div className="entity-list-row-controls flex shrink-0 items-center gap-0.5">
-					{primaryAction}
-					{engage ? <div className="entity-list-row-engage">{engage}</div> : null}
-					{actions || engage ? (
-						<Popover>
-							<PopoverTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon-sm"
-									aria-label={`More actions${typeof title === 'string' ? ` for ${title}` : ''}`}
-									title="More actions"
-								>
-									<Ellipsis className="h-4 w-4" />
-								</Button>
-							</PopoverTrigger>
-							<PopoverContent
-								align="end"
-								className="entity-list-row-menu"
-								aria-label="Entity actions"
-							>
-								{engage ? <div className="entity-list-row-menu-social">{engage}</div> : null}
-								<div className="entity-list-row-menu-actions">{actions}</div>
-							</PopoverContent>
-						</Popover>
-					) : null}
-				</div>
-			) : null}
 		</div>
 	)
 }

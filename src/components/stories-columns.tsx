@@ -106,7 +106,7 @@ export const createStoryColumns = (context: StoryColumnsContext): ColumnDef<Stor
 								showNip05Badge={false}
 							/>
 							<span>·</span>
-							<span>{formatRelativeDate(story.created_at)}</span>
+							<span>{formatRelativeDate(content.publishedAt ?? story.created_at)}</span>
 						</>
 					}
 					engage={
