@@ -32,9 +32,14 @@ export interface SearchQuery {
 	near?: string
 	/** Hard distance cutoff around `near`/`point`, in kilometers. */
 	radiusKm?: number
-	/** NIP-32 controlled labels (earthly namespace). AND semantics. */
+	/**
+	 * NIP-32 controlled labels. Accepts bare values (e.g. `'natural'`) or
+	 * namespace-qualified `<namespace>/<value>` tokens (e.g.
+	 * `'earthly:topic/geopolitics'`, `'ISO-3166-1/CU'`, `'earthly:role/snapshot'`).
+	 * AND semantics.
+	 */
 	labels?: string[]
-	/** Freeform t hashtags. AND semantics. */
+	/** Freeform `t` hashtags (lowercase normalized on the relay). AND semantics. */
 	hashtags?: string[]
 	/** Entity coordinates (kind:pubkey:d) the result must reference. */
 	refs?: string[]

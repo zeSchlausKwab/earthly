@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import vectors from '../../../spec/search-grammar-vectors.json'
-import { buildSearchString, hasExtensions, stripExtensions } from './grammar'
+import { buildSearchString, formatScopedLabel, hasExtensions, stripExtensions } from './grammar'
 import { SEARCH_GRAMMAR_VERSION, type SearchQuery } from './types'
 import { coverBboxWithGeohashes, precisionForZoom } from './viewport'
 
@@ -45,14 +45,43 @@ describe('buildSearchString validation', () => {
 	})
 })
 
+describe('namespaced NIP-32 label helpers', () => {
+	test('formatScopedLabel composes namespace/value tokens', () => {
+		expect(formatScopedLabel('earthly:topic', 'geopolitics')).toBe('earthly:topic/geopolitics')
+		expect(formatScopedLabel('ISO-3166-1', 'CU')).toBe('ISO-3166-1/CU')
+		expect(formatScopedLabel('earthly:role', 'snapshot')).toBe('earthly:role/snapshot')
+	})
+
+	test('formatScopedLabel rejects empty or whitespace inputs', () => {
+		expect(() => formatScopedLabel('', 'geopolitics')).toThrow()
+		expect(() => formatScopedLabel('earthly:topic', '')).toThrow()
+		expect(() => formatScopedLabel('earthly topic', 'geopolitics')).toThrow()
+		expect(() => formatScopedLabel('earthly:topic', 'two words')).toThrow()
+	})
+
+	test('buildSearchString serializes namespaced labels with colons and slashes', () => {
+		const search = buildSearchString({
+			text: 'cuba',
+			labels: [
+				formatScopedLabel('earthly:topic', 'geopolitics'),
+				formatScopedLabel('ISO-3166-1', 'CU'),
+			],
+			hashtags: ['caribbean'],
+		})
+		expect(search).toBe('cuba label:earthly:topic/geopolitics label:ISO-3166-1/CU tag:caribbean')
+	})
+})
+
 describe('degradation helpers', () => {
 	test('stripExtensions keeps only free text', () => {
 		expect(stripExtensions({ text: 'parks', bbox: [16.1, 48.1, 16.7, 48.4] })).toBe('parks')
+		expect(stripExtensions({ text: 'cuba', labels: ['earthly:topic/geopolitics'] })).toBe('cuba')
 	})
 
-	test('hasExtensions detects geo constraints', () => {
+	test('hasExtensions detects geo and label constraints', () => {
 		expect(hasExtensions({ text: 'parks' })).toBe(false)
 		expect(hasExtensions({ text: 'parks', bbox: [16.1, 48.1, 16.7, 48.4] })).toBe(true)
+		expect(hasExtensions({ labels: ['earthly:topic/geopolitics'] })).toBe(true)
 	})
 })
 

@@ -2,8 +2,11 @@ package earthlysearch
 
 import (
 	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"fiatjaf.com/nostr"
 	"fiatjaf.com/nostr/eventstore/slicestore"
@@ -349,5 +352,324 @@ func TestSearchAsYouTypePrefix(t *testing.T) {
 	// Nonsense prefix stays empty.
 	if hits := collect(b.QueryEvents(nostr.Filter{Search: "xyzzy"}, 10)); len(hits) != 0 {
 		t.Errorf("nonsense prefix matched %d docs", len(hits))
+	}
+}
+
+func TestMultiAxisLabelsAndNormalizedHashtags(t *testing.T) {
+	b, raw := newTestBackend(t)
+
+	cubaStory := makeEvent(t, KindStory,
+		`{"modelVersion":"earthly/2","title":"Cuba Grid Watch","summary":"Caribbean energy brief","content":"Monitoring substation activity across eastern provinces."}`,
+		nostr.Tags{
+			{"d", "cuba-grid-watch"},
+			{"bbox", "-85,19,-74,24"},
+			{"L", "earthly:topic"},
+			{"l", "geopolitics", "earthly:topic"},
+			{"l", "infrastructure", "earthly:topic"},
+			{"L", "ISO-3166-1"},
+			{"l", "CU", "ISO-3166-1"},
+			{"L", "earthly:role"},
+			{"l", "snapshot", "earthly:role"},
+			{"L", "earthly"},
+			{"l", "infrastructure", "earthly"},
+			{"l", "legacy-bare"},
+			{"t", " #Cuba "},
+			{"t", "cuba"},
+			{"t", "##Energy-Grid"},
+			{"t", "   "},
+			{"t", "###"},
+		})
+
+	// Check extracted document fields directly for deduplication + normalization.
+	_, doc, ok := BuildDocument(cubaStory)
+	if !ok {
+		t.Fatal("BuildDocument rejected valid story")
+	}
+	wantLabels := []string{
+		"geopolitics", "earthly:topic/geopolitics",
+		"infrastructure", "earthly:topic/infrastructure",
+		"CU", "ISO-3166-1/CU",
+		"snapshot", "earthly:role/snapshot",
+		"earthly/infrastructure",
+		"legacy-bare",
+	}
+	if !reflect.DeepEqual(doc["l"], wantLabels) {
+		t.Errorf("doc[l] = %#v, want %#v", doc["l"], wantLabels)
+	}
+	wantTags := []string{"cuba", "energy-grid"}
+	if !reflect.DeepEqual(doc["t"], wantTags) {
+		t.Errorf("doc[t] = %#v, want %#v", doc["t"], wantTags)
+	}
+
+	// Second event with only the feature-category `infrastructure` label (not topic)
+	// verifies namespace disambiguation.
+	bridgeDataset := makeEvent(t, KindGeoDataset,
+		`{"type":"FeatureCollection","name":"Danube Bridges","features":[]}`,
+		nostr.Tags{
+			{"d", "danube-bridges"},
+			{"bbox", "16.3,48.1,16.5,48.3"},
+			{"L", "earthly"},
+			{"l", "infrastructure", "earthly"},
+			{"t", "bridges"},
+		})
+
+	saveBoth(t, b, raw, cubaStory)
+	saveBoth(t, b, raw, bridgeDataset)
+
+	// Namespaced + backward-compatible bare label queries.
+	for _, q := range []string{
+		"label:earthly:topic/geopolitics",
+		"label:geopolitics",
+		"label:ISO-3166-1/CU",
+		"label:CU",
+		"label:earthly:role/snapshot",
+		"label:snapshot",
+		"label:legacy-bare",
+		"label:earthly:topic/infrastructure",
+		"label:earthly:topic/geopolitics label:ISO-3166-1/CU tag:cuba tag:energy-grid",
+		"tag:#Cuba",
+		"tag:ENERGY-GRID",
+	} {
+		hits := collect(b.QueryEvents(nostr.Filter{Search: q}, 10))
+		if len(hits) != 1 || hits[0].Tags.GetD() != "cuba-grid-watch" {
+			t.Errorf("query %q returned %d hits (want 1: cuba-grid-watch)", q, len(hits))
+		}
+	}
+
+	// Both events share `earthly/infrastructure` and bare `infrastructure`.
+	for _, q := range []string{"label:infrastructure", "label:earthly/infrastructure"} {
+		hits := collect(b.QueryEvents(nostr.Filter{Search: q}, 10))
+		if len(hits) != 2 {
+			t.Errorf("query %q returned %d hits, want 2", q, len(hits))
+		}
+	}
+
+	// Wrong namespace, wrong case for ISO code, or absent value must not match.
+	for _, q := range []string{
+		"label:earthly:topic/CU",
+		"label:ISO-3166-1/cu",
+		"label:earthly:topic/conflict",
+	} {
+		hits := collect(b.QueryEvents(nostr.Filter{Search: q}, 10))
+		if len(hits) != 0 {
+			t.Errorf("query %q returned %d hits, want 0", q, len(hits))
+		}
+	}
+
+	// #g viewport query combined with namespaced #l and unnormalized #t filter.
+	geoHits := collect(b.QueryGeohash(nostr.Filter{
+		Tags: nostr.TagMap{
+			"g": []string{"d"},
+			"l": []string{"earthly:topic/geopolitics"},
+			"t": []string{"#Cuba"},
+		},
+	}, 10))
+	if len(geoHits) != 1 || geoHits[0].Tags.GetD() != "cuba-grid-watch" {
+		t.Errorf("#g + #l + #t viewport query returned %d hits, want 1", len(geoHits))
+	}
+}
+
+func TestTimeMapIndexingAndSearch(t *testing.T) {
+	b, raw := newTestBackend(t)
+
+	snapshotCoord := fmt.Sprintf("37515:%s:cuba-snap-2026-12-27", testSecretKey.Public().Hex())
+	atlasCoord := fmt.Sprintf("37518:%s:caribbean-atlas", testSecretKey.Public().Hex())
+
+	content := `{
+		"modelVersion": "earthly/2",
+		"version": 1,
+		"title": "Cuba Crisis 2026",
+		"summary": "Chronological timeline of Caribbean maritime and grid developments",
+		"defaultLanding": "latest",
+		"steps": [
+			{
+				"id": "jan-caracas",
+				"at": "2026-01-03",
+				"label": "Caracas Escalation",
+				"layers": [{"id": "snap-1", "source": "37515:abc:snap1"}],
+				"content": "Initial maritime interdiction alerts near La Guaira."
+			},
+			{
+				"id": "dec-standoff",
+				"at": "2026-12-27",
+				"end": "2026-12-29",
+				"label": "Day 14 Guantanamo Standoff",
+				"layers": [{"id": "snap-2", "source": "` + snapshotCoord + `"}],
+				"content": "Rolling blackouts hit Santiago substations while tankers anchor offshore."
+			}
+		]
+	}`
+
+	tm := makeEvent(t, KindTimeMap, content, nostr.Tags{
+		{"d", "cuba-crisis-2026"},
+		{"bbox", "-85,19,-74,24"},
+		{"L", "earthly:topic"},
+		{"l", "geopolitics", "earthly:topic"},
+		{"L", "ISO-3166-1"},
+		{"l", "CU", "ISO-3166-1"},
+		{"t", "#Cuba"},
+		{"t", "Caribbean"},
+		{"a", snapshotCoord},
+		{"c", atlasCoord},
+	})
+
+	expectedDocID := fmt.Sprintf("37528:%s:cuba-crisis-2026", testSecretKey.Public().Hex())
+	if got := DocID(tm); got != expectedDocID {
+		t.Fatalf("DocID(timeMap) = %q, want %q", got, expectedDocID)
+	}
+
+	saveBoth(t, b, raw, tm)
+
+	// Search by title, summary, step label, step markdown content, step at/end,
+	// namespaced labels, hashtags, refs, and bbox.
+	queries := []string{
+		"Cuba Crisis",
+		"maritime developments",
+		"Guantanamo Standoff",
+		"Caracas Escalation",
+		"Santiago substations",
+		"2026-12-27",
+		"2026-12-29",
+		"label:earthly:topic/geopolitics label:ISO-3166-1/CU tag:cuba",
+		"ref:" + snapshotCoord,
+		"ref:" + atlasCoord,
+		"bbox:-86,18,-73,25",
+	}
+	for _, q := range queries {
+		hits := collect(b.QueryEvents(nostr.Filter{
+			Kinds:  []nostr.Kind{KindTimeMap},
+			Search: q,
+		}, 10))
+		if len(hits) != 1 || hits[0].Tags.GetD() != "cuba-crisis-2026" {
+			t.Errorf("TimeMap query %q returned %d hits, want 1", q, len(hits))
+		}
+	}
+
+	// Replaceable update overwrites the single coordinate document in place.
+	updatedContent := `{
+		"modelVersion": "earthly/2",
+		"version": 1,
+		"title": "Cuba Crisis 2026 Revised",
+		"summary": "Updated summary",
+		"steps": [
+			{
+				"id": "dec-30",
+				"at": "2026-12-30",
+				"label": "Havana Grid Restoration",
+				"layers": [],
+				"content": "Backup generators online across Matanzas."
+			}
+		]
+	}`
+	updated := makeEvent(t, KindTimeMap, updatedContent, nostr.Tags{
+		{"d", "cuba-crisis-2026"},
+		{"bbox", "-85,19,-74,24"},
+		{"l", "geopolitics", "earthly:topic"},
+	})
+	if _, err := raw.ReplaceEvent(updated); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SaveEvent(updated); err != nil {
+		t.Fatal(err)
+	}
+
+	count, err := b.DocCount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("TimeMap replacement accumulated %d docs, want 1", count)
+	}
+	if hits := collect(b.QueryEvents(nostr.Filter{Search: "Matanzas"}, 10)); len(hits) != 1 {
+		t.Fatalf("updated TimeMap step not searchable: got %d hits", len(hits))
+	}
+	if hits := collect(b.QueryEvents(nostr.Filter{Search: "Guantanamo"}, 10)); len(hits) != 0 {
+		t.Fatalf("stale TimeMap step remained searchable: got %d hits", len(hits))
+	}
+
+	// Reindex rebuilds KindTimeMap from the raw event store.
+	b2 := &Backend{Path: t.TempDir() + "/index-tm", Raw: raw}
+	if err := b2.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer b2.Close()
+	indexed, _, err := b2.Reindex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexed != 1 {
+		t.Fatalf("Reindex indexed %d TimeMaps, want 1", indexed)
+	}
+	if hits := collect(b2.QueryEvents(nostr.Filter{Search: "Havana Grid"}, 10)); len(hits) != 1 {
+		t.Fatalf("reindexed TimeMap search returned %d hits, want 1", len(hits))
+	}
+}
+
+func TestTimeMapModelVersionGate(t *testing.T) {
+	b, raw := newTestBackend(t)
+
+	missingVersion := makeEvent(t, KindTimeMap,
+		`{"version":1,"title":"Legacy Chronology","steps":[{"id":"s1","at":"2026-01-01","content":"unversioned text"}]}`,
+		nostr.Tags{{"d", "tm-legacy"}, {"bbox", "-85,19,-74,24"}})
+	wrongVersion := makeEvent(t, KindTimeMap,
+		`{"modelVersion":"earthly/1","version":1,"title":"Obsolete Series","steps":[{"id":"s1","at":"2026-01-01","content":"v1 obsolete"}]}`,
+		nostr.Tags{{"d", "tm-v1"}, {"bbox", "-85,19,-74,24"}})
+	valid := makeEvent(t, KindTimeMap,
+		`{"modelVersion":"earthly/2","version":1,"title":"Current TimeMap","steps":[{"id":"s1","at":"2026-01-01","content":"v2 text"}]}`,
+		nostr.Tags{{"d", "tm-v2"}, {"bbox", "-85,19,-74,24"}})
+
+	if _, _, ok := BuildDocument(missingVersion); ok {
+		t.Fatal("BuildDocument should drop KindTimeMap missing modelVersion")
+	}
+	if _, _, ok := BuildDocument(wrongVersion); ok {
+		t.Fatal("BuildDocument should drop KindTimeMap with wrong modelVersion")
+	}
+
+	saveBoth(t, b, raw, missingVersion)
+	saveBoth(t, b, raw, wrongVersion)
+	saveBoth(t, b, raw, valid)
+
+	count, err := b.DocCount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("DocCount = %d, want 1 (legacy TimeMaps must be dropped)", count)
+	}
+	if hits := collect(b.QueryEvents(nostr.Filter{Search: "Legacy Chronology"}, 10)); len(hits) != 0 {
+		t.Fatalf("TimeMap without modelVersion leaked into index: %d hits", len(hits))
+	}
+	if hits := collect(b.QueryEvents(nostr.Filter{Search: "Obsolete Series"}, 10)); len(hits) != 0 {
+		t.Fatalf("TimeMap with earthly/1 leaked into index: %d hits", len(hits))
+	}
+	hits := collect(b.QueryEvents(nostr.Filter{Search: "Current TimeMap"}, 10))
+	if len(hits) != 1 || hits[0].Tags.GetD() != "tm-v2" {
+		t.Fatalf("valid earthly/2 TimeMap returned %d hits, want 1 (tm-v2)", len(hits))
+	}
+}
+
+func TestTimeMapBodyCap(t *testing.T) {
+	// Multi-byte UTF-8 chunk repeated well past maxTimeMapBodyBytes.
+	bigChunk := strings.Repeat("Guantánamo 🗺️ briefing — ", 6000)
+	var steps []string
+	for i := 0; i < 4; i++ {
+		steps = append(steps, fmt.Sprintf(`{"id":"s%d","at":"2026-01-0%d","label":"Step %d","content":%q}`, i, i+1, i, bigChunk))
+	}
+	content := `{"modelVersion":"earthly/2","version":1,"title":"Huge Series","steps":[` + strings.Join(steps, ",") + `]}`
+	evt := makeEvent(t, KindTimeMap, content, nostr.Tags{{"d", "huge-tm"}})
+
+	_, doc, ok := BuildDocument(evt)
+	if !ok {
+		t.Fatal("BuildDocument rejected large valid TimeMap")
+	}
+	body, _ := doc["body"].(string)
+	if len(body) == 0 {
+		t.Fatal("expected non-empty body")
+	}
+	if len(body) > maxTimeMapBodyBytes {
+		t.Fatalf("TimeMap body len = %d, exceeds cap %d", len(body), maxTimeMapBodyBytes)
+	}
+	if !utf8.ValidString(body) {
+		t.Fatal("truncated TimeMap body is not valid UTF-8")
 	}
 }

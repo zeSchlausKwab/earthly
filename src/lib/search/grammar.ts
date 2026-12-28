@@ -75,6 +75,14 @@ export function buildSearchString(query: SearchQuery): string {
 }
 
 /**
+ * Format a namespace-qualified NIP-32 label token for `SearchQuery.labels`,
+ * e.g. `formatScopedLabel('earthly:topic', 'geopolitics')` → `'earthly:topic/geopolitics'`.
+ */
+export function formatScopedLabel(namespace: string, value: string): string {
+	return `${requireTokenSafe(namespace, 'label namespace')}/${requireTokenSafe(value, 'label')}`
+}
+
+/**
  * Reduce a query to plain NIP-50 text for relays without the Earthly
  * extension (feature-detect via fetchSearchCapability).
  */

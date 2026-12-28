@@ -24,6 +24,21 @@ var indexedTagFilters = map[string]string{
 	"g": "geohash",
 }
 
+func normalizeTagFilterValues(tagName string, values []string) []string {
+	if tagName != "t" {
+		return values
+	}
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if norm := normalizeHashtag(v); norm != "" {
+			out = append(out, norm)
+		} else {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func termDisjunction(field string, values []string) bleveQuery.Query {
 	dis := bleve.NewDisjunctionQuery()
 	for _, v := range values {
@@ -173,7 +188,11 @@ func buildSearchQuery(filter nostr.Filter, params SearchParams) (bleveQuery.Quer
 		hasClause = true
 	}
 	for _, hashtag := range params.Hashtags {
-		tq := bleve.NewTermQuery(hashtag)
+		norm := normalizeHashtag(hashtag)
+		if norm == "" {
+			norm = hashtag
+		}
+		tq := bleve.NewTermQuery(norm)
 		tq.SetField("t")
 		boolQ.AddMust(tq)
 		hasClause = true
@@ -232,7 +251,7 @@ func buildSearchQuery(filter nostr.Filter, params SearchParams) (bleveQuery.Quer
 	}
 	for tagName, values := range filter.Tags {
 		if field, known := indexedTagFilters[tagName]; known && len(values) > 0 {
-			boolQ.AddMust(termDisjunction(field, values))
+			boolQ.AddMust(termDisjunction(field, normalizeTagFilterValues(tagName, values)))
 		}
 	}
 
@@ -393,7 +412,7 @@ func (b *Backend) QueryGeohash(filter nostr.Filter, maxLimit int) iter.Seq[nostr
 				continue
 			}
 			if field, known := indexedTagFilters[tagName]; known && len(values) > 0 {
-				boolQ.AddMust(termDisjunction(field, values))
+				boolQ.AddMust(termDisjunction(field, normalizeTagFilterValues(tagName, values)))
 			}
 		}
 		for _, mustNot := range notExpiredClauses() {

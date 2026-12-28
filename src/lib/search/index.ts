@@ -16,7 +16,12 @@ export {
 	supportsSearchExtensions,
 } from './capability'
 export { searchEntityEvents } from './execute'
-export { buildSearchString, hasExtensions, stripExtensions } from './grammar'
+export {
+	buildSearchString,
+	formatScopedLabel,
+	hasExtensions,
+	stripExtensions,
+} from './grammar'
 export type {
 	GeoRelation,
 	SearchBBox,

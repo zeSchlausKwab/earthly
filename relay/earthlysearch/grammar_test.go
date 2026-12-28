@@ -90,3 +90,26 @@ func TestParseSearchDefaults(t *testing.T) {
 		t.Errorf("defaults not applied: rel=%q sort=%q", params.Rel, params.Sort)
 	}
 }
+
+func TestParseNamespacedLabels(t *testing.T) {
+	params, err := ParseSearch("cuba label:earthly:topic/geopolitics label:ISO-3166-1/CU label:earthly:role/snapshot label:org:sub:axis/value tag:energy-grid")
+	if err != nil {
+		t.Fatalf("ParseSearch failed: %v", err)
+	}
+	wantLabels := []string{
+		"earthly:topic/geopolitics",
+		"ISO-3166-1/CU",
+		"earthly:role/snapshot",
+		"org:sub:axis/value",
+	}
+	if !reflect.DeepEqual(params.Labels, wantLabels) {
+		t.Errorf("labels = %#v, want %#v", params.Labels, wantLabels)
+	}
+	wantTags := []string{"energy-grid"}
+	if !reflect.DeepEqual(params.Hashtags, wantTags) {
+		t.Errorf("hashtags = %#v, want %#v", params.Hashtags, wantTags)
+	}
+	if params.Text != "cuba" {
+		t.Errorf("text = %q, want %q", params.Text, "cuba")
+	}
+}

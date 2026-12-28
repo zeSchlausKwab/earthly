@@ -46,7 +46,7 @@ type SearchParams struct {
 	Near     string      `json:"near"`  // geohash proximity origin
 	RadiusKm float64     `json:"radiusKm"`
 
-	Labels   []string `json:"labels"`
+	Labels   []string `json:"labels"` // bare (e.g. "natural") or namespaced ("earthly:topic/geopolitics", "ISO-3166-1/CU")
 	Hashtags []string `json:"hashtags"`
 	Refs     []string `json:"refs"`
 
@@ -159,6 +159,9 @@ func ParseSearch(s string) (SearchParams, error) {
 			params.RadiusKm = km
 
 		case "label":
+			// strings.Cut splits on the first ':', preserving colons and slashes in
+			// namespace-qualified labels (e.g. label:earthly:topic/geopolitics,
+			// label:ISO-3166-1/CU, label:earthly:role/snapshot).
 			params.Labels = append(params.Labels, value)
 
 		case "tag":

@@ -155,6 +155,67 @@
       }
     },
     {
+      "name": "namespaced-topic-label",
+      "structured": { "labels": ["earthly:topic/geopolitics"] },
+      "search": "label:earthly:topic/geopolitics",
+      "parsed": {
+        "text": "",
+        "bbox": null,
+        "point": null,
+        "rel": "intersects",
+        "near": "",
+        "radiusKm": 0,
+        "labels": ["earthly:topic/geopolitics"],
+        "hashtags": null,
+        "refs": null,
+        "startAfter": 0,
+        "startBefore": 0,
+        "sort": "relevance"
+      }
+    },
+    {
+      "name": "namespaced-region-label",
+      "structured": { "labels": ["ISO-3166-1/CU"] },
+      "search": "label:ISO-3166-1/CU",
+      "parsed": {
+        "text": "",
+        "bbox": null,
+        "point": null,
+        "rel": "intersects",
+        "near": "",
+        "radiusKm": 0,
+        "labels": ["ISO-3166-1/CU"],
+        "hashtags": null,
+        "refs": null,
+        "startAfter": 0,
+        "startBefore": 0,
+        "sort": "relevance"
+      }
+    },
+    {
+      "name": "namespaced-labels-and-tags",
+      "structured": {
+        "text": "cuba crisis",
+        "labels": ["earthly:topic/geopolitics", "ISO-3166-1/CU", "earthly:role/snapshot"],
+        "hashtags": ["cuba", "energy-grid"]
+      },
+      "search": "cuba crisis label:earthly:topic/geopolitics label:ISO-3166-1/CU label:earthly:role/snapshot tag:cuba tag:energy-grid",
+      "parsed": {
+        "text": "cuba crisis",
+        "bbox": null,
+        "point": null,
+        "rel": "intersects",
+        "near": "",
+        "radiusKm": 0,
+        "labels": ["earthly:topic/geopolitics", "ISO-3166-1/CU", "earthly:role/snapshot"],
+        "hashtags": ["cuba", "energy-grid"],
+        "refs": null,
+        "startAfter": 0,
+        "startBefore": 0,
+        "sort": "relevance"
+      }
+    },
+    {
       "name": "ref-coordinate",
       "structured": { "refs": ["37515:96c727f4d1ea18a80d03621520ebfe3c9be1387033009a4f5b65959d09222eec:87a12b72"] },
       "search": "ref:37515:96c727f4d1ea18a80d03621520ebfe3c9be1387033009a4f5b65959d09222eec:87a12b72",

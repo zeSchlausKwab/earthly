@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"fiatjaf.com/nostr"
 )
@@ -21,6 +22,7 @@ const (
 	KindStory           nostr.Kind = 37520
 	KindLiveBeacon      nostr.Kind = 37521
 	KindTemporalSight   nostr.Kind = 37522
+	KindTimeMap         nostr.Kind = 37528
 )
 
 // modelVersion discriminator (SPEC §8). Events of the new-model kinds
@@ -28,14 +30,15 @@ const (
 const modelVersion = "earthly/2"
 
 var newModelKinds = map[nostr.Kind]bool{
-	KindGroup: true, KindStory: true, KindLiveBeacon: true, KindTemporalSight: true,
+	KindGroup: true, KindStory: true, KindLiveBeacon: true,
+	KindTemporalSight: true, KindTimeMap: true,
 }
 
 // indexableKinds is the full set of kinds this index knows how to document.
 var indexableKinds = map[nostr.Kind]bool{
 	KindGeoDataset: true, KindGeoComment: true, KindGroup: true,
 	KindGeoEditProposal: true, KindStory: true, KindLiveBeacon: true,
-	KindTemporalSight: true,
+	KindTemporalSight: true, KindTimeMap: true,
 }
 
 const (
@@ -46,6 +49,10 @@ const (
 	// size (tags still index). MaxMessageSize is 2 MB, so this is a
 	// belt-and-braces cap.
 	maxIndexableContent = 4 * 1024 * 1024
+	// maxTimeMapSteps and maxTimeMapBodyBytes bound concatenated Time Map
+	// step text so long-running series do not bloat the bleve index.
+	maxTimeMapSteps     = 500
+	maxTimeMapBodyBytes = 128 * 1024
 )
 
 // DocID returns the index document ID for an event: the address coordinate
@@ -100,16 +107,51 @@ func BuildDocument(evt nostr.Event) (docID string, doc map[string]any, ok bool) 
 		extractBeacon(content, doc)
 	case KindTemporalSight:
 		extractSighting(content, doc)
+	case KindTimeMap:
+		extractTimeMap(content, doc)
 	}
 
 	return DocID(evt), doc, true
 }
 
+// normalizeHashtag canonicalizes a freeform `t` hashtag: trim whitespace,
+// strip leading `#` markers, and lowercase.
+func normalizeHashtag(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimLeft(s, "#")
+	s = strings.TrimSpace(s)
+	return strings.ToLower(s)
+}
+
 // extractCommonTags pulls the shared tag vocabulary (SPEC §7): bbox/g
-// spatial, t hashtags, l labels, a/c reference coordinates, NIP-40
-// expiration, blob presence.
+// spatial, t hashtags, l labels (bare + namespaced), a/c reference
+// coordinates, NIP-40 expiration, blob presence.
 func extractCommonTags(evt nostr.Event, doc map[string]any) {
 	var hashtags, labels, refs []string
+	seenHashtags := make(map[string]struct{})
+	seenLabels := make(map[string]struct{})
+
+	addHashtag := func(v string) {
+		if v == "" {
+			return
+		}
+		if _, dup := seenHashtags[v]; dup {
+			return
+		}
+		seenHashtags[v] = struct{}{}
+		hashtags = append(hashtags, v)
+	}
+
+	addLabel := func(v string) {
+		if v == "" {
+			return
+		}
+		if _, dup := seenLabels[v]; dup {
+			return
+		}
+		seenLabels[v] = struct{}{}
+		labels = append(labels, v)
+	}
 
 	for _, tag := range evt.Tags {
 		if len(tag) < 2 {
@@ -117,9 +159,21 @@ func extractCommonTags(evt nostr.Event, doc map[string]any) {
 		}
 		switch tag[0] {
 		case "t":
-			hashtags = append(hashtags, strings.ToLower(tag[1]))
+			addHashtag(normalizeHashtag(tag[1]))
 		case "l":
-			labels = append(labels, tag[1])
+			val := strings.TrimSpace(tag[1])
+			if val == "" {
+				continue
+			}
+			// Index bare value for backward compatibility and `<namespace>/<value>`
+			// when a NIP-32 namespace mark is present (e.g. earthly:topic/geopolitics,
+			// ISO-3166-1/CU, earthly:role/snapshot).
+			addLabel(val)
+			if len(tag) >= 3 {
+				if ns := strings.TrimSpace(tag[2]); ns != "" {
+					addLabel(ns + "/" + val)
+				}
+			}
 		case "a", "c":
 			refs = append(refs, tag[1])
 		case "blob":
@@ -316,5 +370,95 @@ func extractSighting(content map[string]any, doc map[string]any) {
 	}
 	if end, isNum := content["end"].(float64); isNum {
 		doc["end"] = end
+	}
+}
+
+// truncateUTF8 returns the longest valid UTF-8 prefix of s within maxBytes.
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	i := maxBytes
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i]
+}
+
+// appendBounded appends part to sb (newline-delimited) without exceeding
+// maxBytes, returning false once the cap is reached.
+func appendBounded(sb *strings.Builder, part string, maxBytes int) bool {
+	part = strings.TrimSpace(part)
+	if part == "" {
+		return sb.Len() < maxBytes
+	}
+	remaining := maxBytes - sb.Len()
+	sep := 0
+	if sb.Len() > 0 {
+		sep = 1
+	}
+	if remaining <= sep {
+		return false
+	}
+	truncated := truncateUTF8(part, remaining-sep)
+	if truncated == "" {
+		return false
+	}
+	if sep > 0 {
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(truncated)
+	return sb.Len() < maxBytes
+}
+
+func extractTimeMap(content map[string]any, doc map[string]any) {
+	if title, _ := content["title"].(string); title != "" {
+		doc["title"] = title
+	}
+	if summary, _ := content["summary"].(string); summary != "" {
+		doc["summary"] = summary
+	}
+
+	rawSteps, _ := content["steps"].([]any)
+	if len(rawSteps) == 0 {
+		return
+	}
+	if len(rawSteps) > maxTimeMapSteps {
+		rawSteps = rawSteps[:maxTimeMapSteps]
+	}
+
+	var sb strings.Builder
+	for _, rawStep := range rawSteps {
+		step, isMap := rawStep.(map[string]any)
+		if !isMap {
+			continue
+		}
+		if at, _ := step["at"].(string); at != "" {
+			if !appendBounded(&sb, at, maxTimeMapBodyBytes) {
+				break
+			}
+		}
+		if end, _ := step["end"].(string); end != "" {
+			if !appendBounded(&sb, end, maxTimeMapBodyBytes) {
+				break
+			}
+		}
+		if label, _ := step["label"].(string); label != "" {
+			if !appendBounded(&sb, label, maxTimeMapBodyBytes) {
+				break
+			}
+		}
+		if stepContent, _ := step["content"].(string); stepContent != "" {
+			if !appendBounded(&sb, stepContent, maxTimeMapBodyBytes) {
+				break
+			}
+		}
+	}
+
+	if sb.Len() > 0 {
+		doc["body"] = sb.String()
 	}
 }
