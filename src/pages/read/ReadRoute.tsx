@@ -5,6 +5,7 @@ import {
 	AlertTriangle,
 	ChevronLeft,
 	ChevronRight,
+	Clock,
 	Layers3,
 	Loader2,
 	MapPinned,
@@ -17,7 +18,8 @@ import {
 import { nip19 } from 'nostr-tools'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import squareLogoRose from '@/assets/square_logo_rose.svg'
-import { RichContentRenderer } from '@/components/editor'
+import { RichContentRenderer, type GeoFeatureItem } from '@/components/editor'
+import type { TimeMapMentionTarget } from '@/components/editor/RichContentRenderer'
 import { UserProfile } from '@/components/user-profile'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
@@ -26,6 +28,11 @@ import { CommentAnnotationPopup } from '@/features/geo-editor/components/Comment
 import { useCommentGeometry } from '@/features/geo-editor/hooks/useCommentGeometry'
 import { usePresentationSources } from '@/features/geo-editor/hooks/usePresentationSources'
 import type { PresentationLayerMaterializationInput } from '@/features/geo-editor/map-presentation/materialize'
+import {
+	buildStoryTimeMapHref,
+	hydrateStoryTimeMapPresentation,
+	resolveSnapshotLayerInputs,
+} from '@/features/geo-editor/map-presentation/storySource'
 import { CommentsPanel } from '@/features/social/comments'
 import { ZapDialogHost } from '@/features/social/comments/GeoSocialActions'
 import { CurrentUserReactionSync } from '@/features/social/reactions/CurrentUserReactionSync'
@@ -35,10 +42,12 @@ import { useGeoDatasets } from '@/lib/hooks/useGeoDatasets'
 import { useIsMobile } from '@/lib/hooks/useIsMobile'
 import { getArticleMapPresentation, type Article } from '@/lib/nostr/article'
 import type { GeoComment } from '@/lib/nostr/geo-comment'
-import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
+import type { GeoDataset } from '@/lib/nostr/geo-event'
+import { GEO_EVENT_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import { naddrToCoordinate } from '@/lib/nostr/references'
 import { catalogWindows } from '@/lib/nostr/catalogWindow'
 import { formatRelativeDate } from '@/lib/nostr/temporal-sighting'
+import { formatTemporalRange, type TimeMapContentV1 } from '@/lib/nostr/time-map'
 import {
 	applyAmbientSourcesToLayers,
 	buildFallbackStoryPresentation,
@@ -53,7 +62,6 @@ import {
 	resolveAmbientOn,
 	scrollStoryViewIntoView,
 	storyViewAtReadingLine,
-	type EffectiveStoryViewStateV1,
 	type MapPresentationAuthorization,
 	type MapPresentationLayerV1,
 	type MapPresentationParseResult,
@@ -66,7 +74,7 @@ import {
 import { setBasemapStyle } from '@/lib/basemap'
 import { setMapBackground } from '@/lib/satellite'
 import { useTheme } from '@/lib/theme'
-import { navigateEarthly } from '@/router/navigation'
+import { hasEarthlyNavigator, navigateEarthly } from '@/router/navigation'
 import { useEarthlyRouteState } from '@/router/routeState'
 import { PresentationCanvas } from './PresentationCanvas'
 import { DeferredMapFigure } from './DeferredMapFigure'
@@ -127,43 +135,36 @@ function layerInputs(
 	)
 }
 
-function inputsForSnapshot(
-	carrierId: string,
-	presentationAuthor: string,
-	state: EffectiveStoryViewStateV1,
-	resolved: readonly PresentationLayerResolution[],
-): readonly PresentationLayerMaterializationInput[] {
-	const resolvedById = new Map(resolved.map((entry) => [entry.layer.id, entry]))
-	return state.layers.map((layer) => {
-		const source = resolvedById.get(layer.id)
-		return {
-			carrierId,
-			layer,
-			featureCollection: source?.featureCollection ?? {
-				type: 'FeatureCollection',
-				features: [],
-			},
-			...(source?.sourceEvent ? { sourceEvent: source.sourceEvent } : {}),
-			presentationAuthor,
-		}
-	})
-}
-
 function ReaderFigure({
 	carrierId,
 	story,
 	snapshot,
 	resolved,
+	authorization,
+	timeMaps,
+	childDatasets,
 }: {
 	carrierId: string
 	story: Article
 	snapshot: StoryViewSnapshotV1
 	resolved: readonly PresentationLayerResolution[]
+	authorization: MapPresentationAuthorization
+	timeMaps: ReadonlyMap<string, TimeMapContentV1>
+	childDatasets: readonly GeoDataset[]
 }) {
 	const mapRef = useRef<maplibregl.Map | null>(null)
 	const inputs = useMemo(
-		() => inputsForSnapshot(carrierId, story.pubkey, snapshot.state, resolved),
-		[carrierId, resolved, snapshot.state, story.pubkey],
+		() =>
+			resolveSnapshotLayerInputs({
+				carrierId,
+				presentationAuthor: story.pubkey,
+				state: snapshot.state,
+				authorization,
+				timeMaps,
+				resolvedLayers: resolved,
+				childDatasets,
+			}),
+		[authorization, carrierId, childDatasets, resolved, snapshot.state, story.pubkey, timeMaps],
 	)
 	return (
 		<DeferredMapFigure>
@@ -218,12 +219,39 @@ function mapSourceAddress(datasetId: string, pubkey: string): string | null {
 	}
 }
 
+function timeMapSourceAddress(timeMapId: string, pubkey: string): string | null {
+	try {
+		return nip19.naddrEncode({ kind: TIME_MAP_KIND, pubkey, identifier: timeMapId })
+	} catch {
+		return null
+	}
+}
+
+/** Navigate smoothly to a referenced Time Map route (preserving `?at=` or `?step=`). */
+export function navigateToStoryTimeMap(target: TimeMapMentionTarget): string {
+	const href = buildStoryTimeMapHref(target)
+	if (hasEarthlyNavigator()) {
+		navigateEarthly(href)
+	} else if (typeof window !== 'undefined') {
+		window.location.assign(href)
+	}
+	return href
+}
+
 /** Canonical, public, half-article/half-map Story reader. */
 export function ReadRoute() {
 	const route = useEarthlyRouteState()
 	const currentUser = useActiveAccount()
 	const isMobile = useIsMobile()
-	const { story, loading, notFound, invalidAddress } = useStoryReader(route.id)
+	const {
+		story,
+		loading,
+		notFound,
+		invalidAddress,
+		timeMaps,
+		timeMapsEose,
+		timeMapChildDatasets,
+	} = useStoryReader(route.id)
 	const content = story?.article
 	const storyPresentation = useMemo(
 		() => (story ? getArticleMapPresentation(story.event) : ABSENT_PRESENTATION),
@@ -345,9 +373,17 @@ export function ReadRoute() {
 		}
 		return next
 	}, [ambient.sources, story, storyAuthorization])
+	const hydratedPresentation = useMemo(
+		() =>
+			hydrateStoryTimeMapPresentation(runtimePresentation, authorization, timeMaps, {
+				timeMapEose: timeMapsEose,
+				layerVisibilityOverrides,
+			}),
+		[authorization, layerVisibilityOverrides, runtimePresentation, timeMaps, timeMapsEose],
+	)
 	const runtime = usePresentationSources({
-		presentation: runtimePresentation,
-		authorization,
+		presentation: hydratedPresentation.presentation,
+		authorization: hydratedPresentation.authorization,
 	})
 	const carrierId = story
 		? `${story.kind}:${story.pubkey}:${story.dTag ?? route.id ?? 'story'}`
@@ -365,9 +401,28 @@ export function ReadRoute() {
 			),
 		[runtime.layers],
 	)
-	const availableFeatures = useAvailableGeoFeatures(runtime.sourceEvents, (event) =>
+	const datasetFeatures = useAvailableGeoFeatures(runtime.sourceEvents, (event) =>
 		resolvedCollections.get(event.event.id),
 	)
+	const availableFeatures = useMemo(() => {
+		if (timeMaps.size === 0) return datasetFeatures
+		const timeMapItems: GeoFeatureItem[] = []
+		for (const [source, timeMap] of timeMaps) {
+			const parsed = parseMapPresentationSource(source)
+			if (!parsed) continue
+			const address = timeMapSourceAddress(parsed.identifier, parsed.pubkey)
+			if (!address) continue
+			timeMapItems.push({
+				id: `timemap:${source}`,
+				name: timeMap.title?.trim() || parsed.identifier,
+				address,
+				entityType: 'dataset',
+				datasetName: 'Time Map',
+				geometryType: 'Time Map',
+			})
+		}
+		return [...datasetFeatures, ...timeMapItems]
+	}, [datasetFeatures, timeMaps])
 	const { annotationPopupData, setAnnotationPopupData, handleCommentGeometryVisibility } =
 		useCommentGeometry(mapRef, mapReady)
 
@@ -469,6 +524,7 @@ export function ReadRoute() {
 
 	useEffect(() => {
 		const runtimeLayersRef = runtime.layers
+		const unresolvedTimeMapsRef = hydratedPresentation.unresolvedTimeMapLayers
 		const allFeatures = runtimeLayersRef.flatMap((entry) => entry.featureCollection.features)
 		const handle: EarthlyStageHandle = {
 			isReady: () =>
@@ -477,6 +533,7 @@ export function ReadRoute() {
 						story &&
 						mapReady &&
 						mapRef.current &&
+						unresolvedTimeMapsRef.length === 0 &&
 						runtimeLayersRef.every((entry) => entry.status === 'resolved'),
 				),
 			getStoryInfo: () => ({
@@ -639,6 +696,7 @@ export function ReadRoute() {
 		content?.image,
 		content?.summary,
 		content?.title,
+		hydratedPresentation.unresolvedTimeMapLayers,
 		loading,
 		mapReady,
 		route.id,
@@ -740,10 +798,15 @@ export function ReadRoute() {
 
 	useEffect(() => {
 		if (!pendingReferenceZoom || !mapReady || !mapRef.current) return
-		const resolved = runtime.layers.find((entry) => entry.layer.id === pendingReferenceZoom)
-		if (!resolved || resolved.featureCollection.features.length === 0) return
+		const matchingLayers = runtime.layers.filter(
+			(entry) =>
+				entry.layer.id === pendingReferenceZoom ||
+				entry.layer.id.startsWith(`${pendingReferenceZoom}:`),
+		)
+		const features = matchingLayers.flatMap((entry) => entry.featureCollection.features)
+		if (features.length === 0) return
 		void import('@turf/turf').then(({ bbox }) => {
-			const bounds = bbox(resolved.featureCollection)
+			const bounds = bbox({ type: 'FeatureCollection', features })
 			if (!mapRef.current || bounds.length !== 4) return
 			const [west, south, east, north] = bounds
 			if ([west, south, east, north].some((value) => !Number.isFinite(value))) return
@@ -761,6 +824,10 @@ export function ReadRoute() {
 			setPendingReferenceZoom(null)
 		})
 	}, [mapReady, pendingReferenceZoom, runtime.layers])
+
+	const handleTimeMapNavigate = useCallback((target: TimeMapMentionTarget) => {
+		navigateToStoryTimeMap(target)
+	}, [])
 
 	const isMentionVisible = useCallback(
 		(address: string, featureId: string | undefined) =>
@@ -782,6 +849,34 @@ export function ReadRoute() {
 				{ padding: 48, duration: 500 },
 			)
 	}, [])
+
+	const footerTimeMaps = useMemo(() => {
+		const activeBySource = new Map(
+			hydratedPresentation.resolvedTimeMaps.map((entry) => [entry.source, entry.activeStep]),
+		)
+		const entries: Array<{
+			readonly source: string
+			readonly address: string
+			readonly title: string
+			readonly stepCount: number
+			readonly activeAt?: string
+		}> = []
+		for (const [source, timeMap] of timeMaps) {
+			const parsed = parseMapPresentationSource(source)
+			if (!parsed) continue
+			const address = timeMapSourceAddress(parsed.identifier, parsed.pubkey)
+			if (!address) continue
+			const activeStep = activeBySource.get(source)
+			entries.push({
+				source,
+				address,
+				title: timeMap.title?.trim() || parsed.identifier,
+				stepCount: timeMap.steps.length,
+				...(activeStep ? { activeAt: activeStep.at } : {}),
+			})
+		}
+		return entries
+	}, [hydratedPresentation.resolvedTimeMaps, timeMaps])
 
 	if (invalidAddress) {
 		return (
@@ -815,9 +910,10 @@ export function ReadRoute() {
 		activeViewIndex === null ? -1 : drivingIndexes.indexOf(activeViewIndex)
 	const activeSnapshot =
 		activeViewIndex === null ? null : (viewReduction.snapshots[activeViewIndex] ?? null)
-	const runtimeProblems = runtime.layers.filter(
-		(entry) => entry.status !== 'resolved' && entry.status !== 'loading',
-	)
+	const runtimeProblems = [
+		...hydratedPresentation.unresolvedTimeMapLayers,
+		...runtime.layers,
+	].filter((entry) => entry.status !== 'resolved' && entry.status !== 'loading')
 	const allIssues = [
 		...runtime.issues,
 		...viewReduction.issues,
@@ -958,6 +1054,7 @@ export function ReadRoute() {
 							onMentionVisibilityToggle={handleMentionVisibilityToggle}
 							onMentionZoomTo={handleMentionZoomTo}
 							isMentionVisible={isMentionVisible}
+							onTimeMapNavigate={handleTimeMapNavigate}
 							onStoryViewActivate={activateView}
 							activeStoryViewId={activeSnapshot?.view.id}
 							renderStoryViewFigure={(_, index) => {
@@ -968,6 +1065,9 @@ export function ReadRoute() {
 										story={story}
 										snapshot={snapshot}
 										resolved={runtime.layers}
+										authorization={authorization}
+										timeMaps={timeMaps}
+										childDatasets={timeMapChildDatasets}
 									/>
 								) : null
 							}}
@@ -975,12 +1075,52 @@ export function ReadRoute() {
 							className="earthly-reader__body"
 						/>
 
-						{runtime.sourceEvents.length > 0 ? (
+						{footerTimeMaps.length > 0 || runtime.sourceEvents.length > 0 ? (
 							<footer className="earthly-reader__sources">
 								<h2>
 									<Layers3 className="size-4" /> Maps in this Story
 								</h2>
 								<div>
+									{footerTimeMaps.map((entry) => {
+										const href = buildStoryTimeMapHref({
+											address: entry.address,
+											...(entry.activeAt ? { at: entry.activeAt } : {}),
+										})
+										return (
+											<a
+												key={entry.source}
+												href={href}
+												onClick={(event) => {
+													if (
+														event.defaultPrevented ||
+														event.button !== 0 ||
+														event.metaKey ||
+														event.ctrlKey ||
+														event.shiftKey ||
+														event.altKey
+													) {
+														return
+													}
+													event.preventDefault()
+													navigateToStoryTimeMap({
+														address: entry.address,
+														...(entry.activeAt ? { at: entry.activeAt } : {}),
+														href,
+													})
+												}}
+												className="earthly-reader__source"
+											>
+												<strong className="inline-flex items-center gap-1">
+													<Clock className="size-3.5 shrink-0" aria-hidden="true" />
+													{entry.title}
+												</strong>
+												<span>
+													Time Map · {entry.stepCount} {entry.stepCount === 1 ? 'step' : 'steps'}
+													{entry.activeAt ? ` · ${formatTemporalRange(entry.activeAt)}` : ''}
+												</span>
+											</a>
+										)
+									})}
 									{runtime.sourceEvents.map((dataset) => {
 										const address = mapSourceAddress(dataset.datasetId, dataset.pubkey)
 										const collection = dataset.featureCollection as FeatureCollection & {

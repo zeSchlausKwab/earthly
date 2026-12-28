@@ -6,10 +6,13 @@ import StarterKit from '@tiptap/starter-kit'
 import {
 	parseStoryMarkdown,
 	parseStoryViewBlock,
+	reduceStoryViewBlocks,
 	stringifyStoryViewBlock,
 	stringifyStoryViewMarkdownBlock,
+	type MapPresentationV1,
 	type StoryViewBlockV1,
 } from '@/lib/map-presentation'
+import { GEO_EVENT_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
 import {
 	GeoMentionNode,
 	parseFromText,
@@ -17,13 +20,19 @@ import {
 	StoryViewNode,
 } from './GeoMentionExtension'
 import {
+	acceptPresentationEdit,
 	acceptStoryViewEdit,
+	decodeTimeMapTargetOption,
+	encodeTimeMapTargetOption,
+	formatTimeMapTargetLabel,
 	getStoryViewMoveTarget,
 	insertStoryViewAtSelection,
 	moveStoryView,
 	removeStoryViewLayerPatch,
+	updatePresentationTimeMapLayerTarget,
 	updateStoryViewLayerPatch,
 	updateStoryViewStyle,
+	updateStoryViewTimeMapTarget,
 } from './storyViewEditing'
 
 const view: StoryViewBlockV1 = {
@@ -201,5 +210,143 @@ describe('physical Story view document transactions', () => {
 			}),
 		).toBe(true)
 		expect(serializeToText(state.doc.toJSON())).toBe(moved)
+	})
+})
+
+describe('Time Map (37528) layer target patching in Story presentations and earthly-view blocks', () => {
+	const PK = 'a'.repeat(64)
+	const TM_SOURCE = `${TIME_MAP_KIND}:${PK}:cuba-crisis-2026` as const
+	const MAP_SOURCE = `${GEO_EVENT_KIND}:${PK}:cuba-base` as const
+
+	const openingPresentation: MapPresentationV1 = {
+		version: 1,
+		layers: [
+			{ id: 'cuba-tm', source: TM_SOURCE, at: '2026-01-03', visible: true, opacityMultiplier: 1 },
+			{ id: 'static-map', source: MAP_SOURCE, visible: true, opacityMultiplier: 1 },
+		],
+	}
+
+	const baseView: StoryViewBlockV1 = {
+		version: 1,
+		type: 'view',
+		id: 'chapter-2',
+		title: 'December escalation',
+		display: 'cue',
+	}
+
+	test('patches at and step mutually exclusively on a 37528 view layer and clears cleanly', () => {
+		const withAt = updateStoryViewTimeMapTarget(baseView, 'cuba-tm', {
+			mode: 'at',
+			at: '2026-12-27',
+		})
+		expect(withAt.layers?.['cuba-tm']).toEqual({ at: '2026-12-27' })
+		expect(acceptStoryViewEdit(withAt)).toEqual(withAt)
+
+		// Switching to step clears stale at so step doesn't conflict with at
+		const withStep = updateStoryViewTimeMapTarget(withAt, 'cuba-tm', {
+			mode: 'step',
+			step: 'phase-2',
+		})
+		expect(withStep.layers?.['cuba-tm']).toEqual({ step: 'phase-2' })
+		expect(withStep.layers?.['cuba-tm']?.at).toBeUndefined()
+		expect(acceptStoryViewEdit(withStep)).toEqual(withStep)
+
+		// Switching back via updateStoryViewLayerPatch('at', ...) clears stale step
+		const withLatest = updateStoryViewLayerPatch(withStep, 'cuba-tm', 'at', 'latest')
+		expect(withLatest.layers?.['cuba-tm']).toEqual({ at: 'latest' })
+		expect(withLatest.layers?.['cuba-tm']?.step).toBeUndefined()
+		expect(acceptStoryViewEdit(withLatest)).toEqual(withLatest)
+
+		// Inherit removes both at and step and cleans empty layers object
+		const inherited = updateStoryViewTimeMapTarget(withLatest, 'cuba-tm', { mode: 'inherit' })
+		expect(inherited).not.toHaveProperty('layers')
+	})
+
+	test('rejects invalid EDTF dates and invalid step IDs via acceptStoryViewEdit', () => {
+		const badDate = updateStoryViewTimeMapTarget(baseView, 'cuba-tm', {
+			mode: 'at',
+			at: '2026-02-30',
+		})
+		expect(acceptStoryViewEdit(badDate)).toBeNull()
+
+		const badStep = updateStoryViewTimeMapTarget(baseView, 'cuba-tm', {
+			mode: 'step',
+			step: 'has spaces!',
+		})
+		expect(acceptStoryViewEdit(badStep)).toBeNull()
+
+		// BCE dates and UTC datetimes are accepted
+		const bce = updateStoryViewTimeMapTarget(baseView, 'cuba-tm', {
+			mode: 'at',
+			at: '-0044-03-15',
+		})
+		expect(acceptStoryViewEdit(bce)).toEqual(bce)
+	})
+
+	test('updates opening MapPresentationV1 37528 layers without touching 37515 layers', () => {
+		const switchedStep = updatePresentationTimeMapLayerTarget(openingPresentation, 'cuba-tm', {
+			mode: 'step',
+			step: 'day-14',
+		})
+		expect(switchedStep.layers[0]).toMatchObject({ id: 'cuba-tm', step: 'day-14' })
+		expect(switchedStep.layers[0]?.at).toBeUndefined()
+		expect(acceptPresentationEdit(switchedStep)).toEqual(switchedStep)
+
+		const toDefault = updatePresentationTimeMapLayerTarget(switchedStep, 'cuba-tm', {
+			mode: 'inherit',
+		})
+		expect(toDefault.layers[0]?.at).toBeUndefined()
+		expect(toDefault.layers[0]?.step).toBeUndefined()
+		expect(acceptPresentationEdit(toDefault)).toEqual(toDefault)
+
+		// Non-37528 layer is untouched
+		const untouched = updatePresentationTimeMapLayerTarget(openingPresentation, 'static-map', {
+			mode: 'at',
+			at: '2026-12-27',
+		})
+		expect(untouched).toBe(openingPresentation)
+
+		// Invalid opening target rejected by strict validator
+		const invalid = updatePresentationTimeMapLayerTarget(openingPresentation, 'cuba-tm', {
+			mode: 'at',
+			at: '2026-04-31',
+		})
+		expect(acceptPresentationEdit(invalid)).toBeNull()
+	})
+
+	test('integrates patched 37528 views with reduceStoryViewBlocks across multiple dates', () => {
+		const v1 = updateStoryViewTimeMapTarget(
+			{ version: 1, type: 'view', id: 'v1', title: 'June', display: 'cue' },
+			'cuba-tm',
+			{ mode: 'at', at: '2026-06-15' },
+		)
+		const v2 = updateStoryViewTimeMapTarget(
+			{ version: 1, type: 'view', id: 'v2', title: 'December', display: 'cue' },
+			'cuba-tm',
+			{ mode: 'step', step: 'day-14' },
+		)
+		const reduced = reduceStoryViewBlocks(openingPresentation, [v1, v2])
+		expect(reduced.initialState.layers[0]?.at).toBe('2026-01-03')
+		expect(reduced.snapshots[0]?.state.layers[0]?.at).toBe('2026-06-15')
+		expect(reduced.snapshots[0]?.state.layers[0]?.step).toBeUndefined()
+		expect(reduced.snapshots[1]?.state.layers[0]?.step).toBe('day-14')
+		expect(reduced.snapshots[1]?.state.layers[0]?.at).toBeUndefined()
+	})
+
+	test('encodes, decodes, and formats Time Map target select options', () => {
+		expect(encodeTimeMapTargetOption(undefined)).toBe('')
+		expect(encodeTimeMapTargetOption({ at: 'latest' })).toBe('at:latest')
+		expect(encodeTimeMapTargetOption({ at: '2026-12-27' })).toBe('at:2026-12-27')
+		expect(encodeTimeMapTargetOption({ step: 'phase-2' })).toBe('step:phase-2')
+
+		expect(decodeTimeMapTargetOption('')).toEqual({ mode: 'inherit' })
+		expect(decodeTimeMapTargetOption('at:latest')).toEqual({ mode: 'at', at: 'latest' })
+		expect(decodeTimeMapTargetOption('step:phase-2')).toEqual({ mode: 'step', step: 'phase-2' })
+
+		expect(formatTimeMapTargetLabel({ at: 'latest' })).toBe('Latest')
+		expect(formatTimeMapTargetLabel({ at: '2026-12-27' })).toBe('Dec 27, 2026')
+		expect(formatTimeMapTargetLabel(undefined, { steps: [], defaultLanding: 'first' })).toBe(
+			'Default (First)',
+		)
 	})
 })

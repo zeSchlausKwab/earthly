@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test'
-import { nip19 } from 'nostr-tools'
+import { nip19, type NostrEvent } from 'nostr-tools'
+import { stringifyStoryViewMarkdownBlock } from '@/lib/map-presentation'
 import type { Article } from '@/lib/nostr/article'
-import { GEO_EVENT_KIND } from '@/lib/nostr/kinds'
-import { buildStoryRefFilters, parseStoryRefs } from './useStoryMapRefs'
+import { GEO_EVENT_KIND, TIME_MAP_KIND } from '@/lib/nostr/kinds'
+import { MODEL_VERSION } from '@/lib/nostr/modelVersion'
+import type { TimeMapContentV1 } from '@/lib/nostr/time-map'
+import {
+	buildStoryRefFilters,
+	buildStoryTimeMapChildFilters,
+	parseStoryRefs,
+} from './useStoryMapRefs'
 
 // A Story exposes its `a`-tag coordinates via `referencedAddresses`. parseStoryRefs
 // turns those into map-stack identities. The key derivation MUST match
@@ -138,6 +145,109 @@ describe('parseStoryRefs', () => {
 		expect(buildStoryRefFilters(refs)).toEqual([
 			{ kinds: [GEO_EVENT_KIND], authors: [PK], '#d': ['one'] },
 			{ kinds: [GEO_EVENT_KIND], authors: [PK_2], '#d': ['two'] },
+		])
+	})
+
+	test('parses kind-37528 Time Map mentions (#at= and #step=) and builds exact 37528 + child 37515 filters', () => {
+		const tmNaddr = nip19.naddrEncode({
+			kind: TIME_MAP_KIND,
+			pubkey: PK,
+			identifier: 'cuba-crisis-2026',
+		})
+		const body = [
+			`See nostr:${tmNaddr}#at=2026-01-03 and nostr:${tmNaddr}#step=phase-2 and nostr:${mapAddress('extra')}.`,
+			'',
+			stringifyStoryViewMarkdownBlock({
+				version: 1,
+				type: 'view',
+				id: 'v-dec',
+				title: 'December',
+				display: 'cue',
+				layers: { 'reference-1': { at: '2026-12-27' } },
+			}),
+		].join('\n')
+		const story = fakeStory([], 'Cuba Story', body)
+
+		const refs = parseStoryRefs(story)
+		expect(refs).toHaveLength(3)
+		expect(refs[0]).toMatchObject({
+			coord: `${TIME_MAP_KIND}:${PK}:cuba-crisis-2026`,
+			entryId: `timemap:${PK}:cuba-crisis-2026#at=2026-01-03`,
+			at: '2026-01-03',
+		})
+		expect(refs[1]).toMatchObject({
+			coord: `${TIME_MAP_KIND}:${PK}:cuba-crisis-2026`,
+			entryId: `timemap:${PK}:cuba-crisis-2026#step=phase-2`,
+			step: 'phase-2',
+		})
+
+		// Deduplicated exact kind-37528 and kind-37515 filters
+		expect(buildStoryRefFilters(refs)).toEqual([
+			{ kinds: [TIME_MAP_KIND], authors: [PK], '#d': ['cuba-crisis-2026'] },
+			{ kinds: [GEO_EVENT_KIND], authors: [PK], '#d': ['extra'] },
+		])
+
+		const tmContent: TimeMapContentV1 = {
+			modelVersion: MODEL_VERSION,
+			version: 1,
+			title: 'Cuba Crisis 2026',
+			baseLayers: [
+				{
+					id: 'base',
+					source: `${GEO_EVENT_KIND}:${PK}:cuba-base`,
+					visible: true,
+					opacityMultiplier: 1,
+				},
+			],
+			steps: [
+				{
+					id: 'phase-1',
+					at: '2026-01-03',
+					layers: [
+						{
+							id: 's1',
+							source: `${GEO_EVENT_KIND}:${PK}:cuba-jan`,
+							visible: true,
+							opacityMultiplier: 1,
+						},
+					],
+					content: '',
+				},
+				{
+					id: 'phase-2',
+					at: '2026-12-27',
+					layers: [
+						{
+							id: 's2',
+							source: `${GEO_EVENT_KIND}:${PK}:cuba-dec`,
+							visible: true,
+							opacityMultiplier: 1,
+						},
+					],
+					content: '',
+				},
+			],
+		}
+		const tmEvent: NostrEvent = {
+			id: '1'.repeat(64),
+			kind: TIME_MAP_KIND,
+			pubkey: PK,
+			created_at: 1_780_000_000,
+			tags: [['d', 'cuba-crisis-2026']],
+			content: JSON.stringify(tmContent),
+			sig: '0'.repeat(128),
+		}
+		const unreferencedEvent: NostrEvent = {
+			...tmEvent,
+			id: '2'.repeat(64),
+			pubkey: PK_2,
+			tags: [['d', 'unrelated-tm']],
+		}
+
+		expect(buildStoryTimeMapChildFilters(story, [tmEvent, unreferencedEvent])).toEqual([
+			{ kinds: [GEO_EVENT_KIND], authors: [PK], '#d': ['cuba-base'] },
+			{ kinds: [GEO_EVENT_KIND], authors: [PK], '#d': ['cuba-jan'] },
+			{ kinds: [GEO_EVENT_KIND], authors: [PK], '#d': ['cuba-dec'] },
 		])
 	})
 })

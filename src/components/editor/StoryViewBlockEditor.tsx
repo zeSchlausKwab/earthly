@@ -3,35 +3,232 @@ import {
 	ArrowUp,
 	Camera,
 	ChevronDown,
+	Clock,
 	Layers3,
 	Map as MapIcon,
 	Play,
 	RotateCcw,
 	Trash2,
 } from 'lucide-react'
-import { createContext, useContext, useEffect, useId, useState } from 'react'
+import type { Filter, NostrEvent } from 'nostr-tools'
+import { createContext, useContext, useEffect, useId, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
+	indexPresentationTimeMapEvents,
+	isTimeMapPresentationSource,
 	MAP_PRESENTATION_LIMITS,
+	parseMapPresentationSource,
 	type MapPresentationLayerV1,
 	type MapPresentationStyleOverrideV1,
 	type StoryViewBlockV1,
 } from '@/lib/map-presentation'
+import { TIME_MAP_KIND } from '@/lib/nostr/kinds'
+import { eventStore } from '@/lib/nostr/store'
+import {
+	formatTemporalRange,
+	getTimeMapContent,
+	isTimeMap,
+	sortTimeMapSteps,
+	type TimeMapContentV1,
+} from '@/lib/nostr/time-map'
 import type { StoryViewCapture } from './GeoMentionExtension'
 import {
 	acceptStoryViewEdit,
+	decodeTimeMapTargetOption,
+	encodeTimeMapTargetOption,
+	formatTimeMapTargetLabel,
 	removeStoryViewLayerPatch,
+	TIME_MAP_SELECT_FIRST,
+	TIME_MAP_SELECT_INHERIT,
+	TIME_MAP_SELECT_LATEST,
 	updateStoryViewLayerPatch,
 	updateStoryViewStyle,
+	updateStoryViewTimeMapTarget,
+	type TimeMapLayerTargetPatch,
 } from './storyViewEditing'
 
 /** React node-view portals inherit this, so opening-layer edits update in place. */
 export const StoryViewLayersContext = createContext<readonly MapPresentationLayerV1[]>([])
 
+/**
+ * Optional loaded Time Map contents keyed by `37528:<pubkey>:<d>`.
+ * When `null` (default), `StoryViewBlockEditor` reads reactively from
+ * `eventStore` for any `37528` layers present in `StoryViewLayersContext`.
+ */
+export const StoryViewTimeMapsContext = createContext<ReadonlyMap<string, TimeMapContentV1> | null>(
+	null,
+)
+
 const fieldClass =
-	'h-8 w-full min-w-0 border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary disabled:opacity-70'
+	'h-8 w-full min-w-0 border border-border bg-background px-2 text-xs text-foreground outline-none focus-visible:border-primary focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-70'
 const labelClass = 'block text-[10px] font-medium text-muted-foreground'
 const actionClass = 'h-7 gap-1 rounded-none px-2 text-[10px]'
+
+export interface TimeMapStepSelectorProps {
+	/** `'view-patch'` inherits preceding cues; `'presentation-layer'` uses the Time Map's default landing. */
+	readonly mode: 'view-patch' | 'presentation-layer'
+	readonly label?: string
+	readonly value: { readonly at?: string; readonly step?: string } | undefined
+	readonly baseValue?: { readonly at?: string; readonly step?: string }
+	readonly timeMap?: Pick<TimeMapContentV1, 'title' | 'steps' | 'defaultLanding'>
+	readonly disabled?: boolean
+	/** Return `false` if validation rejects the edit. */
+	readonly onChange: (target: TimeMapLayerTargetPatch) => boolean
+}
+
+/**
+ * Reusable step/date selector for kind-37528 Time Map layers in both opening
+ * Story presentations (`MapPresentationV1`) and per-`earthly-view` layer patches.
+ */
+export function TimeMapStepSelector({
+	mode,
+	label = 'Time Map step',
+	value,
+	baseValue,
+	timeMap,
+	disabled = false,
+	onChange,
+}: TimeMapStepSelectorProps) {
+	const selectId = useId()
+	const customInputId = useId()
+	const customErrorId = `${customInputId}-error`
+	const sortedSteps = useMemo(
+		() => (timeMap ? sortTimeMapSteps(timeMap.steps) : []),
+		[timeMap],
+	)
+	const uniqueAtSteps = useMemo(() => {
+		const seen = new Set<string>()
+		return sortedSteps.filter((step) => {
+			if (seen.has(step.at)) return false
+			seen.add(step.at)
+			return true
+		})
+	}, [sortedSteps])
+
+	const encodedValue = encodeTimeMapTargetOption(value)
+	const knownValues = useMemo(() => {
+		const values = new Set<string>([
+			TIME_MAP_SELECT_INHERIT,
+			TIME_MAP_SELECT_LATEST,
+			TIME_MAP_SELECT_FIRST,
+		])
+		for (const step of uniqueAtSteps) values.add(`at:${step.at}`)
+		for (const step of sortedSteps) values.add(`step:${step.id}`)
+		return values
+	}, [sortedSteps, uniqueAtSteps])
+
+	const hasCustomPreservedValue = encodedValue !== '' && !knownValues.has(encodedValue)
+	const inheritedSummary =
+		mode === 'view-patch'
+			? `Inherit (${formatTimeMapTargetLabel(baseValue, timeMap)})`
+			: `Default (${timeMap?.defaultLanding === 'first' ? 'First' : 'Latest'})`
+
+	const [customAtDraft, setCustomAtDraft] = useState(value?.at ?? '')
+	const [customInvalid, setCustomInvalid] = useState(false)
+	useEffect(() => {
+		setCustomAtDraft(value?.at ?? '')
+		setCustomInvalid(false)
+	}, [value?.at])
+
+	return (
+		<div className="space-y-2">
+			<label htmlFor={selectId} className="block space-y-1">
+				<span className={labelClass}>{label}</span>
+				<select
+					id={selectId}
+					className={fieldClass}
+					disabled={disabled}
+					value={encodedValue}
+					onChange={(event) => {
+						onChange(decodeTimeMapTargetOption(event.target.value))
+					}}
+				>
+					<option value={TIME_MAP_SELECT_INHERIT}>{inheritedSummary}</option>
+					<option value={TIME_MAP_SELECT_LATEST}>Latest</option>
+					<option value={TIME_MAP_SELECT_FIRST}>First</option>
+					{hasCustomPreservedValue && (
+						<option value={encodedValue}>
+							{value?.step ? `Step: ${value.step}` : `Date: ${formatTimeMapTargetLabel(value, timeMap)}`}
+						</option>
+					)}
+					{uniqueAtSteps.length > 0 && (
+						<optgroup label="Steps by date (at)">
+							{uniqueAtSteps.map((step) => {
+								const dateText = formatTemporalRange(step.at, step.end)
+								const optionLabel = step.label?.trim()
+									? `${dateText} · ${step.label.trim()}`
+									: dateText
+								return (
+									<option key={`at:${step.at}`} value={`at:${step.at}`}>
+										{optionLabel}
+									</option>
+								)
+							})}
+						</optgroup>
+					)}
+					{sortedSteps.length > 0 && (
+						<optgroup label="Steps by ID (step)">
+							{sortedSteps.map((step) => {
+								const dateText = formatTemporalRange(step.at, step.end)
+								const optionLabel = step.label?.trim()
+									? `${step.label.trim()} (${step.id}) · ${dateText}`
+									: `${step.id} · ${dateText}`
+								return (
+									<option key={`step:${step.id}`} value={`step:${step.id}`}>
+										{optionLabel}
+									</option>
+								)
+							})}
+						</optgroup>
+					)}
+				</select>
+			</label>
+			{sortedSteps.length === 0 && (
+				<label htmlFor={customInputId} className="block space-y-1">
+					<span className={labelClass}>Custom date (at)</span>
+					<input
+						id={customInputId}
+						type="text"
+						value={customAtDraft}
+						disabled={disabled}
+						placeholder="YYYY, YYYY-MM-DD, latest, or first"
+						autoCorrect="off"
+						autoCapitalize="none"
+						spellCheck={false}
+						aria-invalid={customInvalid || undefined}
+						aria-describedby={customInvalid ? customErrorId : undefined}
+						className={fieldClass}
+						onChange={(event) => {
+							const next = event.target.value
+							setCustomAtDraft(next)
+							const trimmed = next.trim()
+							if (!trimmed) {
+								setCustomInvalid(false)
+								onChange({ mode: 'inherit' })
+								return
+							}
+							const accepted = onChange({ mode: 'at', at: trimmed })
+							if (accepted) setCustomInvalid(false)
+						}}
+						onBlur={() => {
+							const trimmed = customAtDraft.trim()
+							if (!trimmed) {
+								setCustomInvalid(false)
+								return
+							}
+							setCustomInvalid(!onChange({ mode: 'at', at: trimmed }))
+						}}
+					/>
+					{customInvalid && (
+						<span id={customErrorId} role="alert" className="text-[10px] text-destructive">
+							Use a valid ISO/EDTF date (e.g. 2026-12-27, -0044), latest, or clear to inherit.
+						</span>
+					)}
+				</label>
+			)}
+		</div>
+	)
+}
 
 interface NumberFieldProps {
 	label: string
@@ -150,6 +347,8 @@ interface StoryViewBlockEditorProps {
 	onMove?: (direction: -1 | 1) => void
 	canMoveUp?: boolean
 	canMoveDown?: boolean
+	/** Optional explicit map of loaded `37528:<pubkey>:<d>` Time Map contents. */
+	timeMaps?: ReadonlyMap<string, TimeMapContentV1>
 }
 
 export function StoryViewBlockEditor({
@@ -162,10 +361,58 @@ export function StoryViewBlockEditor({
 	onMove,
 	canMoveUp,
 	canMoveDown,
+	timeMaps: explicitTimeMaps,
 }: StoryViewBlockEditorProps) {
 	const baseLayers = useContext(StoryViewLayersContext)
+	const contextTimeMaps = useContext(StoryViewTimeMapsContext)
+	const providedTimeMaps = explicitTimeMaps ?? contextTimeMaps
 	const [settingsOpen, setSettingsOpen] = useState(false)
 	const settingsId = useId()
+	const timeMapFilterKey = useMemo(() => {
+		if (providedTimeMaps !== null) return null
+		const seen = new Set<string>()
+		const filters: Filter[] = []
+		for (const layer of baseLayers) {
+			if (!isTimeMapPresentationSource(layer.source)) continue
+			const parsed = parseMapPresentationSource(layer.source)
+			if (!parsed || seen.has(parsed.coordinate)) continue
+			seen.add(parsed.coordinate)
+			filters.push({
+				kinds: [TIME_MAP_KIND],
+				authors: [parsed.pubkey],
+				'#d': [parsed.identifier],
+			})
+		}
+		return filters.length > 0 ? JSON.stringify(filters) : null
+	}, [baseLayers, providedTimeMaps])
+	const [storeTimeMapEvents, setStoreTimeMapEvents] = useState<readonly NostrEvent[]>(() =>
+		timeMapFilterKey ? eventStore.getTimeline(JSON.parse(timeMapFilterKey) as Filter[]) : [],
+	)
+	useEffect(() => {
+		if (!timeMapFilterKey) {
+			setStoreTimeMapEvents([])
+			return undefined
+		}
+		const filters = JSON.parse(timeMapFilterKey) as Filter[]
+		setStoreTimeMapEvents(eventStore.getTimeline(filters))
+		const subscription = eventStore.timeline(filters).subscribe((events) => {
+			setStoreTimeMapEvents(events)
+		})
+		return () => subscription.unsubscribe()
+	}, [timeMapFilterKey])
+	const resolvedTimeMaps = useMemo<ReadonlyMap<string, TimeMapContentV1>>(() => {
+		if (providedTimeMaps !== null) return providedTimeMaps
+		const indexed = indexPresentationTimeMapEvents(storeTimeMapEvents.filter(isTimeMap))
+		const map = new Map<string, TimeMapContentV1>()
+		for (const [source, event] of indexed) {
+			map.set(source, getTimeMapContent(event))
+		}
+		return map
+	}, [providedTimeMaps, storeTimeMapEvents])
+	const baseLayerById = useMemo(
+		() => new Map(baseLayers.map((layer) => [layer.id, layer])),
+		[baseLayers],
+	)
 	const layerIds = [
 		...new Set([...baseLayers.map((layer) => layer.id), ...Object.keys(view.layers ?? {})]),
 	]
@@ -435,16 +682,25 @@ export function StoryViewBlockEditor({
 								Add layers to the Opening map below to control them here.
 							</p>
 						)}
-						{layerIds.map((layerId) => (
-							<StoryViewLayerEditor
-								key={layerId}
-								layerId={layerId}
-								view={view}
-								exists={baseLayers.some((layer) => layer.id === layerId)}
-								editable={editable}
-								commit={commit}
-							/>
-						))}
+						{layerIds.map((layerId) => {
+							const baseLayer = baseLayerById.get(layerId)
+							const timeMap =
+								baseLayer && isTimeMapPresentationSource(baseLayer.source)
+									? resolvedTimeMaps.get(baseLayer.source)
+									: undefined
+							return (
+								<StoryViewLayerEditor
+									key={layerId}
+									layerId={layerId}
+									baseLayer={baseLayer}
+									timeMap={timeMap}
+									view={view}
+									exists={baseLayer !== undefined}
+									editable={editable}
+									commit={commit}
+								/>
+							)
+						})}
 					</fieldset>
 				</div>
 			)}
@@ -454,12 +710,16 @@ export function StoryViewBlockEditor({
 
 function StoryViewLayerEditor({
 	layerId,
+	baseLayer,
+	timeMap,
 	view,
 	exists,
 	editable,
 	commit,
 }: {
 	layerId: string
+	baseLayer?: MapPresentationLayerV1
+	timeMap?: TimeMapContentV1
 	view: StoryViewBlockV1
 	exists: boolean
 	editable: boolean
@@ -468,6 +728,10 @@ function StoryViewLayerEditor({
 	const patch = view.layers?.[layerId]
 	const style = patch?.style
 	const [expanded, setExpanded] = useState(false)
+	const isTimeMapLayer =
+		(baseLayer !== undefined && isTimeMapPresentationSource(baseLayer.source)) ||
+		patch?.at !== undefined ||
+		patch?.step !== undefined
 	const styleField = <K extends keyof MapPresentationStyleOverrideV1>(
 		key: K,
 		value: MapPresentationStyleOverrideV1[K] | undefined,
@@ -482,6 +746,24 @@ function StoryViewLayerEditor({
 					This layer is missing from the opening map. Its changes are retained but cannot render
 					until the same layer ID returns.
 				</p>
+			)}
+			{isTimeMapLayer && (
+				<div className="space-y-2 border border-primary/25 bg-primary/5 p-2">
+					<div className="flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground">
+						<Clock className="h-3 w-3 shrink-0 text-primary" aria-hidden="true" />
+						<span className="truncate">
+							{timeMap?.title?.trim() ? `Time Map · ${timeMap.title.trim()}` : 'Time Map layer'}
+						</span>
+					</div>
+					<TimeMapStepSelector
+						mode="view-patch"
+						value={patch}
+						baseValue={baseLayer}
+						timeMap={timeMap}
+						disabled={!editable}
+						onChange={(target) => commit(updateStoryViewTimeMapTarget(view, layerId, target))}
+					/>
+				</div>
 			)}
 			<div className="grid grid-cols-2 gap-2">
 				<label className="space-y-1">
