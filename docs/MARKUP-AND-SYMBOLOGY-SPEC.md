@@ -230,3 +230,63 @@ Phase 1 relies exclusively on bundled Lucide icons (`lucide:<name>`) and procedu
 ### 4.3 Future Extension: Atlas-Pinned Style & Symbol Packs (`kind 37518`)
 - An **Atlas** (`kind 37518`) already curates a community's maps and defines an emblem, accent color, and schema (`SPEC.md` §3).
 - Building on Phase 2's NIP-30 `kind 30030` packs and `MapPresentationV1`, an Atlas can pin `kind 30030` Emoji Set addresses so any Map opened inside that Atlas lens (`/in/:atlas`) automatically inherits the community's curated custom symbols and presets.
+
+---
+
+## 5. Planned Phase 3: Quantitative Heatmaps (`MapPresentationV1`)
+
+**Status:** Design locked (2026-12-28); queued for implementation.
+
+### 5.1 Core Design Invariant — Raw Data in `37515`, Color Scale in `MapPresentationV1`
+- **Zero new Nostr event kinds.** Quantitative observations live as standard RFC 7946 `Point` features inside `kind 37515` Map events carrying raw numeric properties (e.g. `pm25`, `aqi`, `temp_c`, `density`, `value`) alongside optional station metadata (`name`, `unit`, `observedAt`, `source`).
+- **Presentation-only heatmap styling.** Heatmap rendering parameters live in `MapPresentationV1` (on `kind 37520` Story `earthly-view` blocks, `kind 37518` Atlases, or local reader display state) — never baked into the raw GeoJSON geometries.
+- **Why this matters:** Any third-party GeoJSON/Nostr client can still plot and inspect every raw data point, while Earthly Stories and Readers can flip the **exact same verifiable dataset** between different regulatory scales, domains, or continuous vs. stepped bands without duplicating data.
+
+### 5.2 Proposed `HeatmapPresentation` Schema (`src/lib/map-presentation/codec.ts`)
+
+```ts
+export type AllowlistedHeatmapPalette =
+	| 'thermal'
+	| 'viridis'
+	| 'magma'
+	| 'plasma'
+	| 'aqi-us'
+	| 'aqi-india'
+	| 'aqi-eu'
+	| 'diverging-rdylgn'
+
+export interface HeatmapPresentation {
+	/** Enable GPU heatmap rendering for Point features in this layer. */
+	enabled: boolean
+	/** Feature property name supplying numeric weight (optional; defaults to uniform point density). */
+	weightProperty?: string
+	/** Explicit [min, max] domain clamping & normalization bounds (must satisfy min < max). */
+	domain?: [number, number]
+	/** Strictly allowlisted color ramp id (never raw CSS/script strings). */
+	palette: AllowlistedHeatmapPalette
+	/** Smooth density interpolation vs. discrete regulatory threshold bands. */
+	interpolation?: 'continuous' | 'stepped'
+	/** Kernel radius in CSS pixels (clamped, e.g. 4..120) or meters (zoom-scaled). */
+	radiusPx?: number
+	radiusMeters?: number
+	/** Multiplier for heatmap weight/intensity (clamped, e.g. 0.1..5). */
+	intensity?: number
+	/** Overall heatmap layer opacity (clamped 0..1, default 0.78). */
+	opacity?: number
+	/** Optional zoom level above which the heatmap cross-fades to clickable station markers/values. */
+	detailZoom?: number
+	/** Optional display unit for the auto-generated scale legend (e.g. "µg/m³ PM2.5", "°C"). */
+	unit?: string
+}
+```
+
+### 5.3 Rendering, Authoring & Safety Rules
+1. **Native MapLibre GL GPU `heatmap` layer:** Uses MapLibre GL's built-in `type: 'heatmap'` layer directly over the existing GeoJSON source — zero extra dependencies, hardware-accelerated, compatible with both flat Mercator and 3D Globe projections.
+2. **Automatic zoom handoff (`detailZoom`):** At macro/regional zooms, points blend into a clean density/intensity surface; past `detailZoom`, the heatmap fades down while individual station circles and numeric labels appear so viewers can inspect exact measurements.
+3. **Auto-generated legend:** Reader & Stage Mode derive a compact color-bar legend directly from `palette`, `domain`, `interpolation`, and `unit`.
+4. **Strict validation (`codec.ts`):** Reject non-allowlisted palette names, `NaN`/infinite or inverted `domain` bounds, out-of-range `radiusPx`/`intensity`/`opacity`, and oversized property keys.
+5. **Stage Mode & WebMCP integration:** `earthly-view` and Stage Mode beats can swap `heatmap.palette` or `heatmap.domain` live between beats on the same dataset.
+
+### 5.4 Reference Launch Use Case — Global Air Quality & Dual-Scale Comparison
+- **Single immutable `kind 37515` dataset:** Global/regional air-quality monitoring stations (OpenAQ / WAQI / IQAir) storing raw `pm25` (`µg/m³`), city, country, and timestamp.
+- **Live dual-scale comparison:** Two `earthly-view` presets in one Story switch the **exact same PM2.5 stations** between `palette: "aqi-india"` (India CPCB thresholds) and `palette: "aqi-us"` (US EPA thresholds) — demonstrating visually how identical raw pollution readings shift from "moderate/green" to "unhealthy/purple" depending on the chosen scale — anchoring a flagship *"10 Places With the Worst Air Quality in the World"* Story and documentary Short.
