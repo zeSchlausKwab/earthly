@@ -2111,6 +2111,18 @@ export function useEarthlyPresentationController({
 		[handleShelfToggleItem, removeFromMapStack, shelfEntryById],
 	)
 
+	const handleShelfClearMap = useCallback(() => {
+		clearMapStackAndVisibility()
+		if (presentationShelfTargets.size > 0) {
+			const hidden: Record<string, boolean> = {}
+			for (const target of presentationShelfTargets.values()) {
+				hidden[target.layer.id] = false
+			}
+			setPresentationVisibilityOverrides(hidden)
+		}
+		setActiveStoryView(null)
+	}, [clearMapStackAndVisibility, presentationShelfTargets])
+
 	const handleShelfReorderItem = useCallback(
 		(draggedId: string, targetId: string, placement: ShelfReorderPlacement) => {
 			const nextOrder = deriveShelfReorder(
@@ -2228,6 +2240,7 @@ export function useEarthlyPresentationController({
 		handleShelfOpenItem,
 		handleShelfToggleItem,
 		handleShelfRemoveItem,
+		handleShelfClearMap,
 		handleShelfReorderItem,
 		// Popups / callouts / coordinate picker / tools
 		calloutsEnabled,

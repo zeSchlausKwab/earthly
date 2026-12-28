@@ -497,6 +497,12 @@ export function GeoDatasetsPanelContent({
 						onOpenDebug(event)
 					}
 				: undefined,
+			onSelectTopic: toggleSharedTaxonomyTopic,
+			onSelectRegion: toggleSharedTaxonomyRegion,
+			onSelectTag: toggleSharedTaxonomyHashtag,
+			activeTopics: filterState.topics,
+			activeRegions: filterState.regions,
+			activeTags: filterState.hashtags,
 		}),
 		[
 			currentUserPubkey,
@@ -508,6 +514,9 @@ export function GeoDatasetsPanelContent({
 			toggleContextOnMap,
 			addContextToMapStack,
 			toggleContextFavorite,
+			filterState.topics,
+			filterState.regions,
+			filterState.hashtags,
 		],
 	)
 

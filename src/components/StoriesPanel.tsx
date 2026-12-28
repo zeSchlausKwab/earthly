@@ -24,7 +24,13 @@ import { BulkMapStackButton, EntityListTable, ListPanel } from '@/components/ent
 import { CatalogPagination, useCatalogFilterReach } from '@/components/entity-list/CatalogPagination'
 import { ARTICLE_KIND } from '@/lib/nostr/kinds'
 import { createStoryColumns, type StoryColumnsContext, type StoryRowData } from './stories-columns'
-import { collectCatalogHashtags, countActiveTaxonomyFacets } from './taxonomy'
+import {
+	collectCatalogHashtags,
+	countActiveTaxonomyFacets,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+} from './taxonomy'
 import { useFilterState, useSortedFilteredItems, type FilterConfig } from './data-filter'
 import { EntitySearchToolbar } from './entity-search'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from './ui/empty'
@@ -106,8 +112,22 @@ export function StoriesPanelContent({
 			},
 			onEdit: onEditStory,
 			onDelete: onDeleteStory,
+			onSelectTopic: toggleSharedTaxonomyTopic,
+			onSelectRegion: toggleSharedTaxonomyRegion,
+			onSelectTag: toggleSharedTaxonomyHashtag,
+			activeTopics: filterState.topics,
+			activeRegions: filterState.regions,
+			activeTags: filterState.hashtags,
 		}),
-		[onOpenStory, onEditStory, onDeleteStory, addMapStackEntry],
+		[
+			onOpenStory,
+			onEditStory,
+			onDeleteStory,
+			addMapStackEntry,
+			filterState.topics,
+			filterState.regions,
+			filterState.hashtags,
+		],
 	)
 	const columns = useMemo(() => createStoryColumns(columnsContext), [columnsContext])
 

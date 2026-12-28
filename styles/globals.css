@@ -1438,6 +1438,42 @@
   flex: 1;
 }
 
+.earthly-shelf__clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.earthly-shelf__clear:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--accent-danger) 10%, transparent);
+  color: var(--accent-danger);
+}
+
+.earthly-shelf__clear:focus-visible,
+.earthly-shelf__save:focus-visible {
+  outline: 2px solid var(--accent-primary, var(--ring));
+  outline-offset: 2px;
+}
+
+.earthly-shelf__clear:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.earthly-shelf__clear > svg {
+  width: 13px;
+  height: 13px;
+}
+
 .earthly-shelf__save {
   display: inline-flex;
   flex: none;

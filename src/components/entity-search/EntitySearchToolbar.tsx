@@ -110,6 +110,21 @@ export function EntitySearchToolbar({
 
 	return (
 		<div className="space-y-1.5">
+			{!mobile && showTaxonomyFilter ? (
+				<TaxonomyFilterBar
+					value={{ topics, regions, hashtags, includeSnapshots }}
+					onTopicsChange={setTopics}
+					onRegionsChange={setRegions}
+					onHashtagsChange={setHashtags}
+					onIncludeSnapshotsChange={showSnapshotToggle ? setIncludeSnapshots : undefined}
+					showSnapshotToggle={showSnapshotToggle}
+					hiddenSnapshotCount={hiddenSnapshotCount}
+					suggestedHashtags={suggestedHashtags}
+					leadingSlot={options.leadingRow}
+				/>
+			) : !mobile && options.leadingRow ? (
+				<div className="flex min-w-0 flex-wrap items-center gap-1.5">{options.leadingRow}</div>
+			) : null}
 			<div className="flex items-center gap-1.5">
 				<EntitySearchInput
 					value={searchQuery}
@@ -210,7 +225,7 @@ export function EntitySearchToolbar({
 					</>
 				)}
 			</div>
-			{showTaxonomyFilter ? (
+			{mobile && showTaxonomyFilter ? (
 				<TaxonomyFilterBar
 					value={{ topics, regions, hashtags, includeSnapshots }}
 					onTopicsChange={setTopics}

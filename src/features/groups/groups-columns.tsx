@@ -18,6 +18,7 @@ import {
 	MapStackActionIcon,
 } from '@/components/entity-action-icons'
 import { Button } from '@/components/ui/button'
+import { EntityTaxonomyChips } from '@/components/taxonomy'
 import { UserProfile } from '@/components/user-profile'
 import type { Group, GroupGovernance } from '@/lib/nostr/group'
 import { cn } from '@/lib/utils'
@@ -137,6 +138,19 @@ export const createGroupColumns = (context: GroupColumnsContext): ColumnDef<Grou
 										{attachmentCount > 1 ? ` · ${attachmentCount} Groups` : ''}
 									</div>
 								)}
+								{(group.topics?.length ?? 0) > 0 ||
+								(group.regions?.length ?? 0) > 0 ||
+								(group.hashtags?.length ?? 0) > 0 ? (
+									<div className="mt-1">
+										<EntityTaxonomyChips
+											topics={group.topics}
+											regions={group.regions}
+											hashtags={group.hashtags}
+											compact
+											maxItems={4}
+										/>
+									</div>
+								) : null}
 								<div className="mt-1 flex min-w-0 items-end justify-between gap-3">
 									<GeoSocialActions
 										target={group}

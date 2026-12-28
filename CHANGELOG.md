@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.3] - 2026-12-28
+
+- Moved the **Topics & tags** filter trigger into the first Browse toolbar row
+  alongside bulk/list controls to reclaim vertical space across Maps, Stories,
+  Atlases, Sightings, and Time Maps.
+- Displayed clickable NIP-32 topic, ISO region, and `#t` hashtag chips on all
+  entity list rows (Stories, Atlases, Maps, Sightings, and Time Maps) and
+  retrospectively tagged existing Earthly catalog Stories, Atlases, and Maps.
+- Added a one-click **Clear map** icon button to the bottom `ON THE MAP` shelf
+  bar to empty active map stack layers and presentation overlays immediately.
+
 ## [0.2.2] - 2026-12-28
 
 - Added **Time Maps (`kind 37528`)**, a dedicated temporal multi-snapshot map

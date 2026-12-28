@@ -10,6 +10,7 @@ import {
 	MapStackActionIcon,
 } from '@/components/entity-action-icons'
 import { CoverThumb, ListRow, RowActionButton, RowBadge } from '@/components/entity-list'
+import { EntityTaxonomyChips } from '@/components/taxonomy'
 import { ConfirmDeleteAction } from '@/components/info-panel/ConfirmDeleteAction'
 import { UserProfile } from '@/components/user-profile'
 import { cn } from '@/lib/utils'
@@ -49,6 +50,12 @@ export interface ContextColumnsContext {
 	/** Round G.2: toggle catalog favorite (Star). */
 	onToggleCatalogPin?: (context: MapContext) => void
 	onOpenDebug?: (event: MapContext) => void
+	onSelectTopic?: (topic: string) => void
+	onSelectRegion?: (region: string) => void
+	onSelectTag?: (tag: string) => void
+	activeTopics?: readonly string[]
+	activeRegions?: readonly string[]
+	activeTags?: readonly string[]
 }
 
 export const createContextColumns = (
@@ -127,11 +134,35 @@ export const createContextColumns = (
 					badges={
 						<>
 							<RowBadge
-								label={governance === 'closed' ? 'Author picks' : governance === 'schema' ? 'Contributions with requirements' : 'Open to contributions'}
+								label={
+									governance === 'closed'
+										? 'Author picks'
+										: governance === 'schema'
+											? 'Contributions with requirements'
+											: 'Open to contributions'
+								}
 								className={cn(
-									'normal-case tracking-normal', governance === 'open' ? 'bg-ok/15 text-ok' : 'bg-muted/50 text-foreground',
+									'normal-case tracking-normal',
+									governance === 'open' ? 'bg-ok/15 text-ok' : 'bg-muted/50 text-foreground',
 								)}
 							/>
+							{(contextEvent.topics?.length ?? 0) > 0 ||
+							(contextEvent.regions?.length ?? 0) > 0 ||
+							(contextEvent.hashtags?.length ?? 0) > 0 ? (
+								<EntityTaxonomyChips
+									topics={contextEvent.topics}
+									regions={contextEvent.regions}
+									hashtags={contextEvent.hashtags}
+									compact
+									maxItems={4}
+									onSelectTopic={context.onSelectTopic}
+									onSelectRegion={context.onSelectRegion}
+									onSelectTag={context.onSelectTag}
+									activeTopics={context.activeTopics}
+									activeRegions={context.activeRegions}
+									activeTags={context.activeTags}
+								/>
+							) : null}
 						</>
 					}
 					meta={

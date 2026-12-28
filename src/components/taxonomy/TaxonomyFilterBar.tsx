@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Filter, Globe2, Hash, Plus, X } from 'lucide-react'
-import { useId, useMemo, useState, type KeyboardEvent } from 'react'
+import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { EARTHLY_TOPIC_VOCAB, normalizeHashtag } from '@/lib/nostr/tags'
 import { cn } from '@/lib/utils'
 import {
@@ -24,6 +24,8 @@ export interface TaxonomyFilterBarProps {
 	showSnapshotToggle?: boolean
 	/** Number of snapshot Maps currently collapsed out of view. */
 	hiddenSnapshotCount?: number
+	/** Optional controls placed inline before the Topics & tags button on the first row. */
+	leadingSlot?: ReactNode
 	/** Optional ID prefix for deterministic testing. */
 	idPrefix?: string
 	className?: string
@@ -43,6 +45,7 @@ export function TaxonomyFilterBar({
 	suggestedHashtags = [],
 	showSnapshotToggle = false,
 	hiddenSnapshotCount = 0,
+	leadingSlot,
 	idPrefix,
 	className,
 }: TaxonomyFilterBarProps) {
@@ -121,6 +124,7 @@ export function TaxonomyFilterBar({
 		<search aria-label="Filter by topic, region, or tag" className={cn('space-y-1.5', className)}>
 			<div className="flex flex-wrap items-center justify-between gap-1.5">
 				<div className="flex flex-wrap items-center gap-1.5">
+					{leadingSlot}
 					<button
 						type="button"
 						aria-expanded={expanded}

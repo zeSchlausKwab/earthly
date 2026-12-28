@@ -10,6 +10,7 @@ import {
 	ZoomActionIcon,
 } from '@/components/entity-action-icons'
 import { CoverThumb, GlyphTile, ListRow, RowActionButton, RowBadge } from '@/components/entity-list'
+import { EntityTaxonomyChips } from '@/components/taxonomy'
 import { ImageGalleryDialog } from '@/components/media/ImageGalleryDialog'
 import { GeoSocialActions } from '@/features/social/comments/GeoSocialActions'
 import { UserProfile } from '@/components/user-profile'
@@ -37,6 +38,12 @@ export interface SightingColumnsContext {
 	onAddToMapStack?: (sighting: TemporalSighting) => void
 	onEdit: (sighting: TemporalSighting) => void
 	onDelete: (sighting: TemporalSighting) => void
+	onSelectTopic?: (topic: string) => void
+	onSelectRegion?: (region: string) => void
+	onSelectTag?: (tag: string) => void
+	activeTopics?: readonly string[]
+	activeRegions?: readonly string[]
+	activeTags?: readonly string[]
 }
 
 /** The observation-state cue chip (LIVE / Upcoming / relative date). */
@@ -128,6 +135,23 @@ function SightingListRow({
 					) : null}
 					{hasLocalDraft ? (
 						<RowBadge label="Draft" className="border border-border text-muted-foreground" />
+					) : null}
+					{(sighting.topics?.length ?? 0) > 0 ||
+					(sighting.regions?.length ?? 0) > 0 ||
+					(sighting.hashtags?.length ?? 0) > 0 ? (
+						<EntityTaxonomyChips
+							topics={sighting.topics}
+							regions={sighting.regions}
+							hashtags={sighting.hashtags}
+							compact
+							maxItems={4}
+							onSelectTopic={context.onSelectTopic}
+							onSelectRegion={context.onSelectRegion}
+							onSelectTag={context.onSelectTag}
+							activeTopics={context.activeTopics}
+							activeRegions={context.activeRegions}
+							activeTags={context.activeTags}
+						/>
 					) : null}
 				</>
 			}

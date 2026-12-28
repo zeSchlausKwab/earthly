@@ -320,6 +320,7 @@ export function GeoEditorView() {
 				shell.expandDesktopMargin()
 				routing.navigateToView('map-stack')
 			}}
+			onClearMap={presentation.handleShelfClearMap}
 			onSaveView={shell.handleSaveShelfView}
 		/>
 	) : null

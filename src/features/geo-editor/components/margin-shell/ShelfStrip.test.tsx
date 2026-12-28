@@ -66,18 +66,33 @@ describe('ShelfStrip', () => {
 		expect(markup).toContain('aria-label="Show Shared map"')
 	})
 
-	it('exposes the live layer and save-view actions without replacing map chips', () => {
+	it('exposes the live layer, clear-map, and save-view actions without replacing map chips', () => {
 		const markup = renderToStaticMarkup(
 			<ShelfStrip
 				items={[item('map:one', true)]}
 				live={{ count: 4, visible: true, onToggle: () => {} }}
+				onClearMap={() => {}}
 				onSaveView={() => {}}
 			/>,
 		)
 
 		expect(markup).toContain('Live · 4')
+		expect(markup).toContain('aria-label="Clear map"')
 		expect(markup).toContain('Save this view')
 		expect(markup).toContain('data-shelf-item="map:one"')
+	})
+
+	it('disables clear-map when every layer is already hidden and non-removable', () => {
+		const markup = renderToStaticMarkup(
+			<ShelfStrip
+				items={[{ ...item('presentation:hidden', false), removable: false }]}
+				live={{ count: 2, visible: false, onToggle: () => {} }}
+				onClearMap={() => {}}
+			/>,
+		)
+
+		expect(markup).toContain('aria-label="Clear map"')
+		expect(markup).toContain('disabled=""')
 	})
 
 	it('keeps Shelf ordering keyboard reachable', () => {

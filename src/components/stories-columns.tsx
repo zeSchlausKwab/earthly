@@ -8,6 +8,7 @@ import {
 	ZoomActionIcon,
 } from '@/components/entity-action-icons'
 import { CoverThumb, ListRow, RowActionButton, RowBadge } from '@/components/entity-list'
+import { EntityTaxonomyChips } from '@/components/taxonomy'
 import { ConfirmDeleteAction } from '@/components/info-panel/ConfirmDeleteAction'
 import { GeoSocialActions } from '@/features/social/comments/GeoSocialActions'
 import { UserProfile } from '@/components/user-profile'
@@ -29,6 +30,12 @@ export interface StoryColumnsContext {
 	onShowOnMap?: (story: Article) => void
 	onEdit: (story: Article) => void
 	onDelete: (story: Article) => void
+	onSelectTopic?: (topic: string) => void
+	onSelectRegion?: (region: string) => void
+	onSelectTag?: (tag: string) => void
+	activeTopics?: readonly string[]
+	activeRegions?: readonly string[]
+	activeTags?: readonly string[]
 }
 
 export const createStoryColumns = (context: StoryColumnsContext): ColumnDef<StoryRowData>[] => [
@@ -65,11 +72,30 @@ export const createStoryColumns = (context: StoryColumnsContext): ColumnDef<Stor
 						) : undefined
 					}
 					badges={
-						hasLocalDraft ? (
-							<RowBadge label="Draft" className="border border-border text-muted-foreground" />
-						) : (
-							<RowBadge label="Published" className="bg-muted text-muted-foreground" />
-						)
+						<>
+							{hasLocalDraft ? (
+								<RowBadge label="Draft" className="border border-border text-muted-foreground" />
+							) : null}
+							{(story.topics?.length ?? 0) > 0 ||
+							(story.regions?.length ?? 0) > 0 ||
+							(story.hashtags?.length ?? 0) > 0 ? (
+								<EntityTaxonomyChips
+									topics={story.topics}
+									regions={story.regions}
+									hashtags={story.hashtags}
+									compact
+									maxItems={4}
+									onSelectTopic={context.onSelectTopic}
+									onSelectRegion={context.onSelectRegion}
+									onSelectTag={context.onSelectTag}
+									activeTopics={context.activeTopics}
+									activeRegions={context.activeRegions}
+									activeTags={context.activeTags}
+								/>
+							) : !hasLocalDraft ? (
+								<RowBadge label="Published" className="bg-muted text-muted-foreground" />
+							) : null}
+						</>
 					}
 					meta={
 						<>

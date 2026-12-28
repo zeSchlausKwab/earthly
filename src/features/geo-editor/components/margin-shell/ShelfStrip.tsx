@@ -10,6 +10,7 @@ import {
 	Pencil,
 	Radio,
 	Save,
+	Trash2,
 	X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -60,6 +61,7 @@ export interface ShelfStripProps {
 	 */
 	onReorderItem?: (draggedId: string, targetId: string, placement: ShelfReorderPlacement) => void
 	onOpenShelf?: () => void
+	onClearMap?: () => void
 	onSaveView?: () => void
 	className?: string
 }
@@ -122,11 +124,14 @@ export function ShelfStrip({
 	onHoverItem,
 	onReorderItem,
 	onOpenShelf,
+	onClearMap,
 	onSaveView,
 	className,
 }: ShelfStripProps) {
 	const [reorderAnnouncement, setReorderAnnouncement] = useState('')
 	const countLabel = getShelfCountLabel(items)
+	const hasClearableContent =
+		items.some((item) => item.visible || item.removable !== false) || Boolean(live?.visible)
 	const moveItem = (item: ShelfStripItem, index: number, direction: 'left' | 'right') => {
 		const intent = getShelfKeyboardReorderIntent(items, index, direction)
 		if (!intent) return
@@ -312,6 +317,19 @@ export function ShelfStrip({
 			</span>
 
 			<div className="earthly-shelf__spacer" />
+			{onClearMap ? (
+				<button
+					type="button"
+					className="earthly-shelf__clear"
+					onClick={onClearMap}
+					disabled={!hasClearableContent}
+					aria-disabled={!hasClearableContent}
+					aria-label="Clear map"
+					title="Clear map"
+				>
+					<Trash2 aria-hidden="true" />
+				</button>
+			) : null}
 			{onSaveView ? (
 				<button type="button" className="earthly-shelf__save" onClick={onSaveView}>
 					<Save aria-hidden="true" />

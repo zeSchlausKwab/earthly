@@ -94,8 +94,8 @@ export function ListPanel({
 						</div>
 					</div>
 				)}
-				{/* Browse already supplies the title; keep all secondary controls together. */}
-				{embedded && titleAccessory && !compactOptions ? (
+				{/* Browse already supplies the title; merge titleAccessory into the toolbar's first row when a toolbar is present. */}
+				{embedded && titleAccessory && !compactOptions && !toolbar ? (
 					<fieldset
 						className="flex min-w-0 items-center gap-1.5"
 						aria-label={`${title} list options`}
@@ -105,7 +105,20 @@ export function ListPanel({
 					</fieldset>
 				) : null}
 				{!compactOptions && headerExtra}
-				<ListOptionsContext.Provider value={{ controls: compactOptions ? <>{titleAccessory}{headerExtra}</> : undefined, activeCount: optionsActiveCount }}>{toolbar}</ListOptionsContext.Provider>
+				<ListOptionsContext.Provider
+					value={{
+						controls: compactOptions ? (
+							<>
+								{titleAccessory}
+								{headerExtra}
+							</>
+						) : undefined,
+						leadingRow: embedded && !compactOptions && toolbar ? titleAccessory : undefined,
+						activeCount: optionsActiveCount,
+					}}
+				>
+					{toolbar}
+				</ListOptionsContext.Provider>
 				{embedded && !compactOptions ? (
 					<div className="flex min-w-0 items-center justify-between gap-2 border-t border-border pt-1.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
 						<span>

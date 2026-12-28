@@ -200,7 +200,9 @@ export function ListRow({
 						</div>
 					) : null}
 					{badges ? (
-						<div className="entity-list-row-badges flex min-w-0 items-center gap-1">{badges}</div>
+						<div className="entity-list-row-badges flex min-w-0 flex-wrap items-center gap-1">
+							{badges}
+						</div>
 					) : null}
 					{note ? <div className="text-[10px] text-muted-foreground">{note}</div> : null}
 				</div>

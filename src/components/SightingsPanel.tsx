@@ -31,7 +31,13 @@ import {
 	type SightingColumnsContext,
 	type SightingRowData,
 } from './sightings-columns'
-import { collectCatalogHashtags, countActiveTaxonomyFacets } from './taxonomy'
+import {
+	collectCatalogHashtags,
+	countActiveTaxonomyFacets,
+	toggleSharedTaxonomyHashtag,
+	toggleSharedTaxonomyRegion,
+	toggleSharedTaxonomyTopic,
+} from './taxonomy'
 import { useFilterState, useSortedFilteredItems, type FilterConfig } from './data-filter'
 import { EntitySearchToolbar } from './entity-search'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from './ui/empty'
@@ -130,8 +136,23 @@ export function SightingsPanelContent({
 			onAddToMapStack,
 			onEdit: onEditSighting,
 			onDelete: onDeleteSighting,
+			onSelectTopic: toggleSharedTaxonomyTopic,
+			onSelectRegion: toggleSharedTaxonomyRegion,
+			onSelectTag: toggleSharedTaxonomyHashtag,
+			activeTopics: filterState.topics,
+			activeRegions: filterState.regions,
+			activeTags: filterState.hashtags,
 		}),
-		[onOpenSighting, onZoomToSighting, onAddToMapStack, onEditSighting, onDeleteSighting],
+		[
+			onOpenSighting,
+			onZoomToSighting,
+			onAddToMapStack,
+			onEditSighting,
+			onDeleteSighting,
+			filterState.topics,
+			filterState.regions,
+			filterState.hashtags,
+		],
 	)
 	const columns = useMemo(() => createSightingColumns(columnsContext), [columnsContext])
 
