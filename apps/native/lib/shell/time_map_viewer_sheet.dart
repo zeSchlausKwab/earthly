@@ -527,6 +527,7 @@ class TimeMapViewerSheet extends StatefulWidget {
     this.onToggleReaction,
     this.onZap,
     this.onBack,
+    this.onHeightFractionChanged,
     this.showEmbeddedScrubber = true,
     super.key,
   });
@@ -563,6 +564,7 @@ class TimeMapViewerSheet extends StatefulWidget {
       onToggleReaction;
   final VoidCallback? onZap;
   final VoidCallback? onBack;
+  final ValueChanged<double>? onHeightFractionChanged;
   final bool showEmbeddedScrubber;
 
   @override
@@ -759,6 +761,7 @@ class _TimeMapViewerSheetState extends State<TimeMapViewerSheet> {
     return EarthlyMapDrawer(
       initialFraction: 0.52,
       accentTopBorder: true,
+      onHeightFractionChanged: widget.onHeightFractionChanged,
       onClose: widget.onClose,
       header: Column(
         mainAxisSize: MainAxisSize.min,

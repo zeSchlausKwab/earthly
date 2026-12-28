@@ -42,6 +42,7 @@ class StoryReaderMargin extends StatefulWidget {
     required this.onKeepOnShelf,
     required this.onClose,
     this.onBack,
+    this.onHeightFractionChanged,
     this.isOwned = false,
     this.onEditStory,
     this.onDeleteStory,
@@ -71,6 +72,7 @@ class StoryReaderMargin extends StatefulWidget {
   final VoidCallback onOpenDiscussion;
   final VoidCallback onKeepOnShelf;
   final VoidCallback? onBack;
+  final ValueChanged<double>? onHeightFractionChanged;
   final VoidCallback onClose;
   final bool isOwned;
   final VoidCallback? onEditStory;
@@ -167,6 +169,7 @@ class _StoryReaderMarginState extends State<StoryReaderMargin> {
       key: _drawerKey,
       initialFraction: 0.50,
       accentTopBorder: true,
+      onHeightFractionChanged: widget.onHeightFractionChanged,
       onClose: widget.onClose,
       header: Column(
         mainAxisSize: MainAxisSize.min,
@@ -724,7 +727,10 @@ class _StoryReaderMarginState extends State<StoryReaderMargin> {
                     index: viewIndex,
                     step: step,
                     active: widget.activeViewIndex == viewIndex,
-                    datasets: datasets,
+                    datasetsByAddress: widget.datasetsByAddress,
+                    layers: viewIndex < snapshots.length
+                        ? snapshots[viewIndex].layers
+                        : const <StoryPresentationLayer>[],
                     onTap: () => _manualSelectView(viewIndex),
                   ),
                 StoryMarkdownTextSegment(:final text) => EarthlyRichText(
@@ -761,14 +767,16 @@ class _StoryViewCueCard extends StatelessWidget {
     required this.index,
     required this.step,
     required this.active,
-    required this.datasets,
+    required this.datasetsByAddress,
+    required this.layers,
     required this.onTap,
   });
 
   final int index;
   final StoryViewStep step;
   final bool active;
-  final List<ShelfMapEntry> datasets;
+  final Map<String, ShelfMapEntry> datasetsByAddress;
+  final List<StoryPresentationLayer> layers;
   final VoidCallback onTap;
 
   @override
@@ -843,7 +851,8 @@ class _StoryViewCueCard extends StatelessWidget {
               _StoryInlineMapFigure(
                 key: Key('story-inline-figure-$index'),
                 camera: step.camera,
-                datasets: datasets,
+                datasetsByAddress: datasetsByAddress,
+                layers: layers,
                 active: active,
               ),
             ],
@@ -860,12 +869,14 @@ class _StoryInlineMapFigure extends StatelessWidget {
   const _StoryInlineMapFigure({
     super.key,
     required this.camera,
-    required this.datasets,
+    required this.datasetsByAddress,
+    required this.layers,
     required this.active,
   });
 
   final StoryCameraTarget? camera;
-  final List<ShelfMapEntry> datasets;
+  final Map<String, ShelfMapEntry> datasetsByAddress;
+  final List<StoryPresentationLayer> layers;
   final bool active;
 
   @override
@@ -889,7 +900,8 @@ class _StoryInlineMapFigure extends StatelessWidget {
             CustomPaint(
               painter: _StoryFigurePainter(
                 camera: camera,
-                datasets: datasets,
+                datasetsByAddress: datasetsByAddress,
+                layers: layers,
                 accentColor: theme.colorScheme.primary,
                 isDark: isDark,
               ),
@@ -927,19 +939,60 @@ class _StoryInlineMapFigure extends StatelessWidget {
 class _StoryFigurePainter extends CustomPainter {
   const _StoryFigurePainter({
     required this.camera,
-    required this.datasets,
+    required this.datasetsByAddress,
+    required this.layers,
     required this.accentColor,
     required this.isDark,
   });
 
   final StoryCameraTarget? camera;
-  final List<ShelfMapEntry> datasets;
+  final Map<String, ShelfMapEntry> datasetsByAddress;
+  final List<StoryPresentationLayer> layers;
   final Color accentColor;
   final bool isDark;
 
+  List<ShelfShape> _visibleShapes() {
+    final out = <ShelfShape>[];
+    if (layers.isNotEmpty) {
+      for (final layer in layers) {
+        if (!layer.visible) continue;
+        final ds = datasetsByAddress[layer.sourceAddress];
+        if (ds == null) continue;
+        final allowed = layer.featureIds;
+        for (final shape in ds.shapes) {
+          if (allowed != null &&
+              (shape.featureId == null || !allowed.contains(shape.featureId))) {
+            continue;
+          }
+          out.add(shape);
+        }
+      }
+    } else {
+      for (final ds in datasetsByAddress.values) {
+        out.addAll(ds.shapes);
+      }
+    }
+    return out;
+  }
+
+  static Color _resolveShapeColor(String? rawHex, Color fallback) {
+    if (rawHex == null) return fallback;
+    final trimmed = rawHex.trim();
+    if (RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(trimmed)) {
+      return Color(0xFF000000 | int.parse(trimmed.substring(1), radix: 16));
+    }
+    if (RegExp(r'^#[0-9a-fA-F]{3}$').hasMatch(trimmed)) {
+      final r = trimmed[1];
+      final g = trimmed[2];
+      final b = trimmed[3];
+      return Color(0xFF000000 | int.parse('$r$r$g$g$b$b', radix: 16));
+    }
+    return fallback;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
-    final bounds = _figureBounds();
+    final bounds = _figureBounds(size);
     final minLon = bounds.west;
     final maxLon = bounds.east;
     final minLat = bounds.south;
@@ -962,38 +1015,47 @@ class _StoryFigurePainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
     }
 
-    for (final entry in datasets) {
-      for (final s in entry.shapes) {
-        if (s.coords.isEmpty) continue;
-        final pts = s.coords.map(proj).toList(growable: false);
-        switch (s.kind) {
-          case ShelfShapeKind.polygon:
-            if (pts.length < 3) continue;
-            final path = Path()..addPolygon(pts, true);
-            canvas.drawPath(
-              path,
-              Paint()..color = accentColor.withValues(alpha: 0.24),
-            );
-            canvas.drawPath(
-              path,
-              Paint()
-                ..color = accentColor
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 1.6,
-            );
-          case ShelfShapeKind.line:
-            if (pts.length < 2) continue;
-            canvas.drawPath(
-              Path()..addPolygon(pts, false),
-              Paint()
-                ..color = accentColor
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 2.0
-                ..strokeCap = StrokeCap.round,
-            );
-          case ShelfShapeKind.point:
-            canvas.drawCircle(pts.first, 3.5, Paint()..color = accentColor);
-        }
+    for (final s in _visibleShapes()) {
+      if (s.coords.isEmpty) continue;
+      final pts = s.coords.map(proj).toList(growable: false);
+      final strokeColor = _resolveShapeColor(
+        s.strokeColorHex ?? s.colorHex,
+        accentColor,
+      );
+      final fillColor = _resolveShapeColor(
+        s.fillColorHex ?? s.colorHex,
+        strokeColor,
+      );
+      switch (s.kind) {
+        case ShelfShapeKind.polygon:
+          if (pts.length < 3) continue;
+          final path = Path()..addPolygon(pts, true);
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = fillColor.withValues(
+                alpha: (s.fillOpacity ?? 0.24).clamp(0.10, 0.45),
+              ),
+          );
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = strokeColor
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.5,
+          );
+        case ShelfShapeKind.line:
+          if (pts.length < 2) continue;
+          canvas.drawPath(
+            Path()..addPolygon(pts, false),
+            Paint()
+              ..color = strokeColor
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.9
+              ..strokeCap = StrokeCap.round,
+          );
+        case ShelfShapeKind.point:
+          canvas.drawCircle(pts.first, 3.4, Paint()..color = fillColor);
       }
     }
 
@@ -1011,23 +1073,30 @@ class _StoryFigurePainter extends CustomPainter {
     }
   }
 
-  GeoBox _figureBounds() {
+  GeoBox _figureBounds(Size size) {
     if (camera != null) {
-      final span = 0.06 / math.pow(1.6, (camera!.zoom - 10).clamp(-3.0, 7.0));
+      final zoom = camera!.zoom.clamp(0.5, 20.0);
+      final lonSpan = (360.0 / math.pow(2.0, zoom)) * 0.65;
+      final cosLat = math.cos(camera!.lat * math.pi / 180.0).abs().clamp(0.2, 1.0);
+      final aspect = size.height / math.max(size.width, 1.0);
+      final latSpan = lonSpan * cosLat * aspect;
+      final halfLon = (lonSpan / 2.0).clamp(0.0005, 179.0);
+      final halfLat = (latSpan / 2.0).clamp(0.0005, 84.0);
       return GeoBox(
-        west: camera!.lon - span * 1.4,
-        south: camera!.lat - span,
-        east: camera!.lon + span * 1.4,
-        north: camera!.lat + span,
+        west: (camera!.lon - halfLon).clamp(-180.0, 180.0),
+        south: (camera!.lat - halfLat).clamp(-85.0, 85.0),
+        east: (camera!.lon + halfLon).clamp(-180.0, 180.0),
+        north: (camera!.lat + halfLat).clamp(-85.0, 85.0),
       );
     }
-    return computeCombinedBounds(datasets) ??
+    return computeCombinedBounds(datasetsByAddress.values) ??
         const GeoBox(west: 16.34, south: 48.19, east: 16.41, north: 48.23);
   }
 
   @override
   bool shouldRepaint(covariant _StoryFigurePainter oldDelegate) =>
       oldDelegate.camera != camera ||
-      oldDelegate.datasets != datasets ||
+      oldDelegate.datasetsByAddress != datasetsByAddress ||
+      oldDelegate.layers != layers ||
       oldDelegate.isDark != isDark;
 }

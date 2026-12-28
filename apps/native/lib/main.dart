@@ -200,6 +200,8 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
   EarthlySettingsTab _settingsInitialTab = EarthlySettingsTab.map;
   int _lastClusteredSyncRevision = -1;
   String _lastSearchQuery = '';
+  double _mobileDrawerFraction = 0.50;
+  Timer? _cameraPaddingSyncTimer;
 
   final ValueNotifier<MapController?> _controllerNotifier =
       ValueNotifier<MapController?>(null);
@@ -259,6 +261,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
 
   @override
   void dispose() {
+    _cameraPaddingSyncTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _controllerNotifier.dispose();
     if (_ownsDrawerNav) _drawerNav.dispose();
@@ -581,6 +584,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
       CameraUpdate.position(
         center: Geographic(lon: lon, lat: lat),
         zoom: zoom,
+        padding: _cameraPadding(),
       ),
     );
   }
@@ -675,27 +679,84 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
     );
   }
 
+  double _defaultFractionForDrawer(EarthlyDrawer drawer) => switch (drawer) {
+        EarthlyDrawer.timeMapViewer => 0.52,
+        EarthlyDrawer.storyReader => 0.50,
+        _ => 0.50,
+      };
+
+  bool get _isFloatingTimeMapScrubberVisible {
+    if (_catalog.activeTimeMap == null || _draft.isDrawingMode) return false;
+    final isDesktop = mounted && MediaQuery.sizeOf(context).width >= 880;
+    return isDesktop || _drawer != EarthlyDrawer.timeMapViewer;
+  }
+
   EdgeInsets _cameraPadding() {
-    final width = MediaQuery.sizeOf(context).width;
-    if (width >= 1100) {
-      final leftPad = _drawer != EarthlyDrawer.none ? 440.0 : 40.0;
-      final rightPad = _rightStudioDrawer != EarthlyDrawer.none ? 440.0 : 40.0;
-      return EdgeInsets.fromLTRB(leftPad, 72, rightPad, 48);
-    }
-    if (width >= 880 && _drawer != EarthlyDrawer.none) {
-      return const EdgeInsets.fromLTRB(440, 72, 40, 48);
-    }
-    if (width < 880 &&
-        _drawer == EarthlyDrawer.explore &&
-        _catalog.galleryModeActive) {
-      return const EdgeInsets.fromLTRB(28, 72, 28, 250);
-    }
-    return EdgeInsets.fromLTRB(
-      36,
-      72,
-      36,
-      _drawer != EarthlyDrawer.none ? 320 : 96,
+    final size = MediaQuery.sizeOf(context);
+    final safePadding = MediaQuery.paddingOf(context);
+    return computeEarthlyCameraPadding(
+      viewportSize: size,
+      safePadding: safePadding,
+      hasLeftDesktopDrawer: _drawer != EarthlyDrawer.none,
+      hasRightDesktopDrawer: _rightStudioDrawer != EarthlyDrawer.none,
+      hasMobileDrawer: _drawer != EarthlyDrawer.none,
+      mobileDrawerFraction: _mobileDrawerFraction,
+      galleryModeActive:
+          _drawer == EarthlyDrawer.explore && _catalog.galleryModeActive,
+      floatingTimeMapScrubberVisible: _isFloatingTimeMapScrubberVisible,
     );
+  }
+
+  void _syncCameraPaddingToViewport() {
+    if (!mounted || _isHeadlessTest) return;
+    _controller?.animateCamera(
+      CameraUpdate.position(padding: _cameraPadding()),
+      animation: const CameraAnimation.ease(
+        duration: Duration(milliseconds: 220),
+      ),
+    );
+  }
+
+  void _handleMobileDrawerFractionChanged(double fraction) {
+    _mobileDrawerFraction = fraction.clamp(0.0, 0.88);
+    if (_isHeadlessTest) return;
+    _cameraPaddingSyncTimer?.cancel();
+    _cameraPaddingSyncTimer = Timer(const Duration(milliseconds: 140), () {
+      if (!mounted) return;
+      _syncCameraPaddingToViewport();
+    });
+  }
+
+  void _reflyActivePresentationCamera() {
+    if (!mounted) return;
+    final activeTm = _catalog.activeTimeMap;
+    if (activeTm != null) {
+      final composed = composeTimeMapStepPresentation(
+        activeTm.content,
+        step: _catalog.activeTimeMapStep,
+      );
+      if (composed.camera != null) {
+        _flyToStoryCamera(composed.camera!);
+        return;
+      }
+      final bounds = computeCombinedBounds(_catalog.timeMapDatasets.values);
+      if (bounds != null) {
+        _flyToBounds(bounds);
+        return;
+      }
+    }
+    final parsed = _catalog.parsedStory;
+    if (_catalog.activeStory != null && parsed != null) {
+      final idx = _catalog.activeStoryViewIndex;
+      final cam = (idx != null && idx >= 0 && idx < parsed.viewSnapshots.length)
+          ? parsed.viewSnapshots[idx].camera
+          : parsed.initialView;
+      if (cam != null) {
+        _flyToStoryCamera(cam);
+        return;
+      }
+    }
+    _syncCameraPaddingToViewport();
   }
 
   void _flyToBounds(GeoBox bounds) {
@@ -718,13 +779,24 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
   }
 
   void _flyToStoryCamera(StoryCameraTarget camera) {
-    widget.onCameraPositionRequested?.call(camera.lon, camera.lat, camera.zoom);
+    final padding = _cameraPadding();
+    final effectiveZoom = resolveResponsiveStoryZoom(
+      authoredZoom: camera.zoom,
+      viewportSize: MediaQuery.sizeOf(context),
+      padding: padding,
+    );
+    widget.onCameraPositionRequested?.call(
+      camera.lon,
+      camera.lat,
+      effectiveZoom,
+    );
     _controller?.animateCamera(
       CameraUpdate.position(
         center: Geographic(lon: camera.lon, lat: camera.lat),
-        zoom: camera.zoom,
+        zoom: effectiveZoom,
         bearing: camera.bearing,
         pitch: camera.pitch,
+        padding: padding,
       ),
     );
   }
@@ -2508,6 +2580,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
       isWideStudio: _isWideStudio,
       pushHistory: pushHistory,
     );
+    _mobileDrawerFraction = _defaultFractionForDrawer(target);
     if (target == EarthlyDrawer.cashuWallet) {
       if (_accountWallet.nip60WalletEnabled) {
         unawaited(() async {
@@ -2551,16 +2624,28 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
   void _closeDrawer(EarthlyDrawer target) {
     final removed = _drawerNav.closeDrawer(target);
     _cleanupDiscardedDrawers(removed);
+    if (_drawer == EarthlyDrawer.none) {
+      _mobileDrawerFraction = 0.50;
+      _syncCameraPaddingToViewport();
+    }
   }
 
   void _closeAllDrawers() {
     final removed = _drawerNav.closeAll();
     _cleanupDiscardedDrawers(removed);
+    _mobileDrawerFraction = 0.50;
+    _syncCameraPaddingToViewport();
   }
 
   void _toggleDrawer(EarthlyDrawer next) {
     final removed = _drawerNav.toggleRoot(next, isWideStudio: _isWideStudio);
     _cleanupDiscardedDrawers(removed);
+    if (_drawer == EarthlyDrawer.none) {
+      _mobileDrawerFraction = 0.50;
+      _syncCameraPaddingToViewport();
+    } else {
+      _mobileDrawerFraction = _defaultFractionForDrawer(_drawer);
+    }
   }
 
   VoidCallback? _backCallbackFor(EarthlyDrawer target) {
@@ -4463,6 +4548,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
           story: activeStory,
           relayUrls: _catalog.relayUrls,
           onBack: _backCallbackFor(target),
+          onHeightFractionChanged: _handleMobileDrawerFractionChanged,
           parsed: _catalog.parsedStory!,
           datasetsByAddress: _catalog.storyDatasets,
           decodedRefsByToken: _catalog.storyDecodedRefs,
@@ -4585,6 +4671,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
           activeCommentOverlayId: _catalog.activeCommentOverlayId,
           currentUserPubkey: _accountWallet.account?.pubkey,
           onBack: _backCallbackFor(target),
+          onHeightFractionChanged: _handleMobileDrawerFractionChanged,
           onSelectStepIndex: (idx) => _catalog.selectTimeMapStep(
             idx,
             onFlyToCamera: _flyToStoryCamera,
@@ -4598,6 +4685,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
           onMinimizeToScrubber: () {
             _catalog.setTimeMapScrubberMinimized(true);
             _closeDrawer(EarthlyDrawer.timeMapViewer);
+            _reflyActivePresentationCamera();
           },
           onFitStepGeometry: () {
             final composed = composeTimeMapStepPresentation(
@@ -7364,6 +7452,7 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
                           : () {
                               _catalog.setTimeMapScrubberMinimized(false);
                               _openDrawer(EarthlyDrawer.timeMapViewer);
+                              _reflyActivePresentationCamera();
                             },
                       onClose: () {
                         _catalog.closeTimeMap();

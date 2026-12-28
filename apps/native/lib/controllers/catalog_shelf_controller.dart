@@ -212,6 +212,7 @@ class CatalogShelfController extends ChangeNotifier {
         ),
         datasetsByAddress: timeMapDatasets,
         presentationLayers: composed.layers,
+        strictPresentationLayers: true,
       );
     }
     if (activeStory == null || parsedStory == null) return null;
@@ -223,6 +224,7 @@ class CatalogShelfController extends ChangeNotifier {
       story: activeStory!,
       datasetsByAddress: storyDatasets,
       presentationLayers: layers,
+      strictPresentationLayers: parsedStory!.baseLayers.isNotEmpty,
       focusedDatasetAddress: focusedStoryDatasetAddress,
       focusedFeatureId: focusedStoryFeatureId,
       geoPins: storyGeoPins,

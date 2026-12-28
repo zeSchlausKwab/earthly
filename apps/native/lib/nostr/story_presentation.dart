@@ -1,6 +1,84 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+
+/// Computes MapLibre camera padding so focal targets center cleanly inside
+/// the unobstructed map area across desktop side-margins and mobile drawers.
+EdgeInsets computeEarthlyCameraPadding({
+  required Size viewportSize,
+  EdgeInsets safePadding = EdgeInsets.zero,
+  bool hasLeftDesktopDrawer = false,
+  bool hasRightDesktopDrawer = false,
+  bool hasMobileDrawer = false,
+  double mobileDrawerFraction = 0.50,
+  bool galleryModeActive = false,
+  bool floatingTimeMapScrubberVisible = false,
+}) {
+  final width = viewportSize.width;
+  final height = viewportSize.height;
+  final desktopPanelWidth = width >= 1240 ? 416.0 : 372.0;
+
+  if (width >= 1100) {
+    final leftPad = hasLeftDesktopDrawer ? desktopPanelWidth + 24.0 : 40.0;
+    final rightPad = hasRightDesktopDrawer ? desktopPanelWidth + 24.0 : 40.0;
+    final bottomPad = floatingTimeMapScrubberVisible ? 156.0 : 48.0;
+    return EdgeInsets.fromLTRB(leftPad, 72.0, rightPad, bottomPad);
+  }
+  if (width >= 880) {
+    final leftPad = hasLeftDesktopDrawer ? desktopPanelWidth + 24.0 : 40.0;
+    final bottomPad = floatingTimeMapScrubberVisible ? 156.0 : 48.0;
+    return EdgeInsets.fromLTRB(leftPad, 72.0, 40.0, bottomPad);
+  }
+
+  // Mobile portrait / compact layout
+  final maxTop = math.max(68.0, height * 0.25);
+  final topPad = (safePadding.top + 68.0).clamp(68.0, maxTop);
+  final horizontalPad = width > 280 ? 20.0 : 12.0;
+
+  double bottomPad;
+  if (galleryModeActive) {
+    bottomPad = 248.0 + safePadding.bottom;
+  } else if (hasMobileDrawer) {
+    final clampedFraction = mobileDrawerFraction.clamp(0.18, 0.88);
+    bottomPad = (height * clampedFraction) + 10.0;
+  } else if (floatingTimeMapScrubberVisible) {
+    bottomPad = 212.0 + safePadding.bottom;
+  } else {
+    bottomPad = 96.0 + safePadding.bottom;
+  }
+
+  // Guarantee at least 120 dp of unobstructed height for MapLibre Native camera padding.
+  final maxBottom = math.max(0.0, height - topPad - 120.0);
+  bottomPad = bottomPad.clamp(0.0, maxBottom);
+
+  return EdgeInsets.fromLTRB(horizontalPad, topPad, horizontalPad, bottomPad);
+}
+
+/// Adjusts a desktop-authored Story or Time Map `zoom` level for compact
+/// unobstructed viewports (e.g. portrait mobile above a 50% bottom sheet) so
+/// geographic views remain framed instead of clipped off-screen.
+///
+/// Desktop viewports (`>= 900×680` unobstructed) keep the exact authored zoom.
+double resolveResponsiveStoryZoom({
+  required double authoredZoom,
+  required Size viewportSize,
+  required EdgeInsets padding,
+  double referenceWidth = 900.0,
+  double referenceHeight = 680.0,
+}) {
+  final visibleWidth = math.max(120.0, viewportSize.width - padding.left - padding.right);
+  final visibleHeight = math.max(120.0, viewportSize.height - padding.top - padding.bottom);
+  final scale = math.min(
+    visibleWidth / referenceWidth,
+    visibleHeight / referenceHeight,
+  );
+  if (scale >= 1.0) {
+    return authoredZoom.clamp(0.5, 22.0);
+  }
+  final delta = (math.log(scale) / math.ln2).clamp(-1.6, 0.0);
+  return (authoredZoom + delta).clamp(0.5, 22.0);
+}
 
 /// Camera target embedded in a Story's `presentation.initialView` or an
 /// `earthly-view` Markdown fence (`MapPresentationCameraV1`).

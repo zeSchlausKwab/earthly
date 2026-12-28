@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.4] - 2026-12-28
+
+- Fixed mobile Story & Time Map view camera framing so targets center inside
+  the unobstructed map area above the open bottom drawer (or floating Time Map
+  scrubber) using live drawer height tracking and viewport-aware zoom scaling
+  for desktop-authored views.
+- Fixed Time Map step layer isolation so preloaded snapshot datasets from
+  sibling steps never leak onto earlier or unrelated steps on native MapLibre.
+- Fixed inline Story mini-map figures (`display: "figure"` / `"both"`) to
+  filter by each view snapshot's visible layers, preserve feature styling, and
+  compute accurate Web Mercator zoom spans for regional and global views.
+
 ## [0.2.3] - 2026-12-28
 
 - Moved the **Topics & tags** filter trigger into the first Browse toolbar row

@@ -293,11 +293,19 @@ List<MapArrowheadItem> collectVisibleArrowheads({
     addShapes(entry);
   }
   if (activeStory != null) {
-    if (activeStory.presentationLayers.isNotEmpty) {
+    if (activeStory.presentationLayers.isNotEmpty ||
+        activeStory.strictPresentationLayers) {
+      final emitted = <String>{};
       for (final layer in activeStory.presentationLayers) {
         if (!layer.visible) continue;
+        emitted.add(layer.sourceAddress);
         final ds = activeStory.datasetsByAddress[layer.sourceAddress];
         if (ds != null) addShapes(ds, allowedFeatureIds: layer.featureIds);
+      }
+      final focusedAddr = activeStory.focusedDatasetAddress;
+      if (focusedAddr != null && !emitted.contains(focusedAddr)) {
+        final focusedDs = activeStory.datasetsByAddress[focusedAddr];
+        if (focusedDs != null) addShapes(focusedDs);
       }
     } else {
       for (final ds in activeStory.datasetsByAddress.values) {
@@ -411,13 +419,21 @@ List<MapIconPinItem> collectVisibleIconPins({
     addShapes(entry, 'Published');
   }
   if (activeStory != null) {
-    if (activeStory.presentationLayers.isNotEmpty) {
+    if (activeStory.presentationLayers.isNotEmpty ||
+        activeStory.strictPresentationLayers) {
+      final emitted = <String>{};
       for (final layer in activeStory.presentationLayers) {
         if (!layer.visible) continue;
+        emitted.add(layer.sourceAddress);
         final ds = activeStory.datasetsByAddress[layer.sourceAddress];
         if (ds != null) {
           addShapes(ds, 'Story', allowedFeatureIds: layer.featureIds);
         }
+      }
+      final focusedAddr = activeStory.focusedDatasetAddress;
+      if (focusedAddr != null && !emitted.contains(focusedAddr)) {
+        final focusedDs = activeStory.datasetsByAddress[focusedAddr];
+        if (focusedDs != null) addShapes(focusedDs, 'Story');
       }
     } else {
       for (final ds in activeStory.datasetsByAddress.values) {
@@ -466,6 +482,7 @@ class ActiveStoryRenderContext {
     required this.story,
     required this.datasetsByAddress,
     this.presentationLayers = const [],
+    this.strictPresentationLayers = false,
     this.focusedDatasetAddress,
     this.focusedFeatureId,
     this.geoPins = const [],
@@ -474,6 +491,11 @@ class ActiveStoryRenderContext {
   final StorySummaryDto story;
   final Map<String, ShelfMapEntry> datasetsByAddress;
   final List<StoryPresentationLayer> presentationLayers;
+
+  /// When `true` (Time Maps and presentation-driven Stories), ONLY datasets
+  /// explicitly referenced by visible [presentationLayers] are rendered so
+  /// preloaded sibling steps/layers never leak onto the active view.
+  final bool strictPresentationLayers;
   final String? focusedDatasetAddress;
   final String? focusedFeatureId;
   final List<GeoPinOverlayItem> geoPins;
@@ -1000,9 +1022,12 @@ List<MapCalloutItem> collectVisibleCallouts({
   }
 
   if (activeStory != null) {
-    if (activeStory.presentationLayers.isNotEmpty) {
+    if (activeStory.presentationLayers.isNotEmpty ||
+        activeStory.strictPresentationLayers) {
+      final emitted = <String>{};
       for (final layer in activeStory.presentationLayers) {
         if (!layer.visible) continue;
+        emitted.add(layer.sourceAddress);
         final dataset = activeStory.datasetsByAddress[layer.sourceAddress];
         if (dataset == null) continue;
         addShapes(
@@ -1010,6 +1035,13 @@ List<MapCalloutItem> collectVisibleCallouts({
           dataset.shapes,
           allowedFeatureIds: layer.featureIds,
         );
+      }
+      final focusedAddr = activeStory.focusedDatasetAddress;
+      if (focusedAddr != null && !emitted.contains(focusedAddr)) {
+        final focusedDs = activeStory.datasetsByAddress[focusedAddr];
+        if (focusedDs != null) {
+          addShapes('Story · ${focusedDs.summary.title}', focusedDs.shapes);
+        }
       }
     } else {
       for (final dataset in activeStory.datasetsByAddress.values) {
@@ -1268,7 +1300,8 @@ const String earthlyUnclusteredPointsLayerId = 'earthly-unclustered-points';
     emitDataset(entry: entry, sourcePrefix: 'Published');
   }
   if (activeStory != null) {
-    if (activeStory.presentationLayers.isNotEmpty) {
+    if (activeStory.presentationLayers.isNotEmpty ||
+        activeStory.strictPresentationLayers) {
       final emitted = <String>{};
       for (final layer in activeStory.presentationLayers) {
         emitted.add(layer.sourceAddress);
@@ -1282,9 +1315,12 @@ const String earthlyUnclusteredPointsLayerId = 'earthly-unclustered-points';
           styleOverride: layer.style,
         );
       }
-      for (final entry in activeStory.datasetsByAddress.entries) {
-        if (emitted.contains(entry.key)) continue;
-        emitDataset(entry: entry.value, sourcePrefix: 'Story');
+      final focusedAddr = activeStory.focusedDatasetAddress;
+      if (focusedAddr != null && !emitted.contains(focusedAddr)) {
+        final focusedDs = activeStory.datasetsByAddress[focusedAddr];
+        if (focusedDs != null) {
+          emitDataset(entry: focusedDs, sourcePrefix: 'Story');
+        }
       }
     } else {
       for (final dataset in activeStory.datasetsByAddress.values) {
@@ -1657,7 +1693,8 @@ List<Layer> buildEarthlyGpuLayers({
 
   // 2. Emit Active Story datasets (honoring presentation layer order, visibility, featureIds & style overrides)
   if (activeStory != null) {
-    if (activeStory.presentationLayers.isNotEmpty) {
+    if (activeStory.presentationLayers.isNotEmpty ||
+        activeStory.strictPresentationLayers) {
       final emitted = <String>{};
       for (final layer in activeStory.presentationLayers) {
         emitted.add(layer.sourceAddress);
@@ -1672,14 +1709,19 @@ List<Layer> buildEarthlyGpuLayers({
           checkFocus: true,
         );
       }
-      // Also render any inline-referenced datasets not listed in presentation.layers.
-      for (final entry in activeStory.datasetsByAddress.entries) {
-        if (emitted.contains(entry.key)) continue;
-        emitDataset(
-          entry: entry.value,
-          sourcePrefix: 'Story',
-          checkFocus: true,
-        );
+      // Only show an extra unreferenced dataset if the user explicitly tapped
+      // an inline `nostr:naddr1...` link targeting it — never leak sibling
+      // Time Map step snapshots or unreferenced Story maps onto active views.
+      final focusedAddr = activeStory.focusedDatasetAddress;
+      if (focusedAddr != null && !emitted.contains(focusedAddr)) {
+        final focusedDs = activeStory.datasetsByAddress[focusedAddr];
+        if (focusedDs != null) {
+          emitDataset(
+            entry: focusedDs,
+            sourcePrefix: 'Story',
+            checkFocus: true,
+          );
+        }
       }
     } else {
       for (final dataset in activeStory.datasetsByAddress.values) {
