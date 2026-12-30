@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.5] - 2026-12-30
+
+- Fixed a critical native MapLibre rendering crash caused by `geobase 1.5.0`
+  writing unescaped double quotes (`"`), backslashes (`\`), and newlines (`\n`)
+  in GeoJSON feature properties/IDs — which threw `FormatException` inside
+  `GeoJsonData.toJson()` on maps like Cuba Dec 29 UNSC Showdown, Falklands
+  War, and Great White Shark Distribution and permanently desynced
+  `AnnotationManager` sources for the rest of the session.
+- Added runtime-probed GeoJSON string escaping across all native MapLibre
+  layers (`buildEarthlyGpuLayers` and `collectClusterableShelfPoints`) so
+  quoted and multiline labels render verbatim without throwing.
+- Increased relay fetch timeouts for full map catalog queries (`18s`) and
+  address-targeted map fetches (`12s`) in `earthly-ffi` for improved mobile
+  reliability on large GeoJSON catalogs.
+
 ## [0.2.4] - 2026-12-28
 
 - Fixed mobile Story & Time Map view camera framing so targets center inside

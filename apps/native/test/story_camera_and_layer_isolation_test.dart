@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:earthly_native/drawing/drawing_model.dart';
 import 'package:earthly_native/nostr/shelf_renderer.dart';
 import 'package:earthly_native/nostr/story_presentation.dart';
 import 'package:earthly_native/src/rust/api/nostr_client.dart';
@@ -280,6 +281,202 @@ void main() {
           .toList();
       expect(step4Lines, ['U.S. F-35 Approach Corridor']);
       expect(step4Clustered.meta.map((m) => m.featureId), ['pt-havana-strike']);
+    });
+  });
+
+  group('MapLibre GeoJsonData escaping (geobase 1.5.0 safety)', () {
+    test('double quotes, backslashes, and newlines serialize into valid GeoJSON and decode verbatim', () {
+      const londonLabel = 'London (UK): "Can\'t Support" Strike';
+      const falklandsLabel = 'San Carlos Water Beachhead ("Bomb Alley")';
+      const sharkLabel = 'MEDITERRANEAN\nAND ADRIATIC\nSEA';
+      const backslashLabel = r'Route C:\north\corridor	"alpha"';
+
+      final quotedDataset = _makeEntry(
+        dTag: 'dec29-unsc-showdown',
+        title: 'Cuba Crisis — Dec 29 UNSC Showdown',
+        features: [
+          {
+            'type': 'Feature',
+            'id': 'pt-london-uk-split',
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [-0.1276, 51.5072],
+            },
+            'properties': {
+              'name': londonLabel,
+              'color': '#3b82f6',
+              'displayIcon': 'lucide:flag',
+            },
+          },
+          {
+            'type': 'Feature',
+            'id': 'zone-san-carlos',
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': [
+                [
+                  [-59.05, -51.55],
+                  [-58.95, -51.55],
+                  [-58.95, -51.45],
+                  [-59.05, -51.45],
+                  [-59.05, -51.55],
+                ],
+              ],
+            },
+            'properties': {
+              'name': falklandsLabel,
+              'fillColor': '#ef4444',
+              'strokeColor': '#b91c1c',
+            },
+          },
+          {
+            'type': 'Feature',
+            'id': 'route-escaped',
+            'geometry': {
+              'type': 'LineString',
+              'coordinates': [
+                [-82.36, 23.13],
+                [-0.1276, 51.5072],
+              ],
+            },
+            'properties': {
+              'label': backslashLabel,
+              'strokeColor': '#f59e0b',
+              'lineDash': 'dashed',
+            },
+          },
+          {
+            'type': 'Feature',
+            'id': 'label-mediterranean',
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [15.0, 38.0],
+            },
+            'properties': {
+              'label': sharkLabel,
+              'color': '#0ea5e9',
+            },
+          },
+        ],
+      );
+
+      final draftWithQuotes = DrawnFeature(
+        id: 'draft-"quoted"-id',
+        kind: DrawToolMode.point,
+        vertices: const [Geographic(lon: -82.35, lat: 23.14)],
+        name: 'Draft "Quoted"\nLabel',
+      );
+      final sightingWithQuotes = SightingSummaryDto(
+        address: '37522:${'b' * 64}:s1',
+        eventId: 's-ev-1',
+        pubkey: 'b' * 64,
+        dTag: 's1',
+        title: 'Sighting "Alpha"\nReport',
+        note: 'Observed',
+        lon: -82.3,
+        lat: 23.1,
+        start: BigInt.from(1798500000),
+      );
+      final beaconWithQuotes = LiveBeaconDto(
+        address: '37521:${'b' * 64}:b1',
+        eventId: 'b-ev-1',
+        pubkey: 'b' * 64,
+        dTag: 'b1',
+        lon: -82.2,
+        lat: 23.15,
+        status: 'Status "Live"\nTracking',
+        createdAt: BigInt.from(1798500000),
+      );
+
+      final storyStub = StorySummaryDto(
+        address: '37520:${'a' * 64}:cuba',
+        eventId: 'st-1',
+        pubkey: 'a' * 64,
+        dTag: 'cuba',
+        title: 'Cuba Story',
+        content: '',
+        referencedAddresses: [quotedDataset.summary.address],
+        publishedAt: BigInt.from(1798500000),
+      );
+      final activeStory = ActiveStoryRenderContext(
+        story: storyStub,
+        datasetsByAddress: {quotedDataset.summary.address: quotedDataset},
+        presentationLayers: [
+          StoryPresentationLayer(
+            id: 'unsc',
+            sourceAddress: quotedDataset.summary.address,
+            visible: true,
+          ),
+        ],
+        strictPresentationLayers: true,
+        geoPins: const [
+          GeoPinOverlayItem(
+            id: 'geo-"pin"',
+            position: Geographic(lon: -82.4, lat: 23.2),
+            label: 'Pin "Havana"\nPoint',
+          ),
+        ],
+      );
+
+      final gpuLayers = buildEarthlyGpuLayers(
+        shelfMaps: const [],
+        sightings: [sightingWithQuotes],
+        beacons: [beaconWithQuotes],
+        draftFeatures: [draftWithQuotes],
+        accentColor: Colors.blue,
+        isDarkMap: false,
+        showLabels: true,
+        onInspectFeature: (_) {},
+        clusterShelfPoints: false,
+        activeStory: activeStory,
+      );
+
+      // Every single GPU layer must round-trip cleanly through MapLibre's GeoJsonData.toJson()!
+      final decodedLabels = <String>[];
+      for (final layer in gpuLayers) {
+        final json = GeoJsonData.featureCollection(
+          FeatureCollection(layer.list),
+        ).toJson();
+        expect(json['type'], 'FeatureCollection');
+        if (layer.id == 'earthly-feature-labels') {
+          for (final feat in (json['features'] as List<dynamic>)) {
+            final props =
+                (feat as Map<String, dynamic>)['properties'] as Map<String, dynamic>;
+            decodedLabels.add(props['label'] as String);
+          }
+        }
+      }
+
+      // Verify exact original display text is preserved verbatim after JSON decode!
+      expect(
+        decodedLabels,
+        containsAll(<String>[
+          londonLabel,
+          falklandsLabel,
+          sharkLabel,
+          backslashLabel,
+          'Draft "Quoted"\nLabel',
+          'Sighting "Alpha"\nReport',
+          'Status "Live"\nTracking',
+          'Pin "Havana"\nPoint',
+        ]),
+      );
+
+      // Clustered points source must also serialize cleanly through GeoJsonData.toJson()!
+      final clustered = collectClusterableShelfPoints(
+        shelfMaps: const [],
+        activeStory: activeStory,
+      );
+      final clusteredJson = GeoJsonData.featureCollection(
+        FeatureCollection(clustered.points),
+      ).toJson();
+      final titles = (clusteredJson['features'] as List<dynamic>)
+          .map(
+            (f) => ((f as Map<String, dynamic>)['properties']
+                as Map<String, dynamic>)['title'],
+          )
+          .toList();
+      expect(titles, containsAll(<String>[londonLabel, sharkLabel]));
     });
   });
 }

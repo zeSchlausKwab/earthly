@@ -67,9 +67,10 @@ pub async fn fetch_earthly_catalog(
         .kind(Kind::Custom(TEMPORAL_SIGHTING_KIND))
         .limit(limit.min(150));
 
-    let timeout = Duration::from_secs(9);
+    let maps_timeout = Duration::from_secs(18);
+    let timeout = Duration::from_secs(10);
     let (maps_res, atlases_res, stories_res, beacons_res, sightings_res) = tokio::join!(
-        client.fetch_events_from(&urls, maps_filter.clone(), timeout),
+        client.fetch_events_from(&urls, maps_filter.clone(), maps_timeout),
         client.fetch_events_from(&urls, atlases_filter.clone(), timeout),
         client.fetch_events_from(&urls, stories_filter.clone(), timeout),
         client.fetch_events_from(&urls, beacons_filter.clone(), timeout),

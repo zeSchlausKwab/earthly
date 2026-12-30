@@ -1217,6 +1217,45 @@ Expression<Color> _safeColorProp(String property, Color fallback) =>
       Expression.literal(fallback),
     ]).convertToColor([Expression.literal(fallback)]);
 
+/// Runtime probe detecting whether `geobase`'s `FeatureCollection.toText()`
+/// omits JSON string escaping (as in `geobase 1.5.0`, where raw `"`, `\`, and
+/// control characters inside `Feature.id` or `Feature.properties` cause
+/// `maplibre_platform_interface`'s `GeoJsonData.toJson()` to throw
+/// `FormatException` and corrupt `AnnotationManager`).
+final bool _geobaseNeedsManualJsonEscaping = (() {
+  try {
+    final text = FeatureCollection([
+      Feature(
+        geometry: const Point(Geographic(lon: 0, lat: 0)),
+        properties: const {'k': 'a"b\\c\nd'},
+      ),
+    ]).toText();
+    final decoded = jsonDecode(text) as Map<String, dynamic>;
+    final features = decoded['features'] as List<dynamic>;
+    final props = (features.first as Map<String, dynamic>)['properties']
+        as Map<String, dynamic>;
+    return props['k'] != 'a"b\\c\nd';
+  } catch (_) {
+    return true;
+  }
+})();
+
+/// Escapes a string for safe inclusion in a `geobase` [Feature] `id` or
+/// `properties` map so `FeatureCollection.toText()` emits valid RFC 8259 JSON
+/// that `GeoJsonData.toJson()` decodes back to the exact original text.
+///
+/// Automatically becomes a no-op if a future `geobase` release escapes strings
+/// natively.
+String? encodeGeobaseSafeString(String? raw) {
+  if (raw == null) return null;
+  if (!_geobaseNeedsManualJsonEscaping) return raw;
+  final encoded = jsonEncode(raw);
+  return encoded.substring(1, encoded.length - 1);
+}
+
+double? _finiteDoubleOrNull(double? value) =>
+    (value != null && value.isFinite) ? value : null;
+
 const String earthlyClusteredPointsSourceId = 'earthly-clustered-points';
 const String earthlyClusterCirclesLayerId = 'earthly-cluster-circles';
 const String earthlyClusterCountLayerId = 'earthly-cluster-count';
@@ -1263,11 +1302,11 @@ const String earthlyUnclusteredPointsLayerId = 'earthly-unclustered-points';
         Feature(
           geometry: Point(shape.coords.first),
           properties: <String, Object?>{
-            'fillColor': ?fillHex,
-            'color': ?strokeHex,
-            'pointStroke': ?explicitPointRingHex,
-            'radius': ?shape.radius,
-            'title': ?shape.label,
+            'fillColor': ?encodeGeobaseSafeString(fillHex),
+            'color': ?encodeGeobaseSafeString(strokeHex),
+            'pointStroke': ?encodeGeobaseSafeString(explicitPointRingHex),
+            'radius': ?_finiteDoubleOrNull(shape.radius),
+            'title': ?encodeGeobaseSafeString(shape.label),
             '__metaIndex': metaIndex,
           },
         ),
@@ -1582,24 +1621,25 @@ List<Layer> buildEarthlyGpuLayers({
       final explicitPointRingHex = _sanitizeCssColor(styleOverride?.strokeColor) ??
           _sanitizeCssColor(shape.properties['strokeColor'] as String?);
 
+      final safeLabel = encodeGeobaseSafeString(shape.label);
       final props = <String, Object?>{
-        'fillColor': ?fillHex,
-        'color': ?strokeHex,
-        'pointStroke': ?explicitPointRingHex,
-        'strokeWidth': ?shape.strokeWidth,
-        'fillOpacity': ?shape.fillOpacity,
-        'radius': ?shape.radius,
-        'title': ?shape.label,
+        'fillColor': ?encodeGeobaseSafeString(fillHex),
+        'color': ?encodeGeobaseSafeString(strokeHex),
+        'pointStroke': ?encodeGeobaseSafeString(explicitPointRingHex),
+        'strokeWidth': ?_finiteDoubleOrNull(shape.strokeWidth),
+        'fillOpacity': ?_finiteDoubleOrNull(shape.fillOpacity),
+        'radius': ?_finiteDoubleOrNull(shape.radius),
+        'title': ?safeLabel,
       };
 
       final isFocusedShape = isFocusedDataset &&
           (focusedFeatureId == null || focusedFeatureId == shape.featureId);
 
-      if (showLabels && shape.label != null && shape.label!.isNotEmpty) {
+      if (showLabels && safeLabel != null && safeLabel.isNotEmpty) {
         labelPoints.add(
           Feature(
             geometry: Point(shape.anchor),
-            properties: {'label': shape.label!},
+            properties: {'label': safeLabel},
           ),
         );
       }
@@ -1786,20 +1826,21 @@ List<Layer> buildEarthlyGpuLayers({
       labelPoints.add(
         Feature(
           geometry: Point(anchor),
-          properties: {'label': f.name!.trim()},
+          properties: {'label': encodeGeobaseSafeString(f.name!.trim())!},
         ),
       );
     }
 
+    final safeDraftId = encodeGeobaseSafeString(f.id);
     final effectiveFillHex = f.fillColorHex ?? f.colorHex;
     final effectiveStrokeHex = f.strokeColorHex ?? f.colorHex;
     final draftProps = <String, Object?>{
-      'fillColor': ?effectiveFillHex,
-      'color': ?effectiveStrokeHex,
-      'pointStroke': ?f.strokeColorHex,
-      'strokeWidth': ?f.strokeWidth,
-      'fillOpacity': ?f.fillOpacity,
-      'radius': ?f.radius,
+      'fillColor': ?encodeGeobaseSafeString(effectiveFillHex),
+      'color': ?encodeGeobaseSafeString(effectiveStrokeHex),
+      'pointStroke': ?encodeGeobaseSafeString(f.strokeColorHex),
+      'strokeWidth': ?_finiteDoubleOrNull(f.strokeWidth),
+      'fillOpacity': ?_finiteDoubleOrNull(f.fillOpacity),
+      'radius': ?_finiteDoubleOrNull(f.radius),
     };
     switch (f.kind) {
       case DrawToolMode.polygon:
@@ -1811,7 +1852,7 @@ List<Layer> buildEarthlyGpuLayers({
           addedAnyPoly = true;
           totalPerim += _polylineLengthMeters(ring);
           final polyFeat = Feature(
-            id: f.id,
+            id: safeDraftId,
             geometry: Polygon.from([ring]),
             properties: draftProps,
           );
@@ -1849,7 +1890,7 @@ List<Layer> buildEarthlyGpuLayers({
           addedAnyLine = true;
           totalLen += _polylineLengthMeters(part);
           final lineFeat = Feature(
-            id: f.id,
+            id: safeDraftId,
             geometry: LineString.from(part),
             properties: draftProps,
           );
@@ -1899,7 +1940,7 @@ List<Layer> buildEarthlyGpuLayers({
           if (part.isEmpty) continue;
           addedAnyPt = true;
           final ptFeat = Feature(
-            id: f.id,
+            id: safeDraftId,
             geometry: Point(part.first),
             properties: draftProps,
           );
@@ -1945,7 +1986,10 @@ List<Layer> buildEarthlyGpuLayers({
         : null;
     if (showLabels && label != null) {
       labelPoints.add(
-        Feature(geometry: Point(pos), properties: {'label': label}),
+        Feature(
+          geometry: Point(pos),
+          properties: {'label': encodeGeobaseSafeString(label)!},
+        ),
       );
     }
     sightingMeta.add(InspectedFeature(
@@ -1974,7 +2018,10 @@ List<Layer> buildEarthlyGpuLayers({
         : 'Live Beacon';
     if (showLabels) {
       labelPoints.add(
-        Feature(geometry: Point(pos), properties: {'label': label}),
+        Feature(
+          geometry: Point(pos),
+          properties: {'label': encodeGeobaseSafeString(label)!},
+        ),
       );
     }
     beaconMeta.add(InspectedFeature(
@@ -1997,18 +2044,19 @@ List<Layer> buildEarthlyGpuLayers({
   final geoPinPoints = <Feature<Point>>[];
   if (activeStory != null) {
     for (final pin in activeStory.geoPins) {
+      final safePinLabel = encodeGeobaseSafeString(pin.label)!;
       geoPinPoints.add(
         Feature(
-          id: pin.id,
+          id: encodeGeobaseSafeString(pin.id),
           geometry: Point(pin.position),
-          properties: {'label': pin.label},
+          properties: {'label': safePinLabel},
         ),
       );
       if (showLabels) {
         labelPoints.add(
           Feature(
             geometry: Point(pin.position),
-            properties: {'label': pin.label},
+            properties: {'label': safePinLabel},
           ),
         );
       }

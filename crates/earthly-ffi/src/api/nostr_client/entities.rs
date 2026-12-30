@@ -294,7 +294,7 @@ pub async fn fetch_entity_by_address(
         .limit(5);
 
     let relay_res = client
-        .fetch_events_from(&urls, filter.clone(), Duration::from_secs(8))
+        .fetch_events_from(&urls, filter.clone(), Duration::from_secs(12))
         .await;
     let mut events: Vec<Event> = match &relay_res {
         Ok(set) => set.iter().cloned().collect(),
@@ -384,7 +384,7 @@ pub async fn fetch_maps_by_addresses(
         .limit(parsed_targets.len().max(1) * 3);
 
     let relay_res = client
-        .fetch_events_from(&urls, filter.clone(), Duration::from_secs(8))
+        .fetch_events_from(&urls, filter.clone(), Duration::from_secs(12))
         .await;
     let mut events: Vec<Event> = match &relay_res {
         Ok(set) => set.iter().cloned().collect(),
