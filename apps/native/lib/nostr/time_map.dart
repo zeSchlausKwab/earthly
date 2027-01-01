@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../runtime/rust_bridge.dart';
 import '../src/rust/api/nostr_client.dart';
 import 'story_presentation.dart';
 import 'taxonomy.dart';
@@ -479,6 +480,44 @@ class TimeMapSummary {
     final last = ordered.last;
     return formatTemporalRange(first.at, last.end ?? last.at);
   }
+
+  /// Hydrates a validated [TimeMapSummary] directly from a Rust FFI
+  /// [TimeMapSummaryDto] (cached in `NostrLMDB` or streamed live).
+  static TimeMapSummary? fromDto(TimeMapSummaryDto dto) {
+    final parsedContent = parseTimeMapContent(dto.contentJson);
+    if (parsedContent == null) return null;
+    List<List<String>> parsedTags = const <List<String>>[];
+    try {
+      parsedTags = parseRawNostrTags(jsonDecode(dto.tagsJson));
+    } catch (_) {}
+    final dtoTax = taxonomyFromDtoFields(
+      labels: dto.labels,
+      hashtags: dto.hashtags,
+      explicitTopics: dto.topics,
+      explicitRegions: dto.regions,
+      explicitRoles: dto.roles,
+      wireTaxonomy: parsedTags.isNotEmpty ? extractTaxonomy(parsedTags) : null,
+    );
+    return TimeMapSummary(
+      address: dto.address,
+      eventId: dto.eventId,
+      pubkey: dto.pubkey,
+      dTag: dto.dTag,
+      slug: dto.slug,
+      content: parsedContent,
+      taxonomy: dtoTax,
+      rawTags: parsedTags,
+      rawContent: dto.contentJson,
+      referencedAddresses: List<String>.unmodifiable(dto.referencedAddresses),
+      contextRefs: List<String>.unmodifiable(dto.contextRefs),
+      primaryImageUrl: dto.image ?? parsedContent.image,
+      west: dto.west,
+      south: dto.south,
+      east: dto.east,
+      north: dto.north,
+      createdAt: dto.createdAt,
+    );
+  }
 }
 
 List<StoryPresentationLayer>? _parseTimeMapLayersArray(Object? rawLayers) {
@@ -937,6 +976,14 @@ class TimeMapComment {
   String? get geojson => comment.geojson;
   BigInt get createdAt => comment.createdAt;
 
+  /// Wraps a Rust FFI [GeoCommentDto] (`NostrLMDB`-cached) with its optional `stepId`.
+  factory TimeMapComment.fromDto(GeoCommentDto dto) => TimeMapComment(
+        comment: dto,
+        stepId: (dto.stepId != null && dto.stepId!.trim().isNotEmpty)
+            ? dto.stepId!.trim()
+            : null,
+      );
+
   /// Parses a raw kind-37517 Nostr event JSON map into a [TimeMapComment].
   static TimeMapComment? fromWireEvent(Map<String, dynamic> eventJson) {
     try {
@@ -1386,141 +1433,181 @@ Future<List<Map<String, dynamic>>> queryRelaysRawEvents({
   return byId.values.toList(growable: false);
 }
 
-/// Fetches latest deduplicated `kind 37528` Time Maps from [relayUrls].
+/// Fetches latest deduplicated `kind 37528` Time Maps via the `NostrLMDB`-backed
+/// Rust catalog (falling back to lightweight WebSocket query only in standalone tests).
 Future<List<TimeMapSummary>> fetchTimeMapsFromRelays({
   required List<String> relayUrls,
   int limit = 100,
 }) async {
-  final rawEvents = await queryRelaysRawEvents(
-    relayUrls: relayUrls,
-    filters: <Map<String, dynamic>>[
-      <String, dynamic>{
-        'kinds': <int>[timeMapKind],
-        'limit': limit,
-      },
-    ],
-  );
-  final latestByAddress = <String, TimeMapSummary>{};
-  for (final ev in rawEvents) {
-    final parsed = parseTimeMapEvent(ev);
-    if (parsed == null) continue;
-    final prev = latestByAddress[parsed.address];
-    if (prev == null ||
-        parsed.createdAt > prev.createdAt ||
-        (parsed.createdAt == prev.createdAt &&
-            parsed.eventId.compareTo(prev.eventId) > 0)) {
-      latestByAddress[parsed.address] = parsed;
+  try {
+    await RustBridge.ensureInitialized();
+    final snap = await fetchEarthlyCatalog(
+      relayUrls: relayUrls,
+      limitPerKind: limit,
+    );
+    return (snap.timeMaps ?? const <TimeMapSummaryDto>[])
+        .map(TimeMapSummary.fromDto)
+        .whereType<TimeMapSummary>()
+        .toList(growable: false);
+  } catch (_) {
+    final rawEvents = await queryRelaysRawEvents(
+      relayUrls: relayUrls,
+      filters: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'kinds': <int>[timeMapKind],
+          'limit': limit,
+        },
+      ],
+    );
+    final latestByAddress = <String, TimeMapSummary>{};
+    for (final ev in rawEvents) {
+      final parsed = parseTimeMapEvent(ev);
+      if (parsed == null) continue;
+      final prev = latestByAddress[parsed.address];
+      if (prev == null ||
+          parsed.createdAt > prev.createdAt ||
+          (parsed.createdAt == prev.createdAt &&
+              parsed.eventId.compareTo(prev.eventId) > 0)) {
+        latestByAddress[parsed.address] = parsed;
+      }
     }
+    final out = latestByAddress.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return out;
   }
-  final out = latestByAddress.values.toList()
-    ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-  return out;
 }
 
-/// Fetches a single `kind 37528` Time Map by its canonical `37528:<pk>:<d>` address.
+/// Fetches a single `kind 37528` Time Map by its canonical `37528:<pk>:<d>`
+/// address via `NostrLMDB` cache-first + author outbox Rust FFI.
 Future<TimeMapSummary?> fetchTimeMapByAddressFromRelays({
   required List<String> relayUrls,
   required String address,
 }) async {
   final parts = address.split(':');
   if (parts.length < 3 || parts[0] != '$timeMapKind') return null;
-  final pubkey = parts[1];
-  final dTag = parts.sublist(2).join(':');
-  final rawEvents = await queryRelaysRawEvents(
-    relayUrls: relayUrls,
-    filters: <Map<String, dynamic>>[
-      <String, dynamic>{
-        'kinds': <int>[timeMapKind],
-        'authors': <String>[pubkey],
-        '#d': <String>[dTag],
-        'limit': 5,
-      },
-    ],
-  );
-  TimeMapSummary? latest;
-  for (final ev in rawEvents) {
-    final parsed = parseTimeMapEvent(ev);
-    if (parsed == null || parsed.address != address) continue;
-    if (latest == null ||
-        parsed.createdAt > latest.createdAt ||
-        (parsed.createdAt == latest.createdAt &&
-            parsed.eventId.compareTo(latest.eventId) > 0)) {
-      latest = parsed;
+  try {
+    await RustBridge.ensureInitialized();
+    final fetched = await fetchEntityByAddress(
+      relayUrls: relayUrls,
+      address: address,
+    );
+    if (fetched?.timeMap != null) {
+      return TimeMapSummary.fromDto(fetched!.timeMap!);
     }
+    return null;
+  } catch (_) {
+    final pubkey = parts[1];
+    final dTag = parts.sublist(2).join(':');
+    final rawEvents = await queryRelaysRawEvents(
+      relayUrls: relayUrls,
+      filters: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'kinds': <int>[timeMapKind],
+          'authors': <String>[pubkey],
+          '#d': <String>[dTag],
+          'limit': 5,
+        },
+      ],
+    );
+    TimeMapSummary? latest;
+    for (final ev in rawEvents) {
+      final parsed = parseTimeMapEvent(ev);
+      if (parsed == null || parsed.address != address) continue;
+      if (latest == null ||
+          parsed.createdAt > latest.createdAt ||
+          (parsed.createdAt == latest.createdAt &&
+              parsed.eventId.compareTo(latest.eventId) > 0)) {
+        latest = parsed;
+      }
+    }
+    return latest;
   }
-  return latest;
 }
 
-/// Fetches full NIP-32 `L`/`l` + `#t` taxonomy metadata for recent Earthly
-/// catalog entities (`37515`, `37518`, `37520`, `37522`, `37528`) so native
-/// Browse/Explore shows topics, ISO regions, and hides `earthly:role/snapshot`
-/// Maps cleanly even before Rust FFI DTOs are regenerated.
+/// Extracts NIP-32 `L`/`l` + `#t` taxonomy metadata directly from `NostrLMDB`
+/// without opening duplicate raw Dart WebSockets.
 Future<Map<String, EntityTaxonomy>> fetchCatalogTaxonomiesFromRelays({
   required List<String> relayUrls,
   int limitPerKind = 250,
 }) async {
-  final rawEvents = await queryRelaysRawEvents(
-    relayUrls: relayUrls,
-    filters: <Map<String, dynamic>>[
-      <String, dynamic>{
-        'kinds': <int>[37515, 37518, 37520, 37522, timeMapKind],
-        'limit': limitPerKind,
-      },
-    ],
-  );
-
-  final bestTimestamp = <String, int>{};
-  final byAddress = <String, EntityTaxonomy>{};
-  for (final ev in rawEvents) {
-    final kind = ev['kind'];
-    final pubkey = ev['pubkey'];
-    if (kind is! int || pubkey is! String || pubkey.isEmpty) continue;
-    final tags = parseRawNostrTags(ev['tags']);
-    final dTag = _firstTagValue(tags, 'd');
-    if (dTag == null || dTag.isEmpty) continue;
-    final address = '$kind:$pubkey:$dTag';
-    final createdAt = ev['created_at'] is int ? ev['created_at'] as int : 0;
-    final prevTs = bestTimestamp[address];
-    if (prevTs != null && prevTs > createdAt) continue;
-    bestTimestamp[address] = createdAt;
-    final tax = extractTaxonomy(tags);
-    if (!tax.isEmpty) {
-      byAddress[address] = tax;
+  try {
+    await RustBridge.ensureInitialized();
+    final snap = await loadCachedEarthlyCatalog(limitPerKind: limitPerKind);
+    final byAddress = <String, EntityTaxonomy>{};
+    for (final m in snap.maps) {
+      final tax = taxonomyForMapDto(m);
+      if (!tax.isEmpty) byAddress[m.address] = tax;
     }
+    for (final s in snap.stories) {
+      final tax = taxonomyForStoryDto(s);
+      if (!tax.isEmpty) byAddress[s.address] = tax;
+    }
+    for (final a in snap.atlases) {
+      final tax = taxonomyForAtlasDto(a);
+      if (!tax.isEmpty) byAddress[a.address] = tax;
+    }
+    for (final sg in snap.sightings) {
+      final tax = taxonomyForSightingDto(sg);
+      if (!tax.isEmpty) byAddress[sg.address] = tax;
+    }
+    for (final tmDto in snap.timeMaps ?? const <TimeMapSummaryDto>[]) {
+      final tm = TimeMapSummary.fromDto(tmDto);
+      if (tm != null && !tm.taxonomy.isEmpty) {
+        byAddress[tm.address] = tm.taxonomy;
+      }
+    }
+    return byAddress;
+  } catch (_) {
+    return const <String, EntityTaxonomy>{};
   }
-  return byAddress;
 }
 
-/// Fetches `kind 37517` comments anchored to a Time Map (`37528:<pk>:<d>`),
-/// preserving each comment's optional `["step", "<step-id>"]` tag.
+/// Fetches `kind 37517` comments anchored to a Time Map (`37528:<pk>:<d>`) via
+/// `NostrLMDB` + quorum Rust FFI, preserving each comment's optional `stepId`.
 Future<List<TimeMapComment>> fetchTimeMapCommentsFromRelays({
   required List<String> relayUrls,
   required String timeMapAddress,
   int limit = 200,
 }) async {
-  final rawEvents = await queryRelaysRawEvents(
-    relayUrls: relayUrls,
-    filters: <Map<String, dynamic>>[
-      <String, dynamic>{
-        'kinds': <int>[37517],
-        '#A': <String>[timeMapAddress],
-        'limit': limit,
-      },
-      <String, dynamic>{
-        'kinds': <int>[37517],
-        '#a': <String>[timeMapAddress],
-        'limit': limit,
-      },
-    ],
-  );
-  final out = <TimeMapComment>[];
-  final seen = <String>{};
-  for (final ev in rawEvents) {
-    final parsed = TimeMapComment.fromWireEvent(ev);
-    if (parsed == null) continue;
-    if (!seen.add(parsed.eventId)) continue;
-    out.add(parsed);
+  try {
+    await RustBridge.ensureInitialized();
+    final discussion = await fetchEntityDiscussion(
+      relayUrls: relayUrls,
+      rootAddress: timeMapAddress,
+    );
+    final out = discussion.comments
+        .map(TimeMapComment.fromDto)
+        .toList(growable: true)
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    if (out.length > limit) {
+      out.removeRange(limit, out.length);
+    }
+    return out;
+  } catch (_) {
+    final rawEvents = await queryRelaysRawEvents(
+      relayUrls: relayUrls,
+      filters: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'kinds': <int>[37517],
+          '#A': <String>[timeMapAddress],
+          'limit': limit,
+        },
+        <String, dynamic>{
+          'kinds': <int>[37517],
+          '#a': <String>[timeMapAddress],
+          'limit': limit,
+        },
+      ],
+    );
+    final out = <TimeMapComment>[];
+    final seen = <String>{};
+    for (final ev in rawEvents) {
+      final parsed = TimeMapComment.fromWireEvent(ev);
+      if (parsed == null) continue;
+      if (!seen.add(parsed.eventId)) continue;
+      out.add(parsed);
+    }
+    out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return out;
   }
-  out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-  return out;
 }

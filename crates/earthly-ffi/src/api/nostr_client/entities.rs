@@ -9,17 +9,19 @@ use earthly_domain::{
     GeoComment, GeoEditProposal, LIVE_BEACON_KIND, LiveBeacon, MAP_CONTEXT_KIND, MapDataset,
     PROPOSAL_STATUS_APPLIED_KIND, PROPOSAL_STATUS_CLOSED_KIND, PROPOSAL_STATUS_DRAFT_KIND,
     PROPOSAL_STATUS_OPEN_KIND, ProposalStatus, RawNostrEvent, StoryArticle, TEMPORAL_SIGHTING_KIND,
-    TemporalSighting, diff_feature_collections, is_expired,
+    TIME_MAP_KIND, TemporalSighting, TimeMap, diff_feature_collections, is_expired,
 };
 use nostr::nips::nip01::Coordinate;
 use nostr::nips::nip19::{FromBech32, Nip19Coordinate, ToBech32};
 use nostr::{Alphabet, Event, Filter, Kind, PublicKey, RelayUrl, SingleLetterTag};
 
+use crate::api::relay_pool::{QuorumFetchOpts, fetch_events_quorum, shared_client_db_only};
+
 #[cfg(test)]
 use super::DEFAULT_EARTHLY_RELAY;
 use super::blob_media::BlobRefDto;
 use super::catalog::LiveRelayEventDto;
-use super::profiles_relays::ProfileMetadataDto;
+use super::profiles_relays::{ProfileMetadataDto, resolve_authors_outbox_write_relays};
 
 #[derive(Clone, Debug)]
 pub struct MapSummaryDto {
@@ -41,6 +43,9 @@ pub struct MapSummaryDto {
     pub labels: Vec<String>,
     pub context_refs: Vec<String>,
     pub created_at: u64,
+    pub topics: Option<Vec<String>>,
+    pub regions: Option<Vec<String>>,
+    pub roles: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +61,37 @@ pub struct StorySummaryDto {
     pub presentation_json: Option<String>,
     pub referenced_addresses: Vec<String>,
     pub published_at: u64,
+    pub hashtags: Option<Vec<String>>,
+    pub labels: Option<Vec<String>>,
+    pub topics: Option<Vec<String>>,
+    pub regions: Option<Vec<String>>,
+    pub roles: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TimeMapSummaryDto {
+    pub address: String,
+    pub event_id: String,
+    pub pubkey: String,
+    pub d_tag: String,
+    pub slug: Option<String>,
+    pub title: String,
+    pub summary: Option<String>,
+    pub image: Option<String>,
+    pub content_json: String,
+    pub tags_json: String,
+    pub referenced_addresses: Vec<String>,
+    pub context_refs: Vec<String>,
+    pub hashtags: Vec<String>,
+    pub labels: Vec<String>,
+    pub topics: Vec<String>,
+    pub regions: Vec<String>,
+    pub roles: Vec<String>,
+    pub west: Option<f64>,
+    pub south: Option<f64>,
+    pub east: Option<f64>,
+    pub north: Option<f64>,
+    pub created_at: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +116,7 @@ pub struct GeoCommentDto {
     pub parent_address: Option<String>,
     pub parent_event_id: Option<String>,
     pub created_at: u64,
+    pub step_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -132,6 +169,10 @@ pub struct AtlasSummaryDto {
     pub schema_hash: Option<String>,
     pub schema_json: Option<String>,
     pub created_at: u64,
+    pub labels: Option<Vec<String>>,
+    pub topics: Option<Vec<String>>,
+    pub regions: Option<Vec<String>>,
+    pub roles: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -147,6 +188,11 @@ pub struct SightingSummaryDto {
     pub image_url: Option<String>,
     pub start: u64,
     pub expires_at: Option<u64>,
+    pub hashtags: Option<Vec<String>>,
+    pub labels: Option<Vec<String>>,
+    pub topics: Option<Vec<String>>,
+    pub regions: Option<Vec<String>>,
+    pub roles: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +207,11 @@ pub struct LiveBeaconDto {
     pub image_url: Option<String>,
     pub expires_at: Option<u64>,
     pub created_at: u64,
+    pub hashtags: Option<Vec<String>>,
+    pub labels: Option<Vec<String>>,
+    pub topics: Option<Vec<String>>,
+    pub regions: Option<Vec<String>>,
+    pub roles: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug)]
@@ -264,9 +315,10 @@ pub fn encode_naddr_coordinate(
     Ok(uri)
 }
 
-/// Fetches a single addressable Earthly entity (Map `37515`, Story `37520`, or
-/// Atlas `37518`) by its canonical `<kind>:<pubkey>:<d>` coordinate — used when
-/// opening shared `nostr:naddr1...` links or QR codes.
+/// Fetches a single addressable Earthly entity (Map `37515`, Story `37520`,
+/// Time Map `37528`, Atlas `37518`, or Sighting `37522`) by its canonical
+/// `<kind>:<pubkey>:<d>` coordinate — returning instantly from `NostrLMDB`
+/// when cached, or racing configured + author NIP-65 outbox relays otherwise.
 pub async fn fetch_entity_by_address(
     relay_urls: Vec<String>,
     address: String,
@@ -283,9 +335,7 @@ pub async fn fetch_entity_by_address(
     }
     let pk = PublicKey::from_hex(pk_hex)
         .map_err(|err| format!("invalid address pubkey: {err}"))?;
-
-    let urls = crate::api::relay_pool::resolve_read_relays(&relay_urls);
-    let client = crate::api::relay_pool::shared_client(&urls).await?;
+    let canonical = format!("{kind_num}:{}:{d_tag}", pk.to_hex());
 
     let filter = Filter::new()
         .kind(Kind::Custom(kind_num))
@@ -293,51 +343,89 @@ pub async fn fetch_entity_by_address(
         .identifier(d_tag)
         .limit(5);
 
-    let relay_res = client
-        .fetch_events_from(&urls, filter.clone(), Duration::from_secs(12))
-        .await;
-    let mut events: Vec<Event> = match &relay_res {
-        Ok(set) => set.iter().cloned().collect(),
-        Err(_) => Vec::new(),
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+
+    // 1. Fast cache-first lookup in local NostrLMDB (~1–2 ms).
+    let (db_client, _) = shared_client_db_only().await;
+    let mut events: Vec<Event> = Vec::new();
+    if let Ok(cached) = db_client.database().query(filter.clone()).await {
+        events.extend(cached.into_iter());
+    }
+
+    let pick_newest = |evs: &[Event]| -> Option<RawNostrEvent> {
+        let mut newest: Option<RawNostrEvent> = None;
+        for ev in evs {
+            let raw = event_to_raw(ev);
+            if raw.address_coordinate().as_deref() != Some(canonical.as_str()) {
+                continue;
+            }
+            let replace = newest
+                .as_ref()
+                .map(|cur| {
+                    raw.created_at > cur.created_at
+                        || (raw.created_at == cur.created_at && raw.id < cur.id)
+                })
+                .unwrap_or(true);
+            if replace {
+                newest = Some(raw);
+            }
+        }
+        newest
     };
+
+    if let Some(cached_raw) = pick_newest(&events) {
+        if let Some(dto) = parse_live_relay_event("cache://lmdb".to_owned(), &cached_raw, now) {
+            return Ok(Some(dto));
+        }
+    }
+
+    // 2. Network fetch across read relays + author's NIP-65 outbox write relays,
+    // returning immediately (~180 ms grace) once the coordinate arrives.
+    let mut urls = crate::api::relay_pool::resolve_read_relays(&relay_urls);
+    for outbox_url in resolve_authors_outbox_write_relays(&[pk], &relay_urls).await {
+        if !urls.contains(&outbox_url) {
+            urls.push(outbox_url);
+        }
+    }
+    let client = crate::api::relay_pool::shared_client(&urls).await?;
+    let mut wanted = HashSet::new();
+    wanted.insert(canonical.clone());
+    let fetched = fetch_events_quorum(
+        &client,
+        &urls,
+        filter.clone(),
+        QuorumFetchOpts {
+            connect_timeout: Duration::from_millis(2_400),
+            per_relay_timeout: Duration::from_secs(10),
+            quorum_grace: Duration::from_millis(800),
+            min_quorum_relays: 2,
+            expected_coordinates: Some(wanted),
+            expected_authors_kind0: None,
+        },
+    )
+    .await;
+    events.extend(fetched);
     if events.is_empty() {
         if let Ok(cached) = client.database().query(filter).await {
             events.extend(cached.into_iter());
         }
     }
-    if events.is_empty() {
-        if let Err(err) = relay_res {
-            return Err(format!("failed to fetch entity: {err}"));
-        }
-    }
 
-    let mut newest: Option<RawNostrEvent> = None;
-    for ev in events.into_iter() {
-        let raw = event_to_raw(&ev);
-        if raw.address_coordinate().as_deref() != Some(address.as_str()) {
-            continue;
-        }
-        let replace = newest
-            .as_ref()
-            .map(|cur| {
-                raw.created_at > cur.created_at
-                    || (raw.created_at == cur.created_at && raw.id < cur.id)
-            })
-            .unwrap_or(true);
-        if replace {
-            newest = Some(raw);
-        }
-    }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    Ok(newest.and_then(|raw| parse_live_relay_event(urls[0].clone(), &raw, now)))
+    let primary_url = urls
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "wss://relay.earthly.city".to_owned());
+    Ok(pick_newest(&events).and_then(|raw| parse_live_relay_event(primary_url, &raw, now)))
 }
 
 /// Fetches specific kind-37515 Map Datasets by their canonical
-/// `37515:<pubkey>:<d-tag>` coordinates (used when opening a Story or Atlas
-/// whose referenced datasets are not yet in the local catalog).
+/// `37515:<pubkey>:<d-tag>` coordinates — serving cached datasets from
+/// `NostrLMDB` in ~2 ms and racing configured + author NIP-65 outbox relays
+/// only for missing datasets (exiting immediately once satisfied instead of
+/// stalling on dead relays).
 pub async fn fetch_maps_by_addresses(
     relay_urls: Vec<String>,
     addresses: Vec<String>,
@@ -372,53 +460,106 @@ pub async fn fetch_maps_by_addresses(
         return Ok(Vec::new());
     }
 
-    let urls = crate::api::relay_pool::resolve_read_relays(&relay_urls);
-    let client = crate::api::relay_pool::shared_client(&urls).await?;
-
-    let authors: Vec<PublicKey> = parsed_targets.iter().map(|(pk, _, _)| *pk).collect();
-    let identifiers: Vec<String> = parsed_targets.iter().map(|(_, d, _)| d.clone()).collect();
-    let filter = Filter::new()
+    let all_authors: Vec<PublicKey> = parsed_targets.iter().map(|(pk, _, _)| *pk).collect();
+    let all_identifiers: Vec<String> = parsed_targets.iter().map(|(_, d, _)| d.clone()).collect();
+    let full_filter = Filter::new()
         .kind(Kind::Custom(GEO_EVENT_KIND))
-        .authors(authors)
-        .identifiers(identifiers)
+        .authors(all_authors)
+        .identifiers(all_identifiers)
         .limit(parsed_targets.len().max(1) * 3);
 
-    let relay_res = client
-        .fetch_events_from(&urls, filter.clone(), Duration::from_secs(12))
-        .await;
-    let mut events: Vec<Event> = match &relay_res {
-        Ok(set) => set.iter().cloned().collect(),
-        Err(_) => Vec::new(),
-    };
-    if relay_res.is_err() || events.len() < parsed_targets.len() {
-        if let Ok(cached) = client.database().query(filter).await {
-            events.extend(cached.into_iter());
-        }
-    }
-    if events.is_empty() {
-        if let Err(err) = relay_res {
-            return Err(format!("failed to fetch referenced maps: {err}"));
+    let mut latest_by_addr: BTreeMap<String, RawNostrEvent> = BTreeMap::new();
+    fn merge_events(
+        latest: &mut BTreeMap<String, RawNostrEvent>,
+        wanted: &std::collections::BTreeSet<String>,
+        evs: Vec<Event>,
+    ) {
+        for event in evs {
+            let raw = event_to_raw(&event);
+            let Some(addr) = raw.address_coordinate() else {
+                continue;
+            };
+            if !wanted.contains(&addr) {
+                continue;
+            }
+            let replace = match latest.get(&addr) {
+                None => true,
+                Some(existing) => {
+                    raw.created_at > existing.created_at
+                        || (raw.created_at == existing.created_at && raw.id < existing.id)
+                }
+            };
+            if replace {
+                latest.insert(addr, raw);
+            }
         }
     }
 
-    let mut latest_by_addr: BTreeMap<String, RawNostrEvent> = BTreeMap::new();
-    for event in events.into_iter() {
-        let raw = event_to_raw(&event);
-        let Some(addr) = raw.address_coordinate() else {
-            continue;
-        };
-        if !wanted_set.contains(&addr) {
-            continue;
-        }
-        let replace = match latest_by_addr.get(&addr) {
-            None => true,
-            Some(existing) => {
-                raw.created_at > existing.created_at
-                    || (raw.created_at == existing.created_at && raw.id < existing.id)
+    // 1. Check local NostrLMDB first (~2 ms).
+    let (db_client, _) = shared_client_db_only().await;
+    if let Ok(cached) = db_client.database().query(full_filter.clone()).await {
+        merge_events(&mut latest_by_addr, &wanted_set, cached.into_iter().collect());
+    }
+
+    // 2. Only fetch missing coordinates over the network, racing configured +
+    // author NIP-65 outbox relays and exiting ~180 ms after all missing maps arrive!
+    let missing_targets: Vec<&(PublicKey, String, String)> = parsed_targets
+        .iter()
+        .filter(|(_, _, coord)| !latest_by_addr.contains_key(coord))
+        .collect();
+
+    if !missing_targets.is_empty() {
+        let mut missing_authors = Vec::new();
+        let mut missing_idents = Vec::new();
+        let mut missing_coords = HashSet::new();
+        for (pk, d, coord) in &missing_targets {
+            if !missing_authors.contains(pk) {
+                missing_authors.push(*pk);
             }
-        };
-        if replace {
-            latest_by_addr.insert(addr, raw);
+            missing_idents.push(d.clone());
+            missing_coords.insert(coord.clone());
+        }
+
+        let mut urls = crate::api::relay_pool::resolve_read_relays(&relay_urls);
+        for outbox_url in
+            resolve_authors_outbox_write_relays(&missing_authors, &relay_urls).await
+        {
+            if !urls.contains(&outbox_url) {
+                urls.push(outbox_url);
+            }
+        }
+
+        if let Ok(client) = crate::api::relay_pool::shared_client(&urls).await {
+            let missing_filter = Filter::new()
+                .kind(Kind::Custom(GEO_EVENT_KIND))
+                .authors(missing_authors)
+                .identifiers(missing_idents)
+                .limit(missing_targets.len().max(1) * 3);
+
+            let fetched = fetch_events_quorum(
+                &client,
+                &urls,
+                missing_filter,
+                QuorumFetchOpts {
+                    connect_timeout: Duration::from_millis(2_400),
+                    per_relay_timeout: Duration::from_secs(12),
+                    quorum_grace: Duration::from_millis(900),
+                    min_quorum_relays: 2,
+                    expected_coordinates: Some(missing_coords),
+                    expected_authors_kind0: None,
+                },
+            )
+            .await;
+            merge_events(&mut latest_by_addr, &wanted_set, fetched);
+            if latest_by_addr.len() < parsed_targets.len() {
+                if let Ok(cached_after) = client.database().query(full_filter).await {
+                    merge_events(
+                        &mut latest_by_addr,
+                        &wanted_set,
+                        cached_after.into_iter().collect(),
+                    );
+                }
+            }
         }
     }
 
@@ -459,41 +600,54 @@ pub async fn fetch_entity_discussion(
         .custom_tag(SingleLetterTag::lowercase(Alphabet::A), root_address.clone())
         .limit(40);
 
-    let (upper_ev, lower_ev, prop_ev) = tokio::join!(
-        client.fetch_events_from(&urls, comments_filter_upper, Duration::from_secs(6)),
-        client.fetch_events_from(&urls, comments_filter_lower, Duration::from_secs(6)),
-        client.fetch_events_from(&urls, proposals_filter, Duration::from_secs(6)),
+    let q_opts = QuorumFetchOpts {
+        connect_timeout: Duration::from_millis(2_000),
+        per_relay_timeout: Duration::from_secs(5),
+        quorum_grace: Duration::from_millis(750),
+        min_quorum_relays: 2,
+        expected_coordinates: None,
+        expected_authors_kind0: None,
+    };
+
+    let (upper_ev, lower_ev, prop_ev, c_upper, c_lower, c_prop) = tokio::join!(
+        fetch_events_quorum(&client, &urls, comments_filter_upper.clone(), q_opts.clone()),
+        fetch_events_quorum(&client, &urls, comments_filter_lower.clone(), q_opts.clone()),
+        fetch_events_quorum(&client, &urls, proposals_filter.clone(), q_opts.clone()),
+        client.database().query(comments_filter_upper),
+        client.database().query(comments_filter_lower),
+        client.database().query(proposals_filter),
     );
 
     let mut latest_comments: BTreeMap<String, RawNostrEvent> = BTreeMap::new();
-    for set in [upper_ev, lower_ev].into_iter().flatten() {
-        for ev in set.into_iter() {
-            let raw = event_to_raw(&ev);
-            let key = raw.address_coordinate().unwrap_or_else(|| raw.id.clone());
-            let replace = latest_comments
-                .get(&key)
-                .map(|cur| raw.created_at > cur.created_at)
-                .unwrap_or(true);
-            if replace {
-                latest_comments.insert(key, raw);
-            }
+    for ev in upper_ev
+        .into_iter()
+        .chain(lower_ev)
+        .chain(c_upper.into_iter().flatten())
+        .chain(c_lower.into_iter().flatten())
+    {
+        let raw = event_to_raw(&ev);
+        let key = raw.address_coordinate().unwrap_or_else(|| raw.id.clone());
+        let replace = latest_comments
+            .get(&key)
+            .map(|cur| raw.created_at > cur.created_at)
+            .unwrap_or(true);
+        if replace {
+            latest_comments.insert(key, raw);
         }
     }
 
     let mut latest_proposals: BTreeMap<String, RawNostrEvent> = BTreeMap::new();
-    if let Ok(set) = prop_ev {
-        for ev in set.into_iter() {
-            let raw = event_to_raw(&ev);
-            let Some(addr) = raw.address_coordinate() else {
-                continue;
-            };
-            let replace = latest_proposals
-                .get(&addr)
-                .map(|cur| raw.created_at > cur.created_at)
-                .unwrap_or(true);
-            if replace {
-                latest_proposals.insert(addr, raw);
-            }
+    for ev in prop_ev.into_iter().chain(c_prop.into_iter().flatten()) {
+        let raw = event_to_raw(&ev);
+        let Some(addr) = raw.address_coordinate() else {
+            continue;
+        };
+        let replace = latest_proposals
+            .get(&addr)
+            .map(|cur| raw.created_at > cur.created_at)
+            .unwrap_or(true);
+        if replace {
+            latest_proposals.insert(addr, raw);
         }
     }
 
@@ -510,23 +664,23 @@ pub async fn fetch_entity_discussion(
             ])
             .custom_tags(SingleLetterTag::lowercase(Alphabet::A), prop_addrs)
             .limit(80);
-        if let Ok(status_events) = client
-            .fetch_events_from(&urls, status_filter, Duration::from_secs(5))
-            .await
-        {
-            for ev in status_events.into_iter() {
-                let raw = event_to_raw(&ev);
-                let Some(status) = ProposalStatus::from_status_kind(raw.kind) else {
-                    continue;
-                };
-                if let Some(prop_addr) = earthly_domain::get_tag_value(&raw.tags, "a") {
-                    let replace = status_by_proposal
-                        .get(prop_addr)
-                        .map(|(ts, _)| raw.created_at >= *ts)
-                        .unwrap_or(true);
-                    if replace {
-                        status_by_proposal.insert(prop_addr.to_owned(), (raw.created_at, status));
-                    }
+        let mut status_events =
+            fetch_events_quorum(&client, &urls, status_filter.clone(), q_opts).await;
+        if let Ok(cached_status) = client.database().query(status_filter).await {
+            status_events.extend(cached_status.into_iter());
+        }
+        for ev in status_events {
+            let raw = event_to_raw(&ev);
+            let Some(status) = ProposalStatus::from_status_kind(raw.kind) else {
+                continue;
+            };
+            if let Some(prop_addr) = earthly_domain::get_tag_value(&raw.tags, "a") {
+                let replace = status_by_proposal
+                    .get(prop_addr)
+                    .map(|(ts, _)| raw.created_at >= *ts)
+                    .unwrap_or(true);
+                if replace {
+                    status_by_proposal.insert(prop_addr.to_owned(), (raw.created_at, status));
                 }
             }
         }
@@ -551,6 +705,7 @@ pub async fn fetch_entity_discussion(
                 parent_address: c.parent_address,
                 parent_event_id,
                 created_at: c.created_at,
+                step_id: c.step_id,
             });
         }
     }
@@ -673,43 +828,50 @@ pub async fn fetch_entity_social_counts(
     let zaps_e_filter =
         parsed_eid.map(|eid| Filter::new().kind(Kind::Custom(9735)).event(eid).limit(100));
 
-    let (r_a, z_a, r_e, z_e) = tokio::join!(
-        client.fetch_events_from(&urls, reactions_filter, Duration::from_secs(5)),
-        client.fetch_events_from(&urls, zaps_filter, Duration::from_secs(5)),
+    let q_opts = QuorumFetchOpts {
+        connect_timeout: Duration::from_millis(1_800),
+        per_relay_timeout: Duration::from_secs(4),
+        quorum_grace: Duration::from_millis(650),
+        min_quorum_relays: 2,
+        expected_coordinates: None,
+        expected_authors_kind0: None,
+    };
+
+    let (r_a, z_a, r_e, z_e, c_ra, c_za) = tokio::join!(
+        fetch_events_quorum(&client, &urls, reactions_filter.clone(), q_opts.clone()),
+        fetch_events_quorum(&client, &urls, zaps_filter.clone(), q_opts.clone()),
         async {
             if let Some(f) = reactions_e_filter {
-                client
-                    .fetch_events_from(&urls, f, Duration::from_secs(4))
-                    .await
-                    .ok()
+                Some(fetch_events_quorum(&client, &urls, f, q_opts.clone()).await)
             } else {
                 None
             }
         },
         async {
             if let Some(f) = zaps_e_filter {
-                client
-                    .fetch_events_from(&urls, f, Duration::from_secs(4))
-                    .await
-                    .ok()
+                Some(fetch_events_quorum(&client, &urls, f, q_opts.clone()).await)
             } else {
                 None
             }
         },
+        client.database().query(reactions_filter),
+        client.database().query(zaps_filter),
     );
 
     let me = current_user_pubkey
         .as_deref()
         .map(|s| s.trim().to_lowercase());
     let mut reactors: HashMap<String, String> = HashMap::new();
-    for set in [r_a.ok(), r_e].into_iter().flatten() {
-        for ev in set.into_iter() {
-            if ev.content.trim() == "-" {
-                continue;
-            }
-            let pk = ev.pubkey.to_hex();
-            reactors.entry(pk).or_insert_with(|| ev.id.to_hex());
+    for ev in r_a
+        .into_iter()
+        .chain(r_e.into_iter().flatten())
+        .chain(c_ra.into_iter().flatten())
+    {
+        if ev.content.trim() == "-" {
+            continue;
         }
+        let pk = ev.pubkey.to_hex();
+        reactors.entry(pk).or_insert_with(|| ev.id.to_hex());
     }
     let user_reaction_event_id = me.as_deref().and_then(|pk| reactors.get(pk).cloned());
     let user_has_reacted = user_reaction_event_id.is_some();
@@ -717,23 +879,25 @@ pub async fn fetch_entity_social_counts(
     let mut zap_count = 0u32;
     let mut zap_sats = 0u64;
     let mut seen_zaps = HashSet::new();
-    for zaps in [z_a.ok(), z_e].into_iter().flatten() {
-        for ev in zaps.into_iter() {
-            if !seen_zaps.insert(ev.id.to_hex()) {
-                continue;
-            }
-            zap_count += 1;
-            let raw = event_to_raw(&ev);
-            if let Some(desc_json) = earthly_domain::get_tag_value(&raw.tags, "description") {
-                if let Ok(req) = serde_json::from_str::<serde_json::Value>(desc_json) {
-                    if let Some(tags) = req.get("tags").and_then(|v| v.as_array()) {
-                        for t in tags {
-                            if t.get(0).and_then(|v| v.as_str()) == Some("amount") {
-                                if let Some(msats) =
-                                    t.get(1).and_then(|v| v.as_str()).and_then(|s| s.parse::<u64>().ok())
-                                {
-                                    zap_sats = zap_sats.saturating_add(msats / 1000);
-                                }
+    for ev in z_a
+        .into_iter()
+        .chain(z_e.into_iter().flatten())
+        .chain(c_za.into_iter().flatten())
+    {
+        if !seen_zaps.insert(ev.id.to_hex()) {
+            continue;
+        }
+        zap_count += 1;
+        let raw = event_to_raw(&ev);
+        if let Some(desc_json) = earthly_domain::get_tag_value(&raw.tags, "description") {
+            if let Ok(req) = serde_json::from_str::<serde_json::Value>(desc_json) {
+                if let Some(tags) = req.get("tags").and_then(|v| v.as_array()) {
+                    for t in tags {
+                        if t.get(0).and_then(|v| v.as_str()) == Some("amount") {
+                            if let Some(msats) =
+                                t.get(1).and_then(|v| v.as_str()).and_then(|s| s.parse::<u64>().ok())
+                            {
+                                zap_sats = zap_sats.saturating_add(msats / 1000);
                             }
                         }
                     }
@@ -845,6 +1009,9 @@ pub(super) fn map_to_dto(address: String, dataset: MapDataset) -> MapSummaryDto 
         labels: dataset.labels,
         context_refs: dataset.context_refs,
         created_at: dataset.created_at,
+        topics: Some(dataset.topics),
+        regions: Some(dataset.regions),
+        roles: Some(dataset.roles),
     }
 }
 
@@ -865,6 +1032,54 @@ pub(super) fn story_to_dto(address: String, story: StoryArticle) -> StorySummary
         presentation_json,
         referenced_addresses: story.referenced_addresses,
         published_at: story.published_at,
+        hashtags: Some(story.hashtags),
+        labels: Some(story.labels),
+        topics: Some(story.topics),
+        regions: Some(story.regions),
+        roles: Some(story.roles),
+    }
+}
+
+pub(super) fn time_map_to_dto(
+    address: String,
+    tm: TimeMap,
+    raw: &RawNostrEvent,
+) -> TimeMapSummaryDto {
+    let title = if tm.content.title.trim().is_empty() {
+        tm.d_tag.clone()
+    } else {
+        tm.content.title.trim().to_owned()
+    };
+    let image = tm
+        .images
+        .first()
+        .map(|i| i.url.clone())
+        .or_else(|| tm.content.image.clone())
+        .or_else(|| earthly_domain::get_tag_value(&raw.tags, "image").map(str::to_owned));
+    let tags_json = serde_json::to_string(&raw.tags).unwrap_or_else(|_| "[]".to_owned());
+    TimeMapSummaryDto {
+        address,
+        event_id: tm.event_id,
+        pubkey: tm.pubkey,
+        d_tag: tm.d_tag,
+        slug: tm.slug,
+        title,
+        summary: tm.content.summary.clone(),
+        image,
+        content_json: raw.content.clone(),
+        tags_json,
+        referenced_addresses: tm.referenced_addresses,
+        context_refs: tm.context_refs,
+        hashtags: tm.hashtags,
+        labels: tm.labels,
+        topics: tm.topics,
+        regions: tm.regions,
+        roles: tm.roles,
+        west: tm.bbox.map(|b| b.west),
+        south: tm.bbox.map(|b| b.south),
+        east: tm.bbox.map(|b| b.east),
+        north: tm.bbox.map(|b| b.north),
+        created_at: tm.created_at,
     }
 }
 
@@ -888,6 +1103,10 @@ pub(super) fn atlas_to_dto(address: String, group: AtlasGroup) -> AtlasSummaryDt
         schema_hash: group.schema_hash,
         schema_json: group.schema_json,
         created_at: group.created_at,
+        labels: Some(group.labels),
+        topics: Some(group.topics),
+        regions: Some(group.regions),
+        roles: Some(group.roles),
     }
 }
 
@@ -904,6 +1123,11 @@ pub(super) fn sighting_to_dto(address: String, sighting: TemporalSighting) -> Si
         image_url: sighting.images.first().map(|img| img.url.clone()),
         start: sighting.start,
         expires_at: sighting.expires_at,
+        hashtags: Some(sighting.hashtags),
+        labels: Some(sighting.labels),
+        topics: Some(sighting.topics),
+        regions: Some(sighting.regions),
+        roles: Some(sighting.roles),
     }
 }
 
@@ -919,6 +1143,11 @@ pub(super) fn beacon_to_dto(address: String, beacon: LiveBeacon) -> LiveBeaconDt
         image_url: beacon.images.first().map(|img| img.url.clone()),
         expires_at: beacon.expires_at,
         created_at: beacon.created_at,
+        hashtags: Some(beacon.hashtags),
+        labels: Some(beacon.labels),
+        topics: Some(beacon.topics),
+        regions: Some(beacon.regions),
+        roles: Some(beacon.roles),
     }
 }
 
@@ -937,6 +1166,7 @@ pub(super) fn parse_live_relay_event(
             atlas: None,
             sighting: None,
             beacon: None,
+            time_map: None,
         }),
         ARTICLE_KIND => StoryArticle::parse(raw).ok().map(|s| LiveRelayEventDto {
             relay_url,
@@ -946,6 +1176,17 @@ pub(super) fn parse_live_relay_event(
             atlas: None,
             sighting: None,
             beacon: None,
+            time_map: None,
+        }),
+        TIME_MAP_KIND => TimeMap::parse(raw).ok().map(|tm| LiveRelayEventDto {
+            relay_url,
+            kind: raw.kind,
+            map: None,
+            story: None,
+            atlas: None,
+            sighting: None,
+            beacon: None,
+            time_map: Some(time_map_to_dto(address, tm, raw)),
         }),
         MAP_CONTEXT_KIND => AtlasGroup::parse(raw).ok().map(|g| LiveRelayEventDto {
             relay_url,
@@ -955,6 +1196,7 @@ pub(super) fn parse_live_relay_event(
             atlas: Some(atlas_to_dto(address, g)),
             sighting: None,
             beacon: None,
+            time_map: None,
         }),
         LIVE_BEACON_KIND => {
             if is_expired(&raw.tags, now) {
@@ -968,6 +1210,7 @@ pub(super) fn parse_live_relay_event(
                 atlas: None,
                 sighting: None,
                 beacon: Some(beacon_to_dto(address, b)),
+                time_map: None,
             })
         }
         TEMPORAL_SIGHTING_KIND => {
@@ -982,6 +1225,7 @@ pub(super) fn parse_live_relay_event(
                 atlas: None,
                 sighting: Some(sighting_to_dto(address, s)),
                 beacon: None,
+                time_map: None,
             })
         }
         _ => None,
@@ -1002,7 +1246,12 @@ pub async fn fetch_author_portfolio(
         .to_bech32()
         .map_err(|err| format!("failed to encode npub: {err}"))?;
 
-    let entity_urls = crate::api::relay_pool::resolve_read_relays(&relay_urls);
+    let mut entity_urls = crate::api::relay_pool::resolve_read_relays(&relay_urls);
+    for outbox_url in resolve_authors_outbox_write_relays(&[pk], &relay_urls).await {
+        if !entity_urls.contains(&outbox_url) {
+            entity_urls.push(outbox_url);
+        }
+    }
     let profile_urls = crate::api::relay_pool::resolve_profile_discovery_relays(&relay_urls);
     let mut union_urls = entity_urls.clone();
     for u in &profile_urls {
@@ -1023,33 +1272,30 @@ pub async fn fetch_author_portfolio(
         ])
         .limit(120);
 
-    let (profile_res, entities_res) = tokio::join!(
-        client.fetch_events_from(&profile_urls, filter_profile.clone(), Duration::from_secs(6)),
-        client.fetch_events_from(&entity_urls, filter_entities.clone(), Duration::from_secs(7)),
+    let q_opts = QuorumFetchOpts {
+        connect_timeout: Duration::from_millis(2_000),
+        per_relay_timeout: Duration::from_secs(6),
+        quorum_grace: Duration::from_millis(800),
+        min_quorum_relays: 2,
+        expected_coordinates: None,
+        expected_authors_kind0: None,
+    };
+
+    let (profile_ev, entities_ev, cached_p, cached_e) = tokio::join!(
+        fetch_events_quorum(&client, &profile_urls, filter_profile.clone(), q_opts.clone()),
+        fetch_events_quorum(&client, &entity_urls, filter_entities.clone(), q_opts),
+        client.database().query(filter_profile),
+        client.database().query(filter_entities),
     );
 
     let mut events: Vec<Event> = Vec::new();
-    let mut last_err: Option<String> = None;
-    match profile_res {
-        Ok(set) => events.extend(set.into_iter()),
-        Err(e) => last_err = Some(e.to_string()),
+    events.extend(profile_ev);
+    events.extend(entities_ev);
+    if let Ok(cp) = cached_p {
+        events.extend(cp.into_iter());
     }
-    match entities_res {
-        Ok(set) => events.extend(set.into_iter()),
-        Err(e) => last_err = Some(e.to_string()),
-    }
-    if events.is_empty() {
-        if let Ok(cached_p) = client.database().query(filter_profile).await {
-            events.extend(cached_p.into_iter());
-        }
-        if let Ok(cached_e) = client.database().query(filter_entities).await {
-            events.extend(cached_e.into_iter());
-        }
-    }
-    if events.is_empty() {
-        if let Some(err) = last_err {
-            return Err(format!("failed to fetch author portfolio: {err}"));
-        }
+    if let Ok(ce) = cached_e {
+        events.extend(ce.into_iter());
     }
 
     let mut latest_profile: Option<(u64, ProfileMetadataDto)> = None;
@@ -1163,6 +1409,15 @@ pub async fn fetch_inbox_items(
 
     let mut all_raw: BTreeMap<String, RawNostrEvent> = BTreeMap::new();
 
+    let q_opts = QuorumFetchOpts {
+        connect_timeout: Duration::from_millis(2_000),
+        per_relay_timeout: Duration::from_secs(5),
+        quorum_grace: Duration::from_millis(750),
+        min_quorum_relays: 2,
+        expected_coordinates: None,
+        expected_authors_kind0: None,
+    };
+
     // 1. Events directed to the user via `#p` (comments, proposals, follows, reactions, zaps)
     let directed_filter = Filter::new()
         .pubkey(pk)
@@ -1174,48 +1429,45 @@ pub async fn fetch_inbox_items(
             Kind::ZapReceipt,
         ])
         .limit(120);
-    if let Ok(events) = client
-        .fetch_events_from(&urls, directed_filter, Duration::from_secs(6))
-        .await
-    {
-        for ev in events {
-            let raw = event_to_raw(&ev);
-            all_raw.insert(raw.id.clone(), raw);
-        }
-    }
-
     // 2. Comments addressing root via uppercase `#P`
     let upper_p_filter = Filter::new()
         .custom_tag(SingleLetterTag::uppercase(Alphabet::P), user_hex.clone())
         .kind(Kind::Custom(GEO_COMMENT_KIND))
         .limit(80);
-    if let Ok(events) = client
-        .fetch_events_from(&urls, upper_p_filter, Duration::from_secs(5))
-        .await
-    {
-        for ev in events {
-            let raw = event_to_raw(&ev);
-            all_raw.insert(raw.id.clone(), raw);
-        }
-    }
-
     // 3. User's own authored proposals + proposal status updates (1631/1632)
     let own_proposals_filter = Filter::new()
         .author(pk)
         .kind(Kind::Custom(GEO_EDIT_PROPOSAL_KIND))
         .limit(50);
-    let mut own_proposal_addrs: Vec<String> = Vec::new();
-    if let Ok(events) = client
-        .fetch_events_from(&urls, own_proposals_filter, Duration::from_secs(5))
-        .await
+
+    let (dir_ev, up_ev, own_ev, c_dir, c_up, c_own) = tokio::join!(
+        fetch_events_quorum(&client, &urls, directed_filter.clone(), q_opts.clone()),
+        fetch_events_quorum(&client, &urls, upper_p_filter.clone(), q_opts.clone()),
+        fetch_events_quorum(&client, &urls, own_proposals_filter.clone(), q_opts.clone()),
+        client.database().query(directed_filter),
+        client.database().query(upper_p_filter),
+        client.database().query(own_proposals_filter),
+    );
+
+    for ev in dir_ev
+        .into_iter()
+        .chain(up_ev)
+        .chain(c_dir.into_iter().flatten())
+        .chain(c_up.into_iter().flatten())
     {
-        for ev in events {
-            let raw = event_to_raw(&ev);
-            if let Some(addr) = raw.address_coordinate() {
+        let raw = event_to_raw(&ev);
+        all_raw.insert(raw.id.clone(), raw);
+    }
+
+    let mut own_proposal_addrs: Vec<String> = Vec::new();
+    for ev in own_ev.into_iter().chain(c_own.into_iter().flatten()) {
+        let raw = event_to_raw(&ev);
+        if let Some(addr) = raw.address_coordinate() {
+            if !own_proposal_addrs.contains(&addr) {
                 own_proposal_addrs.push(addr);
             }
-            all_raw.insert(raw.id.clone(), raw);
         }
+        all_raw.insert(raw.id.clone(), raw);
     }
 
     if !own_proposal_addrs.is_empty() {
@@ -1226,14 +1478,13 @@ pub async fn fetch_inbox_items(
                 Kind::Custom(PROPOSAL_STATUS_CLOSED_KIND),
             ])
             .limit(80);
-        if let Ok(events) = client
-            .fetch_events_from(&urls, status_filter, Duration::from_secs(5))
-            .await
-        {
-            for ev in events {
-                let raw = event_to_raw(&ev);
-                all_raw.insert(raw.id.clone(), raw);
-            }
+        let (st_ev, c_st) = tokio::join!(
+            fetch_events_quorum(&client, &urls, status_filter.clone(), q_opts.clone()),
+            client.database().query(status_filter),
+        );
+        for ev in st_ev.into_iter().chain(c_st.into_iter().flatten()) {
+            let raw = event_to_raw(&ev);
+            all_raw.insert(raw.id.clone(), raw);
         }
     }
 
@@ -1251,14 +1502,13 @@ pub async fn fetch_inbox_items(
             )
             .kind(Kind::Custom(GEO_EVENT_KIND))
             .limit(80);
-        if let Ok(events) = client
-            .fetch_events_from(&urls, arrivals_filter, Duration::from_secs(5))
-            .await
-        {
-            for ev in events {
-                let raw = event_to_raw(&ev);
-                all_raw.insert(raw.id.clone(), raw);
-            }
+        let (arr_ev, c_arr) = tokio::join!(
+            fetch_events_quorum(&client, &urls, arrivals_filter.clone(), q_opts),
+            client.database().query(arrivals_filter),
+        );
+        for ev in arr_ev.into_iter().chain(c_arr.into_iter().flatten()) {
+            let raw = event_to_raw(&ev);
+            all_raw.insert(raw.id.clone(), raw);
         }
     }
 

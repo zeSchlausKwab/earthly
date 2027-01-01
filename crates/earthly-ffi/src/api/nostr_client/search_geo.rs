@@ -147,6 +147,7 @@ pub async fn search_relay_catalog_nip50(
             atlases: Vec::new(),
             sightings: Vec::new(),
             beacons: Vec::new(),
+            time_maps: Some(Vec::new()),
         });
     }
     let urls = crate::api::relay_pool::resolve_read_relays(&relay_urls);
@@ -158,13 +159,27 @@ pub async fn search_relay_catalog_nip50(
             Kind::Custom(GEO_EVENT_KIND),
             Kind::Custom(ARTICLE_KIND),
             Kind::Custom(MAP_CONTEXT_KIND),
+            Kind::Custom(earthly_domain::TIME_MAP_KIND),
         ])
         .search(trimmed)
         .limit(40);
-    let events = client
-        .fetch_events_from(&urls, filter, Duration::from_secs(6))
-        .await
-        .map_err(|e| format!("NIP-50 search failed: {e}"))?;
+    let mut events = crate::api::relay_pool::fetch_events_quorum(
+        &client,
+        &urls,
+        filter.clone(),
+        crate::api::relay_pool::QuorumFetchOpts {
+            connect_timeout: Duration::from_millis(2_000),
+            per_relay_timeout: Duration::from_secs(5),
+            quorum_grace: Duration::from_millis(800),
+            min_quorum_relays: 2,
+            expected_coordinates: None,
+            expected_authors_kind0: None,
+        },
+    )
+    .await;
+    if let Ok(cached) = client.database().query(filter).await {
+        events.extend(cached.into_iter());
+    }
 
     let mut latest_by_addr: BTreeMap<String, RawNostrEvent> = BTreeMap::new();
     for event in events {
@@ -187,6 +202,7 @@ pub async fn search_relay_catalog_nip50(
     let mut maps = Vec::new();
     let mut stories = Vec::new();
     let mut atlases = Vec::new();
+    let mut time_maps = Vec::new();
     for (address, raw) in latest_by_addr {
         match raw.kind {
             GEO_EVENT_KIND => {
@@ -197,6 +213,11 @@ pub async fn search_relay_catalog_nip50(
             ARTICLE_KIND => {
                 if let Ok(story) = StoryArticle::parse(&raw) {
                     stories.push(story_to_dto(address, story));
+                }
+            }
+            earthly_domain::TIME_MAP_KIND => {
+                if let Ok(tm) = earthly_domain::TimeMap::parse(&raw) {
+                    time_maps.push(super::entities::time_map_to_dto(address, tm, &raw));
                 }
             }
             MAP_CONTEXT_KIND => {
@@ -210,6 +231,7 @@ pub async fn search_relay_catalog_nip50(
 
     maps.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     stories.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    time_maps.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     atlases.sort_by(|a, b| b.created_at.cmp(&a.created_at));
 
     Ok(EarthlyCatalogSnapshot {
@@ -219,6 +241,7 @@ pub async fn search_relay_catalog_nip50(
         atlases,
         sightings: Vec::new(),
         beacons: Vec::new(),
+        time_maps: Some(time_maps),
     })
 }
 

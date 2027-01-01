@@ -36,16 +36,22 @@ const _profileDiscoveryRelayUrl = 'wss://purplepag.es';
 
 const _defaultProductionRelays = <String>[
   'wss://relay.earthly.city',
-  'wss://relay.damus.io',
-  'wss://nos.lol',
   'wss://relay.primal.net',
+  'wss://nos.lol',
+  'wss://relay.ditto.pub',
+  'wss://nostr.mom',
+  'wss://nostr.bitcoiner.social',
+  'wss://relay.damus.io',
 ];
 
 const _relayPresets = <String>[
   'wss://relay.earthly.city',
-  'wss://relay.damus.io',
-  'wss://nos.lol',
   'wss://relay.primal.net',
+  'wss://nos.lol',
+  'wss://relay.ditto.pub',
+  'wss://nostr.mom',
+  'wss://nostr.bitcoiner.social',
+  'wss://relay.damus.io',
   'wss://relay.snort.social',
   'wss://nostr.wine',
 ];
@@ -115,6 +121,10 @@ class SettingsSheet extends StatefulWidget {
     this.onLoadRelayManagerSnapshot,
     this.publicRelaysEnabled,
     this.onSetPublicRelaysEnabled,
+    this.autoDiscoverGlobalRelays,
+    this.maxRelayConnections,
+    this.onSetRelayPoolPreferences,
+    this.onAutoExpandGlobalRelays,
     this.onFetchNip65Relays,
     this.onPublishNip65Relays,
     this.onDiscoverModels,
@@ -190,6 +200,12 @@ class SettingsSheet extends StatefulWidget {
       onLoadRelayManagerSnapshot;
   final bool? publicRelaysEnabled;
   final Future<void> Function(bool enabled)? onSetPublicRelaysEnabled;
+  final bool? autoDiscoverGlobalRelays;
+  final int? maxRelayConnections;
+  final Future<void> Function(bool autoDiscover, int maxConnections)?
+      onSetRelayPoolPreferences;
+  final Future<List<String>> Function(int targetTotal)?
+      onAutoExpandGlobalRelays;
   final Future<List<RelayListEntryDto>> Function()? onFetchNip65Relays;
   final Future<PublishOutcomeDto> Function(List<RelayListEntryDto> relays)?
       onPublishNip65Relays;
@@ -269,8 +285,19 @@ class _SettingsSheetState extends State<SettingsSheet>
   List<Nip66RelayCandidateDto> _nip66Candidates =
       const <Nip66RelayCandidateDto>[];
   late bool _publicRelaysEnabled = widget.publicRelaysEnabled ?? true;
+  late bool _autoDiscoverGlobalRelays =
+      widget.autoDiscoverGlobalRelays ?? true;
+  late int _maxRelayConnections = widget.maxRelayConnections ?? 24;
+  List<String> _discoveredGlobalPoolRelays = const <String>[];
+  List<String> _indexerRelays = const <String>[
+    _profileDiscoveryRelayUrl,
+    'wss://indexer.coracle.social',
+    'wss://directory.yabu.me',
+    'wss://profiles.nostr1.com',
+  ];
   bool _probingRelays = false;
   bool _discoveringNip66 = false;
+  bool _expandingGlobalPool = false;
   bool _updatingPublicPolicy = false;
   bool _syncingNip65 = false;
   String? _relayStatus;
@@ -309,6 +336,14 @@ class _SettingsSheetState extends State<SettingsSheet>
     if (oldWidget.publicRelaysEnabled != widget.publicRelaysEnabled &&
         widget.publicRelaysEnabled != null) {
       _publicRelaysEnabled = widget.publicRelaysEnabled!;
+    }
+    if (oldWidget.autoDiscoverGlobalRelays != widget.autoDiscoverGlobalRelays &&
+        widget.autoDiscoverGlobalRelays != null) {
+      _autoDiscoverGlobalRelays = widget.autoDiscoverGlobalRelays!;
+    }
+    if (oldWidget.maxRelayConnections != widget.maxRelayConnections &&
+        widget.maxRelayConnections != null) {
+      _maxRelayConnections = widget.maxRelayConnections!;
     }
     if (oldWidget.relayUrls != widget.relayUrls) {
       unawaited(_refreshRelayManagerSnapshot());
@@ -488,6 +523,19 @@ class _SettingsSheetState extends State<SettingsSheet>
         if (widget.publicRelaysEnabled == null) {
           _publicRelaysEnabled = snap.publicRelaysEnabled;
         }
+        if (widget.autoDiscoverGlobalRelays == null &&
+            snap.autoDiscoverGlobalRelays != null) {
+          _autoDiscoverGlobalRelays = snap.autoDiscoverGlobalRelays!;
+        }
+        if (widget.maxRelayConnections == null &&
+            snap.maxRelayConnections != null) {
+          _maxRelayConnections = snap.maxRelayConnections!;
+        }
+        _discoveredGlobalPoolRelays =
+            snap.discoveredGlobalRelays ?? const <String>[];
+        if (snap.profileDiscoveryRelays.isNotEmpty) {
+          _indexerRelays = snap.profileDiscoveryRelays;
+        }
         _nip65Relays = snap.nip65Relays;
         _managedRelayMeta
           ..clear()
@@ -550,6 +598,84 @@ class _SettingsSheetState extends State<SettingsSheet>
       if (mounted) setState(() => _relayError = err.toString());
     } finally {
       if (mounted) setState(() => _updatingPublicPolicy = false);
+    }
+  }
+
+  Future<void> _updatePoolPreferences({
+    bool? autoDiscover,
+    int? maxConnections,
+  }) async {
+    final nextAuto = autoDiscover ?? _autoDiscoverGlobalRelays;
+    final nextMax = (maxConnections ?? _maxRelayConnections).clamp(8, 48);
+    setState(() {
+      _autoDiscoverGlobalRelays = nextAuto;
+      _maxRelayConnections = nextMax;
+      _relayError = null;
+    });
+    try {
+      if (widget.onSetRelayPoolPreferences != null) {
+        await widget.onSetRelayPoolPreferences!(nextAuto, nextMax);
+      } else {
+        try {
+          await RustBridge.ensureInitialized();
+          final dir = await getApplicationSupportDirectory();
+          await setRelayPoolPreferences(
+            databasePath: '${dir.path}/earthly.sqlite3',
+            autoDiscoverGlobalRelays: nextAuto,
+            maxRelayConnections: nextMax,
+          );
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _relayStatus =
+            'Relay pool updated: max $nextMax connections · auto-discover ${nextAuto ? "ON" : "OFF"}.';
+      });
+      if (nextAuto) {
+        unawaited(_autoFillGlobalRelays(silentIfEmpty: true));
+      } else {
+        unawaited(_refreshRelayManagerSnapshot());
+      }
+    } catch (err) {
+      if (mounted) setState(() => _relayError = err.toString());
+    }
+  }
+
+  Future<void> _autoFillGlobalRelays({bool silentIfEmpty = false}) async {
+    if (_expandingGlobalPool) return;
+    setState(() {
+      _expandingGlobalPool = true;
+      _relayError = null;
+      if (!silentIfEmpty) {
+        _relayStatus =
+            'Expanding global relay pool via nostr.watch (NIP-66)…';
+      }
+    });
+    try {
+      final target = (_maxRelayConnections * 2 ~/ 3).clamp(10, 24);
+      final List<String> added;
+      if (widget.onAutoExpandGlobalRelays != null) {
+        added = await widget.onAutoExpandGlobalRelays!(target);
+      } else {
+        await RustBridge.ensureInitialized();
+        added = await autoExpandGlobalRelaysNip66(targetTotalRelays: target);
+      }
+      if (!mounted) return;
+      await _refreshRelayManagerSnapshot();
+      if (!mounted) return;
+      if (added.isNotEmpty || !silentIfEmpty) {
+        setState(() {
+          _relayStatus = added.isEmpty
+              ? 'Global relay pool already topped up (${_discoveredGlobalPoolRelays.length} NIP-66 relays active).'
+              : 'Connected ${added.length} healthy global relay(s) via NIP-66.';
+        });
+      }
+    } catch (err) {
+      if (mounted && !silentIfEmpty) {
+        setState(() => _relayError = err.toString());
+      }
+    } finally {
+      if (mounted) setState(() => _expandingGlobalPool = false);
     }
   }
 
@@ -1640,9 +1766,10 @@ class _SettingsSheetState extends State<SettingsSheet>
           _statusBanner(_relayError!, EarthlyColors.destructive),
         _sectionCard(
           theme,
-          title: 'Nostr Relays (${widget.relayUrls.length})',
+          title: 'Nostr Relays (${widget.relayUrls.length}'
+              '${_discoveredGlobalPoolRelays.isNotEmpty ? ' + ${_discoveredGlobalPoolRelays.length} global' : ''})',
           subtitle: widget.relayStreamLive
-              ? 'Live WebSocket stream connected · Earthly + public network'
+              ? 'Live WebSocket pool (up to $_maxRelayConnections relays) · LMDB cache + NIP-66 health routing'
               : 'Connecting to configured relays…',
           trailing: Container(
             width: 9,
@@ -1672,6 +1799,56 @@ class _SettingsSheetState extends State<SettingsSheet>
                   ? null
                   : (v) => unawaited(_togglePublicRelays(v)),
             ),
+            if (_publicRelaysEnabled) ...[
+              SwitchListTile(
+                key: const Key('settings-auto-global-relays-switch'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text(
+                  'Auto-Discover Global Relays (nostr.watch · NIP-66)',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  'Automatically connect healthy open global relays & quarantine unresponsive nodes'
+                  '${_discoveredGlobalPoolRelays.isNotEmpty ? ' · ${_discoveredGlobalPoolRelays.length} auto-connected' : ''}',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                value: _autoDiscoverGlobalRelays,
+                onChanged: (v) =>
+                    unawaited(_updatePoolPreferences(autoDiscover: v)),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'MAX POOL CONNECTIONS ($_maxRelayConnections)',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontFamily: 'monospace',
+                        fontSize: 10,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    EarthlySegmentBar<int>.single(
+                      key: const Key('settings-max-relay-conns-bar'),
+                      options: const [
+                        EarthlySegmentOption<int>(value: 12, label: '12'),
+                        EarthlySegmentOption<int>(value: 24, label: '24'),
+                        EarthlySegmentOption<int>(value: 36, label: '36'),
+                        EarthlySegmentOption<int>(value: 48, label: '48'),
+                      ],
+                      value: const [12, 24, 36, 48]
+                              .contains(_maxRelayConnections)
+                          ? _maxRelayConnections
+                          : 24,
+                      onChanged: (v) =>
+                          unawaited(_updatePoolPreferences(maxConnections: v)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 4),
             for (final url in widget.relayUrls)
               () {
@@ -1806,27 +1983,47 @@ class _SettingsSheetState extends State<SettingsSheet>
                   color: theme.dividerColor.withValues(alpha: 0.7),
                 ),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(
-                    Icons.person_search_outlined,
-                    size: 14,
-                    color: theme.colorScheme.onSurfaceVariant,
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.person_search_outlined,
+                        size: 14,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Profile & NIP-65 indexers: ${_indexerRelays.take(3).join(', ')}'
+                          '${_nip65Relays.isNotEmpty ? ' · ${_nip65Relays.length} NIP-65 active' : ''}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 10,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Profile & NIP-65 discovery: $_profileDiscoveryRelayUrl'
-                      '${_nip65Relays.isNotEmpty ? ' · ${_nip65Relays.length} NIP-65 active' : ''}',
+                  if (_discoveredGlobalPoolRelays.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'NIP-66 global pool (${_discoveredGlobalPoolRelays.length}): '
+                      '${_discoveredGlobalPoolRelays.map((u) => u.replaceFirst('wss://', '')).take(4).join(', ')}'
+                      '${_discoveredGlobalPoolRelays.length > 4 ? '…' : ''}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 10,
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: EarthlyColors.commentGreen,
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -1888,6 +2085,15 @@ class _SettingsSheetState extends State<SettingsSheet>
                   loading: _discoveringNip66,
                   emphasized: true,
                   onTap: _discoveringNip66 ? null : _discoverNip66Relays,
+                ),
+                EarthlyActionBarItem(
+                  key: const Key('settings-autofill-nip66-btn'),
+                  icon: Icons.auto_awesome_outlined,
+                  label: _expandingGlobalPool ? 'Expanding…' : 'Auto-Fill',
+                  loading: _expandingGlobalPool,
+                  onTap: _expandingGlobalPool
+                      ? null
+                      : () => unawaited(_autoFillGlobalRelays()),
                 ),
               ],
             ),

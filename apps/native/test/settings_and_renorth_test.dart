@@ -242,13 +242,14 @@ void main() {
         await tester.tap(find.byKey(const Key('settings-tab-relays')));
         await tester.pumpAndSettle();
 
-        await tester.enterText(
-          find.byKey(const Key('settings-add-relay-field')),
-          'wss://relay.damus.io',
-        );
-        await tester.tap(find.byKey(const Key('settings-add-relay-btn')));
+        final addRelayField = find.byKey(const Key('settings-add-relay-field'));
+        final addRelayBtn = find.byKey(const Key('settings-add-relay-btn'));
+        await tester.ensureVisible(addRelayBtn);
+        await tester.pumpAndSettle();
+        await tester.enterText(addRelayField, 'wss://relay.nostr.band');
+        await tester.tap(addRelayBtn);
         await tester.pump();
-        expect(catalog.relayUrls, contains('wss://relay.damus.io'));
+        expect(catalog.relayUrls, contains('wss://relay.nostr.band'));
 
         final blossomField = find.byKey(const Key('settings-blossom-url-field'));
         await tester.ensureVisible(blossomField);
@@ -709,6 +710,157 @@ void main() {
         expect(
           unclusteredSnap.gpuLayers.whereType<CircleLayer>(),
           hasLength(1),
+        );
+      },
+    );
+
+    testWidgets(
+      'Relays tab supports NIP-66 global pool auto-discovery, max connections bar, and Auto-Fill on narrow phone',
+      (WidgetTester tester) async {
+        setTestViewport(tester, const Size(360, 780));
+        var autoDiscover = true;
+        var maxConnections = 24;
+        final poolPrefCalls = <(bool, int)>[];
+        final autoExpandCalls = <int>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildEarthlyTheme(Brightness.dark),
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  SettingsSheet(
+                    initialTab: EarthlySettingsTab.relays,
+                    themeMode: ThemeMode.dark,
+                    onThemeModeChanged: (_) {},
+                    activeBasemap: BasemapKind.auto,
+                    offlineBasemap: null,
+                    onSelectBasemap: (_) {},
+                    onLoadedOfflinePmtiles: (_) {},
+                    backgroundMode: MapBackgroundMode.osm,
+                    satelliteOpacity: 1.0,
+                    onBackgroundModeChanged: (_) {},
+                    onSatelliteOpacityChanged: (_) {},
+                    pointClusteringEnabled: true,
+                    pointClusterRadius: 50,
+                    pointClusterMaxZoom: 14,
+                    onPointClusteringChanged: (_) {},
+                    onPointClusterRadiusChanged: (_) {},
+                    onPointClusterMaxZoomChanged: (_) {},
+                    showLabels: true,
+                    onToggleLabels: (_) {},
+                    calloutMode: CalloutDisplayMode.full,
+                    onChangeCalloutMode: (_) {},
+                    relayUrls: const [
+                      'wss://relay.earthly.city',
+                      'wss://relay.primal.net',
+                    ],
+                    relayStreamLive: true,
+                    onRelayUrlsChanged: (_) {},
+                    publicRelaysEnabled: true,
+                    autoDiscoverGlobalRelays: autoDiscover,
+                    maxRelayConnections: maxConnections,
+                    onSetRelayPoolPreferences: (nextAuto, nextMax) async {
+                      autoDiscover = nextAuto;
+                      maxConnections = nextMax;
+                      poolPrefCalls.add((nextAuto, nextMax));
+                    },
+                    onAutoExpandGlobalRelays: (targetTotal) async {
+                      autoExpandCalls.add(targetTotal);
+                      return const [
+                        'wss://relay.ditto.pub',
+                        'wss://nostr.mom',
+                      ];
+                    },
+                    onLoadRelayManagerSnapshot: (urls) async =>
+                        RelayManagerSnapshotDto(
+                      publicRelaysEnabled: true,
+                      primaryEarthlyRelay: 'wss://relay.earthly.city',
+                      defaultPublicRelays: const [
+                        'wss://relay.primal.net',
+                        'wss://nos.lol',
+                      ],
+                      autoDiscoverGlobalRelays: autoDiscover,
+                      maxRelayConnections: maxConnections,
+                      discoveredGlobalRelays: const [
+                        'wss://relay.ditto.pub',
+                        'wss://nostr.mom',
+                      ],
+                      configuredRelays: [
+                        for (final u in urls)
+                          ManagedRelayStatusDto(
+                            url: u,
+                            read: true,
+                            write: true,
+                            source: u == 'wss://relay.earthly.city'
+                                ? 'earthly'
+                                : 'public',
+                            connected: true,
+                          ),
+                      ],
+                      nip65Relays: const [],
+                      profileDiscoveryRelays: const [
+                        'wss://purplepag.es',
+                        'wss://indexer.coracle.social',
+                        'wss://directory.yabu.me',
+                      ],
+                    ),
+                    blossomServerUrl: 'https://blossom.earthly.city',
+                    onBlossomServerChanged: (_) {},
+                    cordnServerPubkey: 'a' * 64,
+                    onCordnPubkeyChanged: (_) {},
+                    agentSettings: CopilotProviderSettings.offline,
+                    onAgentSettingsChanged: (_) {},
+                    safeEditing: true,
+                    onSafeEditingChanged: (_) {},
+                    visionSupport: 'none',
+                    attachMapView: false,
+                    onAttachMapViewChanged: (_) {},
+                    account: null,
+                    signerModeLabel: 'Guest',
+                    cashuWalletEnabled: true,
+                    onSetCashuWalletEnabled: (_) {},
+                    onOpenAccount: () {},
+                    onClose: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Multi-indexer banner and auto-connected NIP-66 global pool render without overflow.
+        expect(find.textContaining('indexer.coracle.social'), findsOneWidget);
+        expect(find.textContaining('NIP-66 global pool (2)'), findsOneWidget);
+
+        // Select 36 max connections in segment bar -> updates pool preferences.
+        final maxConnsBar = find.byKey(const Key('settings-max-relay-conns-bar'));
+        expect(maxConnsBar, findsOneWidget);
+        final opt36 = find.descendant(of: maxConnsBar, matching: find.text('36'));
+        await tester.ensureVisible(opt36);
+        await tester.tap(opt36);
+        await tester.pumpAndSettle();
+        expect(poolPrefCalls.last, (true, 36));
+
+        // Toggle Auto-Discover switch OFF -> persists false.
+        final autoSwitch =
+            find.byKey(const Key('settings-auto-global-relays-switch'));
+        await tester.ensureVisible(autoSwitch);
+        await tester.tap(autoSwitch);
+        await tester.pumpAndSettle();
+        expect(poolPrefCalls.last, (false, 36));
+
+        // Tap Auto-Fill action bar button -> triggers NIP-66 global pool expansion.
+        final autoFillBtn =
+            find.byKey(const Key('settings-autofill-nip66-btn'));
+        await tester.ensureVisible(autoFillBtn);
+        await tester.tap(autoFillBtn);
+        await tester.pumpAndSettle();
+        expect(autoExpandCalls, isNotEmpty);
+        expect(
+          find.textContaining('Connected 2 healthy global relay(s) via NIP-66'),
+          findsOneWidget,
         );
       },
     );

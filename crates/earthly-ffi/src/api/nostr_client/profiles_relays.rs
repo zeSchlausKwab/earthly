@@ -8,12 +8,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use earthly_domain::RawNostrEvent;
 use earthly_storage::settings::{
-    DEFAULT_PUBLIC_RELAYS, PRIMARY_EARTHLY_RELAY, PROFILE_DISCOVERY_RELAY, normalize_relay_url,
+    DEFAULT_INDEXER_RELAYS, DEFAULT_PUBLIC_RELAYS, PRIMARY_EARTHLY_RELAY, normalize_relay_url,
 };
 use nostr::nips::nip19::{FromBech32, Nip19, ToBech32};
-use nostr::{Event, Filter, Kind, PublicKey};
+use nostr::{Event, Filter, Kind, PublicKey, RelayUrl, Timestamp};
+use nostr_sdk::prelude::ReqExitPolicy;
 use nostr_sdk::Client;
 use tokio::sync::Semaphore;
+
+use crate::api::relay_pool::{
+    QuorumFetchOpts, cache_author_outbox_relays, cache_nip66_candidates,
+    cached_author_write_relays, cached_nip66_candidates, fetch_events_quorum,
+    merge_discovered_global_relays, shared_client_db_only, wait_until_connected_or_failed,
+    NIP66_DISCOVERY_CACHE_TTL_SECS,
+};
 
 use super::EARTHLY_CITY_DEVELOPER_NPUB;
 use super::entities::event_to_raw;
@@ -57,29 +65,51 @@ pub async fn fetch_profiles(
     }
     authors.truncate(60);
 
-    let urls = crate::api::relay_pool::resolve_profile_discovery_relays(&relay_urls);
-    let client = crate::api::relay_pool::shared_client(&urls).await?;
-
-    let filter = Filter::new()
+    let (db_client, _) = shared_client_db_only().await;
+    let db_filter = Filter::new()
         .kind(Kind::Metadata)
         .authors(authors.clone())
         .limit(authors.len() * 3);
 
-    let relay_res = client
-        .fetch_events_from(&urls, filter.clone(), Duration::from_secs(6))
-        .await;
-    let mut events: Vec<Event> = match &relay_res {
-        Ok(set) => set.iter().cloned().collect(),
-        Err(_) => Vec::new(),
-    };
-    if relay_res.is_err() || events.len() < authors.len() {
-        if let Ok(cached) = client.database().query(filter).await {
-            events.extend(cached.into_iter());
+    let mut events: Vec<Event> = Vec::new();
+    let mut cached_pubkeys: HashSet<String> = HashSet::new();
+    if let Ok(cached) = db_client.database().query(db_filter).await {
+        for ev in cached {
+            cached_pubkeys.insert(ev.pubkey.to_hex());
+            events.push(ev);
         }
     }
-    if events.is_empty() {
-        if let Err(err) = relay_res {
-            return Err(format!("failed to fetch author profiles: {err}"));
+
+    let missing_authors: Vec<PublicKey> = authors
+        .iter()
+        .copied()
+        .filter(|pk| !cached_pubkeys.contains(&pk.to_hex()))
+        .collect();
+
+    if !missing_authors.is_empty() {
+        let urls = crate::api::relay_pool::resolve_profile_discovery_relays(&relay_urls);
+        if let Ok(client) = crate::api::relay_pool::shared_client(&urls).await {
+            let wanted_pks: HashSet<String> =
+                missing_authors.iter().map(|pk| pk.to_hex()).collect();
+            let net_filter = Filter::new()
+                .kind(Kind::Metadata)
+                .authors(missing_authors.clone())
+                .limit(missing_authors.len() * 3);
+            let fetched = fetch_events_quorum(
+                &client,
+                &urls,
+                net_filter,
+                QuorumFetchOpts {
+                    connect_timeout: Duration::from_millis(2_000),
+                    per_relay_timeout: Duration::from_secs(5),
+                    quorum_grace: Duration::from_millis(750),
+                    min_quorum_relays: 2,
+                    expected_coordinates: None,
+                    expected_authors_kind0: Some(wanted_pks),
+                },
+            )
+            .await;
+            events.extend(fetched);
         }
     }
 
@@ -209,6 +239,9 @@ pub struct RelayManagerSnapshotDto {
     pub active_user_pubkey: Option<String>,
     pub configured_relays: Vec<ManagedRelayStatusDto>,
     pub nip65_relays: Vec<RelayListEntryDto>,
+    pub auto_discover_global_relays: Option<bool>,
+    pub max_relay_connections: Option<u32>,
+    pub discovered_global_relays: Option<Vec<String>>,
 }
 
 pub(crate) fn parse_nip65_tags(tags: &[Vec<String>]) -> Vec<RelayListEntryDto> {
@@ -256,34 +289,148 @@ pub async fn fetch_user_relay_list(
         .kind(Kind::RelayList)
         .author(author)
         .limit(8);
-    let relay_res = client
-        .fetch_events_from(&urls, filter.clone(), Duration::from_secs(6))
-        .await;
-    let mut events: Vec<Event> = match &relay_res {
-        Ok(set) => set.iter().cloned().collect(),
-        Err(_) => Vec::new(),
-    };
-    if events.is_empty() {
-        if let Ok(cached) = client.database().query(filter).await {
-            events.extend(cached.into_iter());
-        }
-    }
-    if events.is_empty() {
-        if let Err(err) = relay_res {
-            return Err(format!("failed to fetch NIP-65 relay list: {err}"));
-        }
+    let mut events: Vec<Event> = fetch_events_quorum(
+        &client,
+        &urls,
+        filter.clone(),
+        QuorumFetchOpts {
+            connect_timeout: Duration::from_millis(2_000),
+            per_relay_timeout: Duration::from_secs(5),
+            quorum_grace: Duration::from_millis(700),
+            min_quorum_relays: 2,
+            expected_coordinates: None,
+            expected_authors_kind0: None,
+        },
+    )
+    .await;
+    if let Ok(cached) = client.database().query(filter).await {
+        events.extend(cached.into_iter());
     }
 
     let newest = events
         .into_iter()
         .max_by_key(|ev| (ev.created_at.as_secs(), ev.id));
-    Ok(match newest {
+    let parsed = match newest {
         Some(ev) => {
             let raw = event_to_raw(&ev);
             parse_nip65_tags(&raw.tags)
         }
         None => Vec::new(),
-    })
+    };
+    if !parsed.is_empty() {
+        cache_author_outbox_relays(&author.to_hex(), parsed.clone());
+    }
+    Ok(parsed)
+}
+
+/// Resolves NIP-65 (`kind 10002`) write/outbox relays for target entity authors
+/// (Amethyst `AddressableAuthorRelayLoader` pattern), checking in-memory outbox
+/// cache and `NostrLMDB` first, and doing a fast bounded lookup against Indexer
+/// Relays only when an author's relay list is unknown.
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) async fn resolve_authors_outbox_write_relays(
+    authors: &[PublicKey],
+    seed_relays: &[String],
+) -> Vec<String> {
+    if authors.is_empty() || crate::api::relay_pool::is_all_local_relays(seed_relays) {
+        return Vec::new();
+    }
+    let state = crate::api::relay_pool::snapshot_relay_manager_state();
+    if !state.public_relays_enabled {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    let mut uncached_pks = Vec::new();
+    for pk in authors {
+        let hex = pk.to_hex();
+        if let Some(cached_writes) = cached_author_write_relays(&hex) {
+            for u in cached_writes {
+                if !out.contains(&u) {
+                    out.push(u);
+                }
+            }
+        } else if !uncached_pks.contains(pk) {
+            uncached_pks.push(*pk);
+        }
+    }
+    if uncached_pks.is_empty() {
+        return out;
+    }
+
+    let (db_client, _) = shared_client_db_only().await;
+    let db_filter = Filter::new()
+        .kind(Kind::RelayList)
+        .authors(uncached_pks.clone())
+        .limit(uncached_pks.len() * 3);
+    let mut latest_by_author: BTreeMap<String, Event> = BTreeMap::new();
+    if let Ok(cached) = db_client.database().query(db_filter.clone()).await {
+        for ev in cached {
+            let pk_hex = ev.pubkey.to_hex();
+            let replace = latest_by_author
+                .get(&pk_hex)
+                .map(|cur| ev.created_at >= cur.created_at)
+                .unwrap_or(true);
+            if replace {
+                latest_by_author.insert(pk_hex, ev);
+            }
+        }
+    }
+
+    let still_missing: Vec<PublicKey> = uncached_pks
+        .into_iter()
+        .filter(|pk| !latest_by_author.contains_key(&pk.to_hex()))
+        .collect();
+
+    if !still_missing.is_empty() {
+        let indexer_urls = crate::api::relay_pool::resolve_profile_discovery_relays(seed_relays);
+        if let Ok(client) = crate::api::relay_pool::shared_client(&indexer_urls).await {
+            let net_filter = Filter::new()
+                .kind(Kind::RelayList)
+                .authors(still_missing.clone())
+                .limit(still_missing.len() * 3);
+            let fetched = fetch_events_quorum(
+                &client,
+                &indexer_urls,
+                net_filter,
+                QuorumFetchOpts {
+                    connect_timeout: Duration::from_millis(1_400),
+                    per_relay_timeout: Duration::from_millis(2_200),
+                    quorum_grace: Duration::from_millis(350),
+                    min_quorum_relays: 2,
+                    expected_coordinates: None,
+                    expected_authors_kind0: None,
+                },
+            )
+            .await;
+            for ev in fetched {
+                let pk_hex = ev.pubkey.to_hex();
+                let replace = latest_by_author
+                    .get(&pk_hex)
+                    .map(|cur| ev.created_at >= cur.created_at)
+                    .unwrap_or(true);
+                if replace {
+                    latest_by_author.insert(pk_hex, ev);
+                }
+            }
+        }
+    }
+
+    for (pk_hex, ev) in latest_by_author {
+        let raw = event_to_raw(&ev);
+        let entries = parse_nip65_tags(&raw.tags);
+        cache_author_outbox_relays(&pk_hex, entries.clone());
+        for entry in entries {
+            if entry.write
+                && !crate::api::relay_pool::is_local_or_private_relay_url(&entry.url)
+                && !crate::api::relay_pool::is_profile_directory_relay(&entry.url)
+                && !out.contains(&entry.url)
+            {
+                out.push(entry.url);
+            }
+        }
+    }
+    out
 }
 
 /// Fetches the signed-in user's NIP-65 (`kind 10002`) relay list and merges it
@@ -332,7 +479,7 @@ pub async fn get_relay_manager_snapshot(
         .map(|e| (e.url.clone(), (e.read, e.write)))
         .collect();
 
-    let effective_urls = if !configured_relays.is_empty() {
+    let mut effective_urls = if !configured_relays.is_empty() {
         let mut out = Vec::new();
         for raw in configured_relays {
             if let Some(norm) = normalize_relay_url(&raw) {
@@ -345,7 +492,15 @@ pub async fn get_relay_manager_snapshot(
     } else {
         state.configured_relays.clone()
     };
+    if state.public_relays_enabled && state.auto_discover_global_relays {
+        for disc in &state.discovered_global_relays {
+            if !effective_urls.contains(disc) {
+                effective_urls.push(disc.clone());
+            }
+        }
+    }
 
+    let now = crate::api::relay_pool::unix_now_secs();
     let mut rows = Vec::with_capacity(effective_urls.len());
     for url in effective_urls {
         let (read, write) = nip65_by_url.get(&url).copied().unwrap_or((true, true));
@@ -354,6 +509,8 @@ pub async fn get_relay_manager_snapshot(
                 "earthly".to_owned()
             } else if DEFAULT_PUBLIC_RELAYS.contains(&url.as_str()) {
                 "public_default".to_owned()
+            } else if state.discovered_global_relays.contains(&url) {
+                "nip66".to_owned()
             } else if nip65_by_url.contains_key(&url) {
                 "nip65".to_owned()
             } else if crate::api::relay_pool::is_profile_directory_relay(&url) {
@@ -363,7 +520,39 @@ pub async fn get_relay_manager_snapshot(
             }
         });
         let connected = connected_map.get(&url).copied().unwrap_or(false);
-        let quality = state.quality_cache.get(&url).cloned();
+        let quality = state.quality_cache.get(&url).cloned().or_else(|| {
+            let telem = state.telemetry.get(&url)?;
+            if telem.quarantined_until_secs > now {
+                Some(RelayQualityReportDto {
+                    url: url.clone(),
+                    reachable: false,
+                    rtt_ms: 0,
+                    status: "offline".to_owned(),
+                    quality_score: 0,
+                    auth_required: false,
+                    payment_required: false,
+                    nip11: None,
+                    error: Some("Temporarily quarantined after repeated timeouts".to_owned()),
+                    probed_at: now,
+                })
+            } else if let Some(rtt) = telem.ewma_rtt_ms {
+                let (status, quality_score) = compute_relay_quality(true, rtt, false, false, None);
+                Some(RelayQualityReportDto {
+                    url: url.clone(),
+                    reachable: true,
+                    rtt_ms: rtt,
+                    status,
+                    quality_score,
+                    auth_required: false,
+                    payment_required: false,
+                    nip11: None,
+                    error: None,
+                    probed_at: telem.last_ok_secs,
+                })
+            } else {
+                None
+            }
+        });
         rows.push(ManagedRelayStatusDto {
             url,
             read,
@@ -381,10 +570,16 @@ pub async fn get_relay_manager_snapshot(
             .iter()
             .map(|s| (*s).to_owned())
             .collect(),
-        profile_discovery_relays: vec![PROFILE_DISCOVERY_RELAY.to_owned()],
+        profile_discovery_relays: DEFAULT_INDEXER_RELAYS
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect(),
         active_user_pubkey: state.active_user_pubkey,
         configured_relays: rows,
         nip65_relays: state.nip65_entries,
+        auto_discover_global_relays: Some(state.auto_discover_global_relays),
+        max_relay_connections: Some(state.max_relay_connections as u32),
+        discovered_global_relays: Some(state.discovered_global_relays),
     })
 }
 
@@ -548,7 +743,9 @@ async fn probe_single_relay_quality(
         };
     };
 
-    // Run isolated WebSocket handshake RTT measurement and NIP-11 HTTP fetch concurrently.
+    // Run WebSocket OPEN + EOSE READ check on a single socket (Amethyst `RelayChecker`
+    // pattern) concurrently with NIP-11 HTTP fetch so auth-gated reads are detected
+    // without double-counting connection latency.
     let ws_fut = async {
         let client = Client::default();
         if let Err(err) = client.add_relay(&url).await {
@@ -557,8 +754,25 @@ async fn probe_single_relay_quality(
         let started = std::time::Instant::now();
         let outcome = match client.try_connect_relay(&url, Duration::from_secs(4)).await {
             Ok(()) => {
-                let elapsed = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
-                (true, elapsed, None)
+                let open_elapsed =
+                    started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+                let mut read_err: Option<String> = None;
+                if let Ok(parsed) = RelayUrl::parse(&url) {
+                    if let Ok(relay) = client.relay(&parsed).await {
+                        let read_probe = Filter::new().kind(Kind::TextNote).limit(1);
+                        if let Err(err) = relay
+                            .fetch_events(
+                                read_probe,
+                                Duration::from_millis(1_800),
+                                ReqExitPolicy::ExitOnEOSE,
+                            )
+                            .await
+                        {
+                            read_err = Some(err.to_string());
+                        }
+                    }
+                }
+                (true, open_elapsed, read_err)
             }
             Err(err) => (false, 0u32, Some(err.to_string())),
         };
@@ -975,92 +1189,248 @@ pub(crate) fn aggregate_nip66_candidates(
     candidates
 }
 
-/// Queries NIP-66 (`kind 30166`) relay discovery events from `nostr.watch`
-/// monitors (`wss://relay.nostr.watch`, `wss://history.nostr.watch`), parses
-/// clearnet public relay metadata, and optionally live-probes the top candidates
-/// for real-time WebSocket RTT & NIP-11 capabilities.
+/// Queries NIP-66 (`kind 30166`) global relay discovery events from active
+/// `nostr.watch` / `relaypag.es` / `monitorlizard` monitors (caching the merged
+/// ~400-relay global directory for 24 hours like Amethyst `Nip66Discovery`),
+/// scores multi-monitor consensus & open role fit, and optionally live-probes top candidates.
 pub async fn discover_public_relays_nip66(
     monitor_relays: Option<Vec<String>>,
     limit: u32,
     probe_candidates: bool,
 ) -> Result<Vec<Nip66RelayCandidateDto>, String> {
-    let clamped_limit = (limit as usize).clamp(1, 50);
-    let monitors: Vec<String> = match monitor_relays {
-        Some(list) if !list.is_empty() => list
-            .into_iter()
-            .filter_map(|u| normalize_relay_url(&u))
-            .collect(),
-        _ => crate::api::relay_pool::NIP66_MONITOR_RELAYS
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect(),
+    let clamped_limit = (limit as usize).clamp(1, 60);
+    let using_default_monitors = monitor_relays
+        .as_ref()
+        .map(|l| l.is_empty())
+        .unwrap_or(true);
+
+    let mut candidates = if using_default_monitors {
+        cached_nip66_candidates(NIP66_DISCOVERY_CACHE_TTL_SECS)
+            .map(|mut all| {
+                all.truncate(clamped_limit);
+                all
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
     };
-    if monitors.is_empty() {
-        return Err("No valid NIP-66 monitor relay URLs provided".to_owned());
-    }
 
-    // Use a dedicated ephemeral client so NIP-66 monitor relays never pollute the main pool.
-    let client = Client::default();
-    let mut added = 0usize;
-    for url in &monitors {
-        if client.add_relay(url).await.is_ok() {
-            added += 1;
-        }
-    }
-    if added == 0 {
-        return Err("Failed to register any NIP-66 monitor relay".to_owned());
-    }
-    client.connect().await;
-
-    let filter = Filter::new()
-        .kind(Kind::Custom(NIP66_RELAY_DISCOVERY_KIND))
-        .limit(250);
-    let events_res = client
-        .fetch_events_from(&monitors, filter, Duration::from_secs(8))
-        .await;
-    client.disconnect().await;
-
-    let events = events_res.map_err(|e| format!("NIP-66 discovery query failed: {e}"))?;
-    let raw_events: Vec<RawNostrEvent> = events.iter().map(event_to_raw).collect();
-    let mut candidates = aggregate_nip66_candidates(&raw_events, clamped_limit);
-
-    if probe_candidates && !candidates.is_empty() {
-        let probe_count = candidates.len().min(12);
-        let probe_urls: Vec<String> = candidates[..probe_count]
-            .iter()
-            .map(|c| c.url.clone())
-            .collect();
-        if let Ok(reports) = probe_relays_quality(probe_urls).await {
-            let by_url: HashMap<String, RelayQualityReportDto> = reports
+    if candidates.is_empty() {
+        let monitors: Vec<String> = match monitor_relays {
+            Some(list) if !list.is_empty() => list
                 .into_iter()
-                .map(|r| (r.url.clone(), r))
-                .collect();
-            for candidate in &mut candidates {
-                if let Some(report) = by_url.get(&candidate.url).cloned() {
-                    candidate.auth_required |= report.auth_required;
-                    candidate.payment_required |= report.payment_required;
-                    if let Some(ref nip11) = report.nip11 {
-                        if candidate.software.is_none() {
-                            candidate.software = nip11.software.clone();
-                        }
-                        let mut merged_nips: BTreeSet<u32> =
-                            candidate.supported_nips.iter().copied().collect();
-                        merged_nips.extend(nip11.supported_nips.iter().copied());
-                        candidate.supported_nips = merged_nips.into_iter().collect();
-                        candidate.writes_restricted |= nip11.restricted_writes;
+                .filter_map(|u| normalize_relay_url(&u))
+                .collect(),
+            _ => crate::api::relay_pool::NIP66_MONITOR_RELAYS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+        };
+        if monitors.is_empty() {
+            return Err("No valid NIP-66 monitor relay URLs provided".to_owned());
+        }
+
+        // Dedicated ephemeral client so NIP-66 monitor relays never pollute the main pool.
+        let client = Client::default();
+        let mut added_urls = Vec::new();
+        for url in &monitors {
+            if client.add_relay(url).await.is_ok() {
+                added_urls.push(url.clone());
+            }
+        }
+        if added_urls.is_empty() {
+            return Err("Failed to register any NIP-66 monitor relay".to_owned());
+        }
+        client.connect().await;
+
+        let now = crate::api::relay_pool::unix_now_secs();
+        let since_24h = Timestamp::from(now.saturating_sub(86_400));
+        let filter = Filter::new()
+            .kind(Kind::Custom(NIP66_RELAY_DISCOVERY_KIND))
+            .since(since_24h)
+            .limit(1_200);
+
+        // Fetch concurrently across monitor relays with fast quorum completion so
+        // one offline monitor never stalls global relay discovery.
+        let mut join_set = tokio::task::JoinSet::new();
+        for mon_url in &added_urls {
+            let client_c = client.clone();
+            let filter_c = filter.clone();
+            let u = mon_url.clone();
+            join_set.spawn(async move {
+                let Ok(parsed) = RelayUrl::parse(&u) else {
+                    return Vec::new();
+                };
+                let Ok(relay) = client_c.relay(&parsed).await else {
+                    return Vec::new();
+                };
+                if !wait_until_connected_or_failed(&relay, Duration::from_millis(2_500)).await {
+                    return Vec::new();
+                }
+                relay
+                    .fetch_events(filter_c, Duration::from_secs(7), ReqExitPolicy::ExitOnEOSE)
+                    .await
+                    .map(|evs| evs.into_iter().collect::<Vec<_>>())
+                    .unwrap_or_default()
+            });
+        }
+
+        let mut raw_events = Vec::new();
+        let mut seen_ids = HashSet::new();
+        let mut monitors_ok = 0usize;
+        let mut grace: Option<tokio::time::Instant> = None;
+        loop {
+            let next_res = if let Some(deadline) = grace {
+                match tokio::time::timeout_at(deadline, join_set.join_next()).await {
+                    Ok(item) => item,
+                    Err(_) => {
+                        join_set.abort_all();
+                        break;
                     }
-                    candidate.live_probe = Some(report);
+                }
+            } else {
+                join_set.join_next().await
+            };
+            let Some(joined) = next_res else {
+                break;
+            };
+            if let Ok(evs) = joined {
+                if !evs.is_empty() {
+                    monitors_ok += 1;
+                }
+                for ev in evs {
+                    if seen_ids.insert(ev.id) {
+                        raw_events.push(event_to_raw(&ev));
+                    }
+                }
+                if monitors_ok >= 2 && grace.is_none() {
+                    grace = Some(tokio::time::Instant::now() + Duration::from_millis(1_200));
                 }
             }
-            candidates.sort_by(|a, b| {
-                nip66_candidate_rank_key(a)
-                    .cmp(&nip66_candidate_rank_key(b))
-                    .then_with(|| a.url.cmp(&b.url))
-            });
+        }
+        client.disconnect().await;
+
+        let full_ranked = aggregate_nip66_candidates(&raw_events, 60);
+        if using_default_monitors && !full_ranked.is_empty() {
+            cache_nip66_candidates(full_ranked.clone());
+        }
+        candidates = full_ranked;
+        candidates.truncate(clamped_limit);
+    }
+
+    if probe_candidates && !candidates.is_empty() {
+        let probe_count = candidates.len().min(16);
+        let probe_urls: Vec<String> = candidates[..probe_count]
+            .iter()
+            .filter(|c| c.live_probe.is_none())
+            .map(|c| c.url.clone())
+            .collect();
+        if !probe_urls.is_empty() {
+            if let Ok(reports) = probe_relays_quality(probe_urls).await {
+                let by_url: HashMap<String, RelayQualityReportDto> = reports
+                    .into_iter()
+                    .map(|r| (r.url.clone(), r))
+                    .collect();
+                for candidate in &mut candidates {
+                    if let Some(report) = by_url.get(&candidate.url).cloned() {
+                        candidate.auth_required |= report.auth_required;
+                        candidate.payment_required |= report.payment_required;
+                        if let Some(ref nip11) = report.nip11 {
+                            if candidate.software.is_none() {
+                                candidate.software = nip11.software.clone();
+                            }
+                            let mut merged_nips: BTreeSet<u32> =
+                                candidate.supported_nips.iter().copied().collect();
+                            merged_nips.extend(nip11.supported_nips.iter().copied());
+                            candidate.supported_nips = merged_nips.into_iter().collect();
+                            candidate.writes_restricted |= nip11.restricted_writes;
+                        }
+                        candidate.live_probe = Some(report);
+                    }
+                }
+                candidates.sort_by(|a, b| {
+                    nip66_candidate_rank_key(a)
+                        .cmp(&nip66_candidate_rank_key(b))
+                        .then_with(|| a.url.cmp(&b.url))
+                });
+            }
         }
     }
 
     Ok(candidates)
+}
+
+/// Automatically discovers, live-verifies (`OPEN` + `READ` `EOSE` + `NIP-11`),
+/// and connects healthy, open, free NIP-66 global relays into the active shared
+/// relay pool up to `target_total_relays` (defaulting to `max_relay_connections`).
+///
+/// Returns the list of newly added global relay URLs.
+pub async fn auto_expand_global_relays_nip66(
+    target_total_relays: Option<u32>,
+) -> Result<Vec<String>, String> {
+    let state = crate::api::relay_pool::snapshot_relay_manager_state();
+    if !state.public_relays_enabled {
+        return Ok(Vec::new());
+    }
+    let desired_total = target_total_relays
+        .map(|n| (n as usize).clamp(8, 48))
+        .unwrap_or(state.max_relay_connections);
+    let current_total = state.configured_relays.len() + state.discovered_global_relays.len();
+    if current_total >= desired_total {
+        return Ok(Vec::new());
+    }
+    let needed = desired_total.saturating_sub(current_total);
+
+    let candidates = discover_public_relays_nip66(None, 36, false).await?;
+    let mut shortlist = Vec::new();
+    for c in candidates {
+        if c.auth_required || c.payment_required || c.writes_restricted {
+            continue;
+        }
+        if crate::api::relay_pool::is_profile_directory_relay(&c.url) {
+            continue;
+        }
+        if state.configured_relays.contains(&c.url)
+            || state.discovered_global_relays.contains(&c.url)
+        {
+            continue;
+        }
+        shortlist.push(c.url);
+        if shortlist.len() >= (needed * 2).clamp(6, 24) {
+            break;
+        }
+    }
+    if shortlist.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let reports = probe_relays_quality(shortlist).await?;
+    let mut verified: Vec<(u8, u32, String)> = reports
+        .into_iter()
+        .filter(|r| {
+            r.reachable
+                && r.status == "healthy"
+                && !r.auth_required
+                && !r.payment_required
+                && !r.nip11.as_ref().is_some_and(|n| n.restricted_writes)
+        })
+        .map(|r| (r.quality_score, r.rtt_ms, r.url))
+        .collect();
+    verified.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let selected: Vec<String> = verified
+        .into_iter()
+        .take(needed)
+        .map(|(_, _, url)| url)
+        .collect();
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let added = merge_discovered_global_relays(&selected);
+    if !added.is_empty() {
+        let _ = crate::api::relay_pool::shared_client(&added).await;
+    }
+    Ok(added)
 }
 
 /// Encodes a 64-char hex pubkey (or normalizes an existing `npub1...`) to canonical `npub1...`.
@@ -1313,11 +1683,23 @@ pub async fn fetch_shoutbox_posts(
         .kind(Kind::TextNote)
         .hashtag("earthlycity")
         .limit((limit as usize).clamp(1, 150));
-    let events_res = client
-        .fetch_events_from(&urls, filter, Duration::from_secs(8))
-        .await;
-
-    let events = events_res.map_err(|e| format!("failed to fetch shoutbox posts: {e}"))?;
+    let mut events = fetch_events_quorum(
+        &client,
+        &urls,
+        filter.clone(),
+        QuorumFetchOpts {
+            connect_timeout: Duration::from_millis(2_200),
+            per_relay_timeout: Duration::from_secs(6),
+            quorum_grace: Duration::from_millis(900),
+            min_quorum_relays: 2,
+            expected_coordinates: None,
+            expected_authors_kind0: None,
+        },
+    )
+    .await;
+    if let Ok(cached) = client.database().query(filter).await {
+        events.extend(cached.into_iter());
+    }
     let dev_hex = PublicKey::parse(EARTHLY_CITY_DEVELOPER_NPUB)
         .map(|pk| pk.to_hex())
         .ok();

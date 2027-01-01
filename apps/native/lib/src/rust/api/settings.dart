@@ -39,6 +39,18 @@ Future<AppSettingsDto> setPublicRelaysEnabled({
   enabled: enabled,
 );
 
+/// Persists NIP-66 global relay auto-discovery and maximum connection pool size
+/// (`8..=48`) in SQLite and updates the live Relay Manager immediately.
+Future<AppSettingsDto> setRelayPoolPreferences({
+  required String databasePath,
+  required bool autoDiscoverGlobalRelays,
+  required int maxRelayConnections,
+}) => EarthlyRustLib.instance.api.crateApiSettingsSetRelayPoolPreferences(
+  databasePath: databasePath,
+  autoDiscoverGlobalRelays: autoDiscoverGlobalRelays,
+  maxRelayConnections: maxRelayConnections,
+);
+
 /// Returns the canonical production default relay list (`relay.earthly.city` + public relays).
 Future<List<String>> defaultPublicRelayUrls() =>
     EarthlyRustLib.instance.api.crateApiSettingsDefaultPublicRelayUrls();
@@ -79,6 +91,8 @@ class AppSettingsDto {
   final bool agentAutoPayCashu;
   final int agentCashuMaxSats;
   final bool? publicRelaysEnabled;
+  final bool? autoDiscoverGlobalRelays;
+  final int? maxRelayConnections;
 
   const AppSettingsDto({
     required this.relayUrls,
@@ -116,6 +130,8 @@ class AppSettingsDto {
     required this.agentAutoPayCashu,
     required this.agentCashuMaxSats,
     this.publicRelaysEnabled,
+    this.autoDiscoverGlobalRelays,
+    this.maxRelayConnections,
   });
 
   @override
@@ -154,7 +170,9 @@ class AppSettingsDto {
       agentProviderType.hashCode ^
       agentAutoPayCashu.hashCode ^
       agentCashuMaxSats.hashCode ^
-      publicRelaysEnabled.hashCode;
+      publicRelaysEnabled.hashCode ^
+      autoDiscoverGlobalRelays.hashCode ^
+      maxRelayConnections.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -195,7 +213,9 @@ class AppSettingsDto {
           agentProviderType == other.agentProviderType &&
           agentAutoPayCashu == other.agentAutoPayCashu &&
           agentCashuMaxSats == other.agentCashuMaxSats &&
-          publicRelaysEnabled == other.publicRelaysEnabled;
+          publicRelaysEnabled == other.publicRelaysEnabled &&
+          autoDiscoverGlobalRelays == other.autoDiscoverGlobalRelays &&
+          maxRelayConnections == other.maxRelayConnections;
 }
 
 class MountedAtlasWorkspaceDto {

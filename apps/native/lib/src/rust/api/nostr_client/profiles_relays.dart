@@ -7,7 +7,7 @@ import '../../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `aggregate_nip66_candidates`, `compute_relay_quality`, `fetch_nip11_info`, `is_clearnet_public_wss_url`, `nip66_candidate_rank_key`, `parse_nip11_json`, `parse_nip65_tags`, `parse_nip66_event`, `parse_nip66_rtt_ms`, `probe_single_relay_quality`, `resolve_lud16_to_lnurlp_url`, `shoutbox_filter_tag`, `ws_url_to_nip11_http_url`
+// These functions are ignored because they are not marked as `pub`: `aggregate_nip66_candidates`, `compute_relay_quality`, `fetch_nip11_info`, `is_clearnet_public_wss_url`, `nip66_candidate_rank_key`, `parse_nip11_json`, `parse_nip65_tags`, `parse_nip66_event`, `parse_nip66_rtt_ms`, `probe_single_relay_quality`, `resolve_authors_outbox_write_relays`, `resolve_lud16_to_lnurlp_url`, `shoutbox_filter_tag`, `ws_url_to_nip11_http_url`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ParsedNip66Observation`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -74,10 +74,10 @@ Future<List<RelayHealthDto>> probeRelaysHealth({
 }) => EarthlyRustLib.instance.api
     .crateApiNostrClientProfilesRelaysProbeRelaysHealth(relayUrls: relayUrls);
 
-/// Queries NIP-66 (`kind 30166`) relay discovery events from `nostr.watch`
-/// monitors (`wss://relay.nostr.watch`, `wss://history.nostr.watch`), parses
-/// clearnet public relay metadata, and optionally live-probes the top candidates
-/// for real-time WebSocket RTT & NIP-11 capabilities.
+/// Queries NIP-66 (`kind 30166`) global relay discovery events from active
+/// `nostr.watch` / `relaypag.es` / `monitorlizard` monitors (caching the merged
+/// ~400-relay global directory for 24 hours like Amethyst `Nip66Discovery`),
+/// scores multi-monitor consensus & open role fit, and optionally live-probes top candidates.
 Future<List<Nip66RelayCandidateDto>> discoverPublicRelaysNip66({
   List<String>? monitorRelays,
   required int limit,
@@ -88,6 +88,17 @@ Future<List<Nip66RelayCandidateDto>> discoverPublicRelaysNip66({
       limit: limit,
       probeCandidates: probeCandidates,
     );
+
+/// Automatically discovers, live-verifies (`OPEN` + `READ` `EOSE` + `NIP-11`),
+/// and connects healthy, open, free NIP-66 global relays into the active shared
+/// relay pool up to `target_total_relays` (defaulting to `max_relay_connections`).
+///
+/// Returns the list of newly added global relay URLs.
+Future<List<String>> autoExpandGlobalRelaysNip66({int? targetTotalRelays}) =>
+    EarthlyRustLib.instance.api
+        .crateApiNostrClientProfilesRelaysAutoExpandGlobalRelaysNip66(
+          targetTotalRelays: targetTotalRelays,
+        );
 
 /// Encodes a 64-char hex pubkey (or normalizes an existing `npub1...`) to canonical `npub1...`.
 Future<String> pubkeyToNpub({required String pubkeyOrNpub}) => EarthlyRustLib
@@ -365,6 +376,9 @@ class RelayManagerSnapshotDto {
   final String? activeUserPubkey;
   final List<ManagedRelayStatusDto> configuredRelays;
   final List<RelayListEntryDto> nip65Relays;
+  final bool? autoDiscoverGlobalRelays;
+  final int? maxRelayConnections;
+  final List<String>? discoveredGlobalRelays;
 
   const RelayManagerSnapshotDto({
     required this.publicRelaysEnabled,
@@ -374,6 +388,9 @@ class RelayManagerSnapshotDto {
     this.activeUserPubkey,
     required this.configuredRelays,
     required this.nip65Relays,
+    this.autoDiscoverGlobalRelays,
+    this.maxRelayConnections,
+    this.discoveredGlobalRelays,
   });
 
   @override
@@ -384,7 +401,10 @@ class RelayManagerSnapshotDto {
       profileDiscoveryRelays.hashCode ^
       activeUserPubkey.hashCode ^
       configuredRelays.hashCode ^
-      nip65Relays.hashCode;
+      nip65Relays.hashCode ^
+      autoDiscoverGlobalRelays.hashCode ^
+      maxRelayConnections.hashCode ^
+      discoveredGlobalRelays.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -397,7 +417,10 @@ class RelayManagerSnapshotDto {
           profileDiscoveryRelays == other.profileDiscoveryRelays &&
           activeUserPubkey == other.activeUserPubkey &&
           configuredRelays == other.configuredRelays &&
-          nip65Relays == other.nip65Relays;
+          nip65Relays == other.nip65Relays &&
+          autoDiscoverGlobalRelays == other.autoDiscoverGlobalRelays &&
+          maxRelayConnections == other.maxRelayConnections &&
+          discoveredGlobalRelays == other.discoveredGlobalRelays;
 }
 
 /// Parsed NIP-11 relay information document (`Accept: application/nostr+json`).

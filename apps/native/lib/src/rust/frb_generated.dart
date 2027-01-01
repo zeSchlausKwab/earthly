@@ -95,7 +95,7 @@ class EarthlyRustLib
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1132062954;
+  int get rustContentHash => 1787434527;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -151,6 +151,11 @@ abstract class EarthlyRustLibApi extends BaseApi {
   });
 
   Future<bool> crateApiSpikeApproveNearbyClaim({required String claimId});
+
+  Future<List<String>>
+  crateApiNostrClientProfilesRelaysAutoExpandGlobalRelaysNip66({
+    int? targetTotalRelays,
+  });
 
   Future<Nip46ConnectionDto> crateApiNip46AwaitNostrconnectSession({
     required String connectUri,
@@ -664,6 +669,11 @@ abstract class EarthlyRustLibApi extends BaseApi {
     required String databasePath,
   });
 
+  Future<EarthlyCatalogSnapshot>
+  crateApiNostrClientCatalogLoadCachedEarthlyCatalog({
+    required int limitPerKind,
+  });
+
   Future<CashuWalletStateDto> crateApiWalletLoadCashuWalletState({
     required String databasePath,
     required String pubkeyHex,
@@ -1003,8 +1013,6 @@ abstract class EarthlyRustLibApi extends BaseApi {
     required String reason,
   });
 
-  Future<RelayManagerState> crateApiRelayPoolRelayManagerStateDefault();
-
   Future<RelayNip11InfoDto>
   crateApiNostrClientProfilesRelaysRelayNip11InfoDtoDefault();
 
@@ -1224,6 +1232,12 @@ abstract class EarthlyRustLibApi extends BaseApi {
   Future<AppSettingsDto> crateApiSettingsSetPublicRelaysEnabled({
     required String databasePath,
     required bool enabled,
+  });
+
+  Future<AppSettingsDto> crateApiSettingsSetRelayPoolPreferences({
+    required String databasePath,
+    required bool autoDiscoverGlobalRelays,
+    required int maxRelayConnections,
   });
 
   Future<void> crateApiSettingsSetSettingsMasterKey({
@@ -1666,6 +1680,42 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       );
 
   @override
+  Future<List<String>>
+  crateApiNostrClientProfilesRelaysAutoExpandGlobalRelaysNip66({
+    int? targetTotalRelays,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_opt_box_autoadd_u_32(targetTotalRelays, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta:
+            kCrateApiNostrClientProfilesRelaysAutoExpandGlobalRelaysNip66ConstMeta,
+        argValues: [targetTotalRelays],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiNostrClientProfilesRelaysAutoExpandGlobalRelaysNip66ConstMeta =>
+      const TaskConstMeta(
+        debugName: "auto_expand_global_relays_nip66",
+        argNames: ["targetTotalRelays"],
+      );
+
+  @override
   Future<Nip46ConnectionDto> crateApiNip46AwaitNostrconnectSession({
     required String connectUri,
     required String clientNsec,
@@ -1681,7 +1731,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 8,
             port: port_,
           );
         },
@@ -1732,7 +1782,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 9,
             port: port_,
           );
         },
@@ -1793,7 +1843,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 10,
             port: port_,
           );
         },
@@ -1842,7 +1892,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 11,
             port: port_,
           );
         },
@@ -1895,7 +1945,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 12,
             port: port_,
           );
         },
@@ -1925,7 +1975,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 13,
             port: port_,
           );
         },
@@ -1956,7 +2006,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 14,
             port: port_,
           );
         },
@@ -1988,7 +2038,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 15,
             port: port_,
           );
         },
@@ -2029,7 +2079,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 16,
             port: port_,
           );
         },
@@ -2090,7 +2140,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 17,
             port: port_,
           );
         },
@@ -2149,7 +2199,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 18,
             port: port_,
           );
         },
@@ -2189,7 +2239,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 19,
             port: port_,
           );
         },
@@ -2222,7 +2272,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 20,
             port: port_,
           );
         },
@@ -2255,7 +2305,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 21,
             port: port_,
           );
         },
@@ -2288,7 +2338,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 22,
             port: port_,
           );
         },
@@ -2321,7 +2371,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 23,
             port: port_,
           );
         },
@@ -2355,7 +2405,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -2386,7 +2436,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -2416,7 +2466,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -2447,7 +2497,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -2481,7 +2531,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -2516,7 +2566,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -2553,7 +2603,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 30,
             port: port_,
           );
         },
@@ -2588,7 +2638,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 31,
             port: port_,
           );
         },
@@ -2620,7 +2670,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -2658,7 +2708,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -2713,7 +2763,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -2768,7 +2818,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 35,
             port: port_,
           );
         },
@@ -2798,7 +2848,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 36,
             port: port_,
           );
         },
@@ -2840,7 +2890,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 37,
             port: port_,
           );
         },
@@ -2876,7 +2926,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 38,
             port: port_,
           );
         },
@@ -2911,7 +2961,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 39,
             port: port_,
           );
         },
@@ -2953,7 +3003,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 40,
             port: port_,
           );
         },
@@ -3000,7 +3050,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 41,
             port: port_,
           );
         },
@@ -3035,7 +3085,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 41,
+            funcId: 42,
             port: port_,
           );
         },
@@ -3075,7 +3125,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 43,
             port: port_,
           );
         },
@@ -3116,7 +3166,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 43,
+            funcId: 44,
             port: port_,
           );
         },
@@ -3161,7 +3211,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 44,
+            funcId: 45,
             port: port_,
           );
         },
@@ -3210,7 +3260,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 45,
+            funcId: 46,
             port: port_,
           );
         },
@@ -3243,7 +3293,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 46,
+            funcId: 47,
             port: port_,
           );
         },
@@ -3275,7 +3325,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 47,
+            funcId: 48,
             port: port_,
           );
         },
@@ -3311,7 +3361,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 48,
+            funcId: 49,
             port: port_,
           );
         },
@@ -3347,7 +3397,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 49,
+            funcId: 50,
             port: port_,
           );
         },
@@ -3382,7 +3432,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 51,
             port: port_,
           );
         },
@@ -3415,7 +3465,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 52,
             port: port_,
           );
         },
@@ -3451,7 +3501,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 53,
             port: port_,
           );
         },
@@ -3484,7 +3534,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 53,
+            funcId: 54,
             port: port_,
           );
         },
@@ -3522,7 +3572,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 54,
+            funcId: 55,
             port: port_,
           );
         },
@@ -3560,7 +3610,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 56,
             port: port_,
           );
         },
@@ -3595,7 +3645,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 57,
             port: port_,
           );
         },
@@ -3626,7 +3676,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 57,
+            funcId: 58,
             port: port_,
           );
         },
@@ -3656,7 +3706,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 58,
+            funcId: 59,
             port: port_,
           );
         },
@@ -3691,7 +3741,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 59,
+            funcId: 60,
             port: port_,
           );
         },
@@ -3727,7 +3777,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 60,
+            funcId: 61,
             port: port_,
           );
         },
@@ -3762,7 +3812,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 61,
+            funcId: 62,
             port: port_,
           );
         },
@@ -3797,7 +3847,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 62,
+            funcId: 63,
             port: port_,
           );
         },
@@ -3830,7 +3880,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 63,
+            funcId: 64,
             port: port_,
           );
         },
@@ -3865,7 +3915,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 64,
+            funcId: 65,
             port: port_,
           );
         },
@@ -3899,7 +3949,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 65,
+            funcId: 66,
             port: port_,
           );
         },
@@ -3933,7 +3983,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 66,
+            funcId: 67,
             port: port_,
           );
         },
@@ -3970,7 +4020,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 67,
+            funcId: 68,
             port: port_,
           );
         },
@@ -4006,7 +4056,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 68,
+            funcId: 69,
             port: port_,
           );
         },
@@ -4040,7 +4090,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 69,
+            funcId: 70,
             port: port_,
           );
         },
@@ -4075,7 +4125,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 70,
+            funcId: 71,
             port: port_,
           );
         },
@@ -4110,7 +4160,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 71,
+            funcId: 72,
             port: port_,
           );
         },
@@ -4142,7 +4192,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 72,
+            funcId: 73,
             port: port_,
           );
         },
@@ -4175,7 +4225,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 73,
+            funcId: 74,
             port: port_,
           );
         },
@@ -4208,7 +4258,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 74,
+            funcId: 75,
             port: port_,
           );
         },
@@ -4243,7 +4293,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 75,
+            funcId: 76,
             port: port_,
           );
         },
@@ -4277,7 +4327,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 76,
+            funcId: 77,
             port: port_,
           );
         },
@@ -4312,7 +4362,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 77,
+            funcId: 78,
             port: port_,
           );
         },
@@ -4357,7 +4407,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 78,
+            funcId: 79,
             port: port_,
           );
         },
@@ -4400,7 +4450,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 79,
+            funcId: 80,
             port: port_,
           );
         },
@@ -4434,7 +4484,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 80,
+            funcId: 81,
             port: port_,
           );
         },
@@ -4469,7 +4519,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 81,
+            funcId: 82,
             port: port_,
           );
         },
@@ -4504,7 +4554,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 82,
+            funcId: 83,
             port: port_,
           );
         },
@@ -4539,7 +4589,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 83,
+            funcId: 84,
             port: port_,
           );
         },
@@ -4580,7 +4630,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 84,
+            funcId: 85,
             port: port_,
           );
         },
@@ -4619,7 +4669,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 85,
+            funcId: 86,
             port: port_,
           );
         },
@@ -4655,7 +4705,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 86,
+            funcId: 87,
             port: port_,
           );
         },
@@ -4692,7 +4742,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 87,
+            funcId: 88,
             port: port_,
           );
         },
@@ -4725,7 +4775,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 88,
+            funcId: 89,
             port: port_,
           );
         },
@@ -4755,7 +4805,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 89,
+            funcId: 90,
             port: port_,
           );
         },
@@ -4786,7 +4836,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 90,
+            funcId: 91,
             port: port_,
           );
         },
@@ -4821,7 +4871,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 91,
+            funcId: 92,
             port: port_,
           );
         },
@@ -4856,7 +4906,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 92,
+            funcId: 93,
             port: port_,
           );
         },
@@ -4891,7 +4941,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 93,
+            funcId: 94,
             port: port_,
           );
         },
@@ -4926,7 +4976,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 94,
+            funcId: 95,
             port: port_,
           );
         },
@@ -4956,7 +5006,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 95,
+            funcId: 96,
             port: port_,
           );
         },
@@ -4994,7 +5044,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 96,
+            funcId: 97,
             port: port_,
           );
         },
@@ -5035,7 +5085,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 97,
+            funcId: 98,
             port: port_,
           );
         },
@@ -5068,7 +5118,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 98,
+            funcId: 99,
             port: port_,
           );
         },
@@ -5101,7 +5151,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 99,
+            funcId: 100,
             port: port_,
           );
         },
@@ -5138,7 +5188,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 100,
+            funcId: 101,
             port: port_,
           );
         },
@@ -5171,7 +5221,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 101,
+            funcId: 102,
             port: port_,
           );
         },
@@ -5204,7 +5254,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 102,
+            funcId: 103,
             port: port_,
           );
         },
@@ -5237,7 +5287,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 103,
+            funcId: 104,
             port: port_,
           );
         },
@@ -5259,6 +5309,41 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       );
 
   @override
+  Future<EarthlyCatalogSnapshot>
+  crateApiNostrClientCatalogLoadCachedEarthlyCatalog({
+    required int limitPerKind,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(limitPerKind, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 105,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_earthly_catalog_snapshot,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiNostrClientCatalogLoadCachedEarthlyCatalogConstMeta,
+        argValues: [limitPerKind],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiNostrClientCatalogLoadCachedEarthlyCatalogConstMeta =>
+      const TaskConstMeta(
+        debugName: "load_cached_earthly_catalog",
+        argNames: ["limitPerKind"],
+      );
+
+  @override
   Future<CashuWalletStateDto> crateApiWalletLoadCashuWalletState({
     required String databasePath,
     required String pubkeyHex,
@@ -5274,7 +5359,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 104,
+            funcId: 106,
             port: port_,
           );
         },
@@ -5309,7 +5394,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 105,
+            funcId: 107,
             port: port_,
           );
         },
@@ -5344,7 +5429,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 106,
+            funcId: 108,
             port: port_,
           );
         },
@@ -5374,7 +5459,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 107,
+            funcId: 109,
             port: port_,
           );
         },
@@ -5404,7 +5489,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 108,
+            funcId: 110,
             port: port_,
           );
         },
@@ -5436,7 +5521,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 109,
+            funcId: 111,
             port: port_,
           );
         },
@@ -5472,7 +5557,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 110,
+            funcId: 112,
             port: port_,
           );
         },
@@ -5516,7 +5601,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 111,
+            funcId: 113,
             port: port_,
           );
         },
@@ -5554,7 +5639,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 112,
+            funcId: 114,
             port: port_,
           );
         },
@@ -5586,7 +5671,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 113,
+            funcId: 115,
             port: port_,
           );
         },
@@ -5617,7 +5702,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 114,
+            funcId: 116,
             port: port_,
           );
         },
@@ -5655,7 +5740,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 115,
+            funcId: 117,
             port: port_,
           );
         },
@@ -5696,7 +5781,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 116,
+            funcId: 118,
             port: port_,
           );
         },
@@ -5738,7 +5823,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 117,
+            funcId: 119,
             port: port_,
           );
         },
@@ -5800,7 +5885,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 118,
+            funcId: 120,
             port: port_,
           );
         },
@@ -5859,7 +5944,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 119,
+            funcId: 121,
             port: port_,
           );
         },
@@ -5921,7 +6006,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 120,
+            funcId: 122,
             port: port_,
           );
         },
@@ -5989,7 +6074,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 121,
+            funcId: 123,
             port: port_,
           );
         },
@@ -6042,7 +6127,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 122,
+            funcId: 124,
             port: port_,
           );
         },
@@ -6094,7 +6179,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 123,
+            funcId: 125,
             port: port_,
           );
         },
@@ -6159,7 +6244,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 124,
+            funcId: 126,
             port: port_,
           );
         },
@@ -6224,7 +6309,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 125,
+            funcId: 127,
             port: port_,
           );
         },
@@ -6279,7 +6364,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 126,
+            funcId: 128,
             port: port_,
           );
         },
@@ -6331,7 +6416,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 127,
+            funcId: 129,
             port: port_,
           );
         },
@@ -6398,7 +6483,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 128,
+            funcId: 130,
             port: port_,
           );
         },
@@ -6459,7 +6544,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 129,
+            funcId: 131,
             port: port_,
           );
         },
@@ -6519,7 +6604,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 130,
+            funcId: 132,
             port: port_,
           );
         },
@@ -6570,7 +6655,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 131,
+            funcId: 133,
             port: port_,
           );
         },
@@ -6609,7 +6694,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 132,
+            funcId: 134,
             port: port_,
           );
         },
@@ -6666,7 +6751,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 133,
+            funcId: 135,
             port: port_,
           );
         },
@@ -6745,7 +6830,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 134,
+            funcId: 136,
             port: port_,
           );
         },
@@ -6813,7 +6898,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 135,
+            funcId: 137,
             port: port_,
           );
         },
@@ -6879,7 +6964,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 136,
+            funcId: 138,
             port: port_,
           );
         },
@@ -6933,7 +7018,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 137,
+            funcId: 139,
             port: port_,
           );
         },
@@ -6968,7 +7053,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 138,
+            funcId: 140,
             port: port_,
           );
         },
@@ -7003,7 +7088,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 139,
+            funcId: 141,
             port: port_,
           );
         },
@@ -7043,7 +7128,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 140,
+            funcId: 142,
             port: port_,
           );
         },
@@ -7087,7 +7172,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 141,
+            funcId: 143,
             port: port_,
           );
         },
@@ -7129,7 +7214,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 142,
+            funcId: 144,
             port: port_,
           );
         },
@@ -7172,7 +7257,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 143,
+            funcId: 145,
             port: port_,
           );
         },
@@ -7208,7 +7293,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 144,
+            funcId: 146,
             port: port_,
           );
         },
@@ -7249,7 +7334,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 145,
+            funcId: 147,
             port: port_,
           );
         },
@@ -7282,7 +7367,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 146,
+            funcId: 148,
             port: port_,
           );
         },
@@ -7320,7 +7405,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 147,
+            funcId: 149,
             port: port_,
           );
         },
@@ -7356,7 +7441,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 148,
+            funcId: 150,
             port: port_,
           );
         },
@@ -7378,36 +7463,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       );
 
   @override
-  Future<RelayManagerState> crateApiRelayPoolRelayManagerStateDefault() {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 149,
-            port: port_,
-          );
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_relay_manager_state,
-          decodeErrorData: null,
-        ),
-        constMeta: kCrateApiRelayPoolRelayManagerStateDefaultConstMeta,
-        argValues: [],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiRelayPoolRelayManagerStateDefaultConstMeta =>
-      const TaskConstMeta(
-        debugName: "relay_manager_state_default",
-        argNames: [],
-      );
-
-  @override
   Future<RelayNip11InfoDto>
   crateApiNostrClientProfilesRelaysRelayNip11InfoDtoDefault() {
     return handler.executeNormal(
@@ -7417,7 +7472,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 150,
+            funcId: 151,
             port: port_,
           );
         },
@@ -7458,7 +7513,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 151,
+            funcId: 152,
             port: port_,
           );
         },
@@ -7501,7 +7556,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 152,
+            funcId: 153,
             port: port_,
           );
         },
@@ -7552,7 +7607,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 153,
+            funcId: 154,
             port: port_,
           );
         },
@@ -7593,7 +7648,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 154,
+            funcId: 155,
             port: port_,
           );
         },
@@ -7640,7 +7695,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 155,
+            funcId: 156,
             port: port_,
           );
         },
@@ -7683,7 +7738,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 156,
+            funcId: 157,
             port: port_,
           );
         },
@@ -7718,7 +7773,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 157,
+            funcId: 158,
             port: port_,
           );
         },
@@ -7768,7 +7823,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 158,
+            funcId: 159,
             port: port_,
           );
         },
@@ -7824,7 +7879,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 159,
+            funcId: 160,
             port: port_,
           );
         },
@@ -7859,7 +7914,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 160,
+            funcId: 161,
             port: port_,
           );
         },
@@ -7891,7 +7946,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 161,
+            funcId: 162,
             port: port_,
           );
         },
@@ -7960,7 +8015,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 162,
+            funcId: 163,
             port: port_,
           );
         },
@@ -8035,7 +8090,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 163,
+            funcId: 164,
             port: port_,
           );
         },
@@ -8082,7 +8137,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 164,
+            funcId: 165,
             port: port_,
           );
         },
@@ -8133,7 +8188,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 165,
+            funcId: 166,
             port: port_,
           );
         },
@@ -8166,7 +8221,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 166,
+            funcId: 167,
             port: port_,
           );
         },
@@ -8211,7 +8266,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 167,
+            funcId: 168,
             port: port_,
           );
         },
@@ -8270,7 +8325,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 168,
+            funcId: 169,
             port: port_,
           );
         },
@@ -8333,7 +8388,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 169,
+            funcId: 170,
             port: port_,
           );
         },
@@ -8398,7 +8453,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 170,
+            funcId: 171,
             port: port_,
           );
         },
@@ -8469,7 +8524,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 171,
+            funcId: 172,
             port: port_,
           );
         },
@@ -8542,7 +8597,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 172,
+            funcId: 173,
             port: port_,
           );
         },
@@ -8611,7 +8666,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 173,
+            funcId: 174,
             port: port_,
           );
         },
@@ -8676,7 +8731,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 174,
+            funcId: 175,
             port: port_,
           );
         },
@@ -8731,7 +8786,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 175,
+            funcId: 176,
             port: port_,
           );
         },
@@ -8766,7 +8821,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 176,
+            funcId: 177,
             port: port_,
           );
         },
@@ -8788,6 +8843,51 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       );
 
   @override
+  Future<AppSettingsDto> crateApiSettingsSetRelayPoolPreferences({
+    required String databasePath,
+    required bool autoDiscoverGlobalRelays,
+    required int maxRelayConnections,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(databasePath, serializer);
+          sse_encode_bool(autoDiscoverGlobalRelays, serializer);
+          sse_encode_u_32(maxRelayConnections, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 178,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_app_settings_dto,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiSettingsSetRelayPoolPreferencesConstMeta,
+        argValues: [
+          databasePath,
+          autoDiscoverGlobalRelays,
+          maxRelayConnections,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiSettingsSetRelayPoolPreferencesConstMeta =>
+      const TaskConstMeta(
+        debugName: "set_relay_pool_preferences",
+        argNames: [
+          "databasePath",
+          "autoDiscoverGlobalRelays",
+          "maxRelayConnections",
+        ],
+      );
+
+  @override
   Future<void> crateApiSettingsSetSettingsMasterKey({
     required String masterKeyBase64,
   }) {
@@ -8799,7 +8899,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 177,
+            funcId: 179,
             port: port_,
           );
         },
@@ -8829,7 +8929,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 178,
+            funcId: 180,
             port: port_,
           );
         },
@@ -8863,7 +8963,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 179,
+            funcId: 181,
             port: port_,
           );
         },
@@ -8898,7 +8998,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 180,
+            funcId: 182,
             port: port_,
           );
         },
@@ -8931,7 +9031,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 181,
+            funcId: 183,
             port: port_,
           );
         },
@@ -8963,7 +9063,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 182,
+            funcId: 184,
             port: port_,
           );
         },
@@ -8996,7 +9096,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 183,
+            funcId: 185,
             port: port_,
           );
         },
@@ -9031,7 +9131,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 184,
+            funcId: 186,
             port: port_,
           );
         },
@@ -9061,7 +9161,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 185,
+            funcId: 187,
             port: port_,
           );
         },
@@ -9096,7 +9196,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 186,
+              funcId: 188,
               port: port_,
             );
           },
@@ -9178,7 +9278,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 187,
+              funcId: 189,
               port: port_,
             );
           },
@@ -9267,7 +9367,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 188,
+              funcId: 190,
               port: port_,
             );
           },
@@ -9307,7 +9407,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 189,
+            funcId: 191,
             port: port_,
           );
         },
@@ -9350,7 +9450,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 190,
+            funcId: 192,
             port: port_,
           );
         },
@@ -9399,7 +9499,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 191,
+            funcId: 193,
             port: port_,
           );
         },
@@ -9433,7 +9533,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 192,
+            funcId: 194,
             port: port_,
           );
         },
@@ -9470,7 +9570,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 193,
+            funcId: 195,
             port: port_,
           );
         },
@@ -9501,7 +9601,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 194,
+            funcId: 196,
             port: port_,
           );
         },
@@ -9537,7 +9637,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 195,
+            funcId: 197,
             port: port_,
           );
         },
@@ -9580,7 +9680,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 196,
+            funcId: 198,
             port: port_,
           );
         },
@@ -9630,7 +9730,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 197,
+            funcId: 199,
             port: port_,
           );
         },
@@ -9671,7 +9771,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 198,
+            funcId: 200,
             port: port_,
           );
         },
@@ -9709,7 +9809,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 199,
+            funcId: 201,
             port: port_,
           );
         },
@@ -9784,25 +9884,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   Object dco_decode_DartOpaque(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return decodeDartOpaque(raw, generalizedFrbRustBinding);
-  }
-
-  @protected
-  Map<String, String> dco_decode_Map_String_String_None(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return Map.fromEntries(
-      dco_decode_list_record_string_string(raw)
-          .map((e) => MapEntry(e.$1, e.$2)),
-    );
-  }
-
-  @protected
-  Map<String, RelayQualityReportDto>
-  dco_decode_Map_String_relay_quality_report_dto_None(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return Map.fromEntries(
-      dco_decode_list_record_string_relay_quality_report_dto(raw)
-          .map((e) => MapEntry(e.$1, e.$2)),
-    );
   }
 
   @protected
@@ -9915,8 +9996,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   AppSettingsDto dco_decode_app_settings_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 35)
-      throw Exception('unexpected arr length: expect 35 but see ${arr.length}');
+    if (arr.length != 37)
+      throw Exception('unexpected arr length: expect 37 but see ${arr.length}');
     return AppSettingsDto(
       relayUrls: dco_decode_list_String(arr[0]),
       localPubkeyHex: dco_decode_opt_String(arr[1]),
@@ -9955,6 +10036,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       agentAutoPayCashu: dco_decode_bool(arr[32]),
       agentCashuMaxSats: dco_decode_u_32(arr[33]),
       publicRelaysEnabled: dco_decode_opt_box_autoadd_bool(arr[34]),
+      autoDiscoverGlobalRelays: dco_decode_opt_box_autoadd_bool(arr[35]),
+      maxRelayConnections: dco_decode_opt_box_autoadd_u_32(arr[36]),
     );
   }
 
@@ -10004,8 +10087,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   AtlasSummaryDto dco_decode_atlas_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return AtlasSummaryDto(
       address: dco_decode_String(arr[0]),
       eventId: dco_decode_String(arr[1]),
@@ -10020,6 +10103,10 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       schemaHash: dco_decode_opt_String(arr[10]),
       schemaJson: dco_decode_opt_String(arr[11]),
       createdAt: dco_decode_u_64(arr[12]),
+      labels: dco_decode_opt_list_String(arr[13]),
+      topics: dco_decode_opt_list_String(arr[14]),
+      regions: dco_decode_opt_list_String(arr[15]),
+      roles: dco_decode_opt_list_String(arr[16]),
     );
   }
 
@@ -10210,6 +10297,12 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   StorySummaryDto dco_decode_box_autoadd_story_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_story_summary_dto(raw);
+  }
+
+  @protected
+  TimeMapSummaryDto dco_decode_box_autoadd_time_map_summary_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_time_map_summary_dto(raw);
   }
 
   @protected
@@ -10588,8 +10681,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   EarthlyCatalogSnapshot dco_decode_earthly_catalog_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return EarthlyCatalogSnapshot(
       relayUrls: dco_decode_list_String(arr[0]),
       maps: dco_decode_list_map_summary_dto(arr[1]),
@@ -10597,6 +10690,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       atlases: dco_decode_list_atlas_summary_dto(arr[3]),
       sightings: dco_decode_list_sighting_summary_dto(arr[4]),
       beacons: dco_decode_list_live_beacon_dto(arr[5]),
+      timeMaps: dco_decode_opt_list_time_map_summary_dto(arr[6]),
     );
   }
 
@@ -10668,8 +10762,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   GeoCommentDto dco_decode_geo_comment_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return GeoCommentDto(
       address: dco_decode_String(arr[0]),
       eventId: dco_decode_String(arr[1]),
@@ -10681,6 +10775,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       parentAddress: dco_decode_opt_String(arr[7]),
       parentEventId: dco_decode_opt_String(arr[8]),
       createdAt: dco_decode_u_64(arr[9]),
+      stepId: dco_decode_opt_String(arr[10]),
     );
   }
 
@@ -11080,21 +11175,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
-  List<(String, RelayQualityReportDto)>
-  dco_decode_list_record_string_relay_quality_report_dto(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return (raw as List<dynamic>)
-        .map(dco_decode_record_string_relay_quality_report_dto)
-        .toList();
-  }
-
-  @protected
-  List<(String, String)> dco_decode_list_record_string_string(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return (raw as List<dynamic>).map(dco_decode_record_string_string).toList();
-  }
-
-  @protected
   List<RelayDeliveryStatusDto> dco_decode_list_relay_delivery_status_dto(
     dynamic raw,
   ) {
@@ -11177,6 +11257,12 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
+  List<TimeMapSummaryDto> dco_decode_list_time_map_summary_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_time_map_summary_dto).toList();
+  }
+
+  @protected
   List<XlsxSheetDto> dco_decode_list_xlsx_sheet_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_xlsx_sheet_dto).toList();
@@ -11186,8 +11272,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   LiveBeaconDto dco_decode_live_beacon_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return LiveBeaconDto(
       address: dco_decode_String(arr[0]),
       eventId: dco_decode_String(arr[1]),
@@ -11199,6 +11285,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       imageUrl: dco_decode_opt_String(arr[7]),
       expiresAt: dco_decode_opt_box_autoadd_u_64(arr[8]),
       createdAt: dco_decode_u_64(arr[9]),
+      hashtags: dco_decode_opt_list_String(arr[10]),
+      labels: dco_decode_opt_list_String(arr[11]),
+      topics: dco_decode_opt_list_String(arr[12]),
+      regions: dco_decode_opt_list_String(arr[13]),
+      roles: dco_decode_opt_list_String(arr[14]),
     );
   }
 
@@ -11206,8 +11297,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   LiveRelayEventDto dco_decode_live_relay_event_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return LiveRelayEventDto(
       relayUrl: dco_decode_String(arr[0]),
       kind: dco_decode_u_16(arr[1]),
@@ -11216,6 +11307,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       atlas: dco_decode_opt_box_autoadd_atlas_summary_dto(arr[4]),
       sighting: dco_decode_opt_box_autoadd_sighting_summary_dto(arr[5]),
       beacon: dco_decode_opt_box_autoadd_live_beacon_dto(arr[6]),
+      timeMap: dco_decode_opt_box_autoadd_time_map_summary_dto(arr[7]),
     );
   }
 
@@ -11299,8 +11391,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   MapSummaryDto dco_decode_map_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 18)
-      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
+    if (arr.length != 21)
+      throw Exception('unexpected arr length: expect 21 but see ${arr.length}');
     return MapSummaryDto(
       address: dco_decode_String(arr[0]),
       eventId: dco_decode_String(arr[1]),
@@ -11320,6 +11412,9 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       labels: dco_decode_list_String(arr[15]),
       contextRefs: dco_decode_list_String(arr[16]),
       createdAt: dco_decode_u_64(arr[17]),
+      topics: dco_decode_opt_list_String(arr[18]),
+      regions: dco_decode_opt_list_String(arr[19]),
+      roles: dco_decode_opt_list_String(arr[20]),
     );
   }
 
@@ -11810,6 +11905,16 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
+  TimeMapSummaryDto? dco_decode_opt_box_autoadd_time_map_summary_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_time_map_summary_dto(raw);
+  }
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_16(raw);
@@ -11831,6 +11936,14 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   List<String>? dco_decode_opt_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_String(raw);
+  }
+
+  @protected
+  List<TimeMapSummaryDto>? dco_decode_opt_list_time_map_summary_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_time_map_summary_dto(raw);
   }
 
   @protected
@@ -12046,30 +12159,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
-  (String, RelayQualityReportDto)
-  dco_decode_record_string_relay_quality_report_dto(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 2) {
-      throw Exception('Expected 2 elements, got ${arr.length}');
-    }
-    return (
-      dco_decode_String(arr[0]),
-      dco_decode_relay_quality_report_dto(arr[1]),
-    );
-  }
-
-  @protected
-  (String, String) dco_decode_record_string_string(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 2) {
-      throw Exception('Expected 2 elements, got ${arr.length}');
-    }
-    return (dco_decode_String(arr[0]), dco_decode_String(arr[1]));
-  }
-
-  @protected
   RelayDeliveryStatusDto dco_decode_relay_delivery_status_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -12113,8 +12202,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   RelayManagerSnapshotDto dco_decode_relay_manager_snapshot_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return RelayManagerSnapshotDto(
       publicRelaysEnabled: dco_decode_bool(arr[0]),
       primaryEarthlyRelay: dco_decode_String(arr[1]),
@@ -12123,22 +12212,9 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       activeUserPubkey: dco_decode_opt_String(arr[4]),
       configuredRelays: dco_decode_list_managed_relay_status_dto(arr[5]),
       nip65Relays: dco_decode_list_relay_list_entry_dto(arr[6]),
-    );
-  }
-
-  @protected
-  RelayManagerState dco_decode_relay_manager_state(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
-    return RelayManagerState(
-      publicRelaysEnabled: dco_decode_bool(arr[0]),
-      configuredRelays: dco_decode_list_String(arr[1]),
-      activeUserPubkey: dco_decode_opt_String(arr[2]),
-      nip65Entries: dco_decode_list_relay_list_entry_dto(arr[3]),
-      relaySources: dco_decode_Map_String_String_None(arr[4]),
-      qualityCache: dco_decode_Map_String_relay_quality_report_dto_None(arr[5]),
+      autoDiscoverGlobalRelays: dco_decode_opt_box_autoadd_bool(arr[7]),
+      maxRelayConnections: dco_decode_opt_box_autoadd_u_32(arr[8]),
+      discoveredGlobalRelays: dco_decode_opt_list_String(arr[9]),
     );
   }
 
@@ -12308,8 +12384,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   SightingSummaryDto dco_decode_sighting_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return SightingSummaryDto(
       address: dco_decode_String(arr[0]),
       eventId: dco_decode_String(arr[1]),
@@ -12322,6 +12398,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       imageUrl: dco_decode_opt_String(arr[8]),
       start: dco_decode_u_64(arr[9]),
       expiresAt: dco_decode_opt_box_autoadd_u_64(arr[10]),
+      hashtags: dco_decode_opt_list_String(arr[11]),
+      labels: dco_decode_opt_list_String(arr[12]),
+      topics: dco_decode_opt_list_String(arr[13]),
+      regions: dco_decode_opt_list_String(arr[14]),
+      roles: dco_decode_opt_list_String(arr[15]),
     );
   }
 
@@ -12344,8 +12425,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   StorySummaryDto dco_decode_story_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return StorySummaryDto(
       address: dco_decode_String(arr[0]),
       eventId: dco_decode_String(arr[1]),
@@ -12358,6 +12439,43 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       presentationJson: dco_decode_opt_String(arr[8]),
       referencedAddresses: dco_decode_list_String(arr[9]),
       publishedAt: dco_decode_u_64(arr[10]),
+      hashtags: dco_decode_opt_list_String(arr[11]),
+      labels: dco_decode_opt_list_String(arr[12]),
+      topics: dco_decode_opt_list_String(arr[13]),
+      regions: dco_decode_opt_list_String(arr[14]),
+      roles: dco_decode_opt_list_String(arr[15]),
+    );
+  }
+
+  @protected
+  TimeMapSummaryDto dco_decode_time_map_summary_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 22)
+      throw Exception('unexpected arr length: expect 22 but see ${arr.length}');
+    return TimeMapSummaryDto(
+      address: dco_decode_String(arr[0]),
+      eventId: dco_decode_String(arr[1]),
+      pubkey: dco_decode_String(arr[2]),
+      dTag: dco_decode_String(arr[3]),
+      slug: dco_decode_opt_String(arr[4]),
+      title: dco_decode_String(arr[5]),
+      summary: dco_decode_opt_String(arr[6]),
+      image: dco_decode_opt_String(arr[7]),
+      contentJson: dco_decode_String(arr[8]),
+      tagsJson: dco_decode_String(arr[9]),
+      referencedAddresses: dco_decode_list_String(arr[10]),
+      contextRefs: dco_decode_list_String(arr[11]),
+      hashtags: dco_decode_list_String(arr[12]),
+      labels: dco_decode_list_String(arr[13]),
+      topics: dco_decode_list_String(arr[14]),
+      regions: dco_decode_list_String(arr[15]),
+      roles: dco_decode_list_String(arr[16]),
+      west: dco_decode_opt_box_autoadd_f_64(arr[17]),
+      south: dco_decode_opt_box_autoadd_f_64(arr[18]),
+      east: dco_decode_opt_box_autoadd_f_64(arr[19]),
+      north: dco_decode_opt_box_autoadd_f_64(arr[20]),
+      createdAt: dco_decode_u_64(arr[21]),
     );
   }
 
@@ -12536,27 +12654,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
-  Map<String, String> sse_decode_Map_String_String_None(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var inner = sse_decode_list_record_string_string(deserializer);
-    return Map.fromEntries(inner.map((e) => MapEntry(e.$1, e.$2)));
-  }
-
-  @protected
-  Map<String, RelayQualityReportDto>
-  sse_decode_Map_String_relay_quality_report_dto_None(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var inner = sse_decode_list_record_string_relay_quality_report_dto(
-      deserializer,
-    );
-    return Map.fromEntries(inner.map((e) => MapEntry(e.$1, e.$2)));
-  }
-
-  @protected
   RustStreamSink<AgentStreamEventDto>
   sse_decode_StreamSink_agent_stream_event_dto_Sse(
     SseDeserializer deserializer,
@@ -12721,6 +12818,10 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     var var_agentAutoPayCashu = sse_decode_bool(deserializer);
     var var_agentCashuMaxSats = sse_decode_u_32(deserializer);
     var var_publicRelaysEnabled = sse_decode_opt_box_autoadd_bool(deserializer);
+    var var_autoDiscoverGlobalRelays = sse_decode_opt_box_autoadd_bool(
+      deserializer,
+    );
+    var var_maxRelayConnections = sse_decode_opt_box_autoadd_u_32(deserializer);
     return AppSettingsDto(
       relayUrls: var_relayUrls,
       localPubkeyHex: var_localPubkeyHex,
@@ -12757,6 +12858,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       agentAutoPayCashu: var_agentAutoPayCashu,
       agentCashuMaxSats: var_agentCashuMaxSats,
       publicRelaysEnabled: var_publicRelaysEnabled,
+      autoDiscoverGlobalRelays: var_autoDiscoverGlobalRelays,
+      maxRelayConnections: var_maxRelayConnections,
     );
   }
 
@@ -12825,6 +12928,10 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     var var_schemaHash = sse_decode_opt_String(deserializer);
     var var_schemaJson = sse_decode_opt_String(deserializer);
     var var_createdAt = sse_decode_u_64(deserializer);
+    var var_labels = sse_decode_opt_list_String(deserializer);
+    var var_topics = sse_decode_opt_list_String(deserializer);
+    var var_regions = sse_decode_opt_list_String(deserializer);
+    var var_roles = sse_decode_opt_list_String(deserializer);
     return AtlasSummaryDto(
       address: var_address,
       eventId: var_eventId,
@@ -12839,6 +12946,10 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       schemaHash: var_schemaHash,
       schemaJson: var_schemaJson,
       createdAt: var_createdAt,
+      labels: var_labels,
+      topics: var_topics,
+      regions: var_regions,
+      roles: var_roles,
     );
   }
 
@@ -13073,6 +13184,14 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_story_summary_dto(deserializer));
+  }
+
+  @protected
+  TimeMapSummaryDto sse_decode_box_autoadd_time_map_summary_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_time_map_summary_dto(deserializer));
   }
 
   @protected
@@ -13588,6 +13707,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     var var_atlases = sse_decode_list_atlas_summary_dto(deserializer);
     var var_sightings = sse_decode_list_sighting_summary_dto(deserializer);
     var var_beacons = sse_decode_list_live_beacon_dto(deserializer);
+    var var_timeMaps = sse_decode_opt_list_time_map_summary_dto(deserializer);
     return EarthlyCatalogSnapshot(
       relayUrls: var_relayUrls,
       maps: var_maps,
@@ -13595,6 +13715,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       atlases: var_atlases,
       sightings: var_sightings,
       beacons: var_beacons,
+      timeMaps: var_timeMaps,
     );
   }
 
@@ -13685,6 +13806,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     var var_parentAddress = sse_decode_opt_String(deserializer);
     var var_parentEventId = sse_decode_opt_String(deserializer);
     var var_createdAt = sse_decode_u_64(deserializer);
+    var var_stepId = sse_decode_opt_String(deserializer);
     return GeoCommentDto(
       address: var_address,
       eventId: var_eventId,
@@ -13696,6 +13818,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       parentAddress: var_parentAddress,
       parentEventId: var_parentEventId,
       createdAt: var_createdAt,
+      stepId: var_stepId,
     );
   }
 
@@ -14380,35 +14503,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
-  List<(String, RelayQualityReportDto)>
-  sse_decode_list_record_string_relay_quality_report_dto(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    var len_ = sse_decode_i_32(deserializer);
-    var ans_ = <(String, RelayQualityReportDto)>[];
-    for (var idx_ = 0; idx_ < len_; ++idx_) {
-      ans_.add(sse_decode_record_string_relay_quality_report_dto(deserializer));
-    }
-    return ans_;
-  }
-
-  @protected
-  List<(String, String)> sse_decode_list_record_string_string(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    var len_ = sse_decode_i_32(deserializer);
-    var ans_ = <(String, String)>[];
-    for (var idx_ = 0; idx_ < len_; ++idx_) {
-      ans_.add(sse_decode_record_string_string(deserializer));
-    }
-    return ans_;
-  }
-
-  @protected
   List<RelayDeliveryStatusDto> sse_decode_list_relay_delivery_status_dto(
     SseDeserializer deserializer,
   ) {
@@ -14563,6 +14657,20 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
+  List<TimeMapSummaryDto> sse_decode_list_time_map_summary_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TimeMapSummaryDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_time_map_summary_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<XlsxSheetDto> sse_decode_list_xlsx_sheet_dto(
     SseDeserializer deserializer,
   ) {
@@ -14589,6 +14697,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     var var_imageUrl = sse_decode_opt_String(deserializer);
     var var_expiresAt = sse_decode_opt_box_autoadd_u_64(deserializer);
     var var_createdAt = sse_decode_u_64(deserializer);
+    var var_hashtags = sse_decode_opt_list_String(deserializer);
+    var var_labels = sse_decode_opt_list_String(deserializer);
+    var var_topics = sse_decode_opt_list_String(deserializer);
+    var var_regions = sse_decode_opt_list_String(deserializer);
+    var var_roles = sse_decode_opt_list_String(deserializer);
     return LiveBeaconDto(
       address: var_address,
       eventId: var_eventId,
@@ -14600,6 +14713,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       imageUrl: var_imageUrl,
       expiresAt: var_expiresAt,
       createdAt: var_createdAt,
+      hashtags: var_hashtags,
+      labels: var_labels,
+      topics: var_topics,
+      regions: var_regions,
+      roles: var_roles,
     );
   }
 
@@ -14617,6 +14735,9 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       deserializer,
     );
     var var_beacon = sse_decode_opt_box_autoadd_live_beacon_dto(deserializer);
+    var var_timeMap = sse_decode_opt_box_autoadd_time_map_summary_dto(
+      deserializer,
+    );
     return LiveRelayEventDto(
       relayUrl: var_relayUrl,
       kind: var_kind,
@@ -14625,6 +14746,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       atlas: var_atlas,
       sighting: var_sighting,
       beacon: var_beacon,
+      timeMap: var_timeMap,
     );
   }
 
@@ -14739,6 +14861,9 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     var var_labels = sse_decode_list_String(deserializer);
     var var_contextRefs = sse_decode_list_String(deserializer);
     var var_createdAt = sse_decode_u_64(deserializer);
+    var var_topics = sse_decode_opt_list_String(deserializer);
+    var var_regions = sse_decode_opt_list_String(deserializer);
+    var var_roles = sse_decode_opt_list_String(deserializer);
     return MapSummaryDto(
       address: var_address,
       eventId: var_eventId,
@@ -14758,6 +14883,9 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       labels: var_labels,
       contextRefs: var_contextRefs,
       createdAt: var_createdAt,
+      topics: var_topics,
+      regions: var_regions,
+      roles: var_roles,
     );
   }
 
@@ -15422,6 +15550,19 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
+  TimeMapSummaryDto? sse_decode_opt_box_autoadd_time_map_summary_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_time_map_summary_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -15460,6 +15601,19 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_list_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  List<TimeMapSummaryDto>? sse_decode_opt_list_time_map_summary_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_time_map_summary_dto(deserializer));
     } else {
       return null;
     }
@@ -15739,27 +15893,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
-  (String, RelayQualityReportDto)
-  sse_decode_record_string_relay_quality_report_dto(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_field0 = sse_decode_String(deserializer);
-    var var_field1 = sse_decode_relay_quality_report_dto(deserializer);
-    return (var_field0, var_field1);
-  }
-
-  @protected
-  (String, String) sse_decode_record_string_string(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_field0 = sse_decode_String(deserializer);
-    var var_field1 = sse_decode_String(deserializer);
-    return (var_field0, var_field1);
-  }
-
-  @protected
   RelayDeliveryStatusDto sse_decode_relay_delivery_status_dto(
     SseDeserializer deserializer,
   ) {
@@ -15814,6 +15947,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       deserializer,
     );
     var var_nip65Relays = sse_decode_list_relay_list_entry_dto(deserializer);
+    var var_autoDiscoverGlobalRelays = sse_decode_opt_box_autoadd_bool(
+      deserializer,
+    );
+    var var_maxRelayConnections = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_discoveredGlobalRelays = sse_decode_opt_list_String(deserializer);
     return RelayManagerSnapshotDto(
       publicRelaysEnabled: var_publicRelaysEnabled,
       primaryEarthlyRelay: var_primaryEarthlyRelay,
@@ -15822,29 +15960,9 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       activeUserPubkey: var_activeUserPubkey,
       configuredRelays: var_configuredRelays,
       nip65Relays: var_nip65Relays,
-    );
-  }
-
-  @protected
-  RelayManagerState sse_decode_relay_manager_state(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_publicRelaysEnabled = sse_decode_bool(deserializer);
-    var var_configuredRelays = sse_decode_list_String(deserializer);
-    var var_activeUserPubkey = sse_decode_opt_String(deserializer);
-    var var_nip65Entries = sse_decode_list_relay_list_entry_dto(deserializer);
-    var var_relaySources = sse_decode_Map_String_String_None(deserializer);
-    var var_qualityCache = sse_decode_Map_String_relay_quality_report_dto_None(
-      deserializer,
-    );
-    return RelayManagerState(
-      publicRelaysEnabled: var_publicRelaysEnabled,
-      configuredRelays: var_configuredRelays,
-      activeUserPubkey: var_activeUserPubkey,
-      nip65Entries: var_nip65Entries,
-      relaySources: var_relaySources,
-      qualityCache: var_qualityCache,
+      autoDiscoverGlobalRelays: var_autoDiscoverGlobalRelays,
+      maxRelayConnections: var_maxRelayConnections,
+      discoveredGlobalRelays: var_discoveredGlobalRelays,
     );
   }
 
@@ -16082,6 +16200,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     var var_imageUrl = sse_decode_opt_String(deserializer);
     var var_start = sse_decode_u_64(deserializer);
     var var_expiresAt = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_hashtags = sse_decode_opt_list_String(deserializer);
+    var var_labels = sse_decode_opt_list_String(deserializer);
+    var var_topics = sse_decode_opt_list_String(deserializer);
+    var var_regions = sse_decode_opt_list_String(deserializer);
+    var var_roles = sse_decode_opt_list_String(deserializer);
     return SightingSummaryDto(
       address: var_address,
       eventId: var_eventId,
@@ -16094,6 +16217,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       imageUrl: var_imageUrl,
       start: var_start,
       expiresAt: var_expiresAt,
+      hashtags: var_hashtags,
+      labels: var_labels,
+      topics: var_topics,
+      regions: var_regions,
+      roles: var_roles,
     );
   }
 
@@ -16128,6 +16256,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     var var_presentationJson = sse_decode_opt_String(deserializer);
     var var_referencedAddresses = sse_decode_list_String(deserializer);
     var var_publishedAt = sse_decode_u_64(deserializer);
+    var var_hashtags = sse_decode_opt_list_String(deserializer);
+    var var_labels = sse_decode_opt_list_String(deserializer);
+    var var_topics = sse_decode_opt_list_String(deserializer);
+    var var_regions = sse_decode_opt_list_String(deserializer);
+    var var_roles = sse_decode_opt_list_String(deserializer);
     return StorySummaryDto(
       address: var_address,
       eventId: var_eventId,
@@ -16140,6 +16273,64 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
       presentationJson: var_presentationJson,
       referencedAddresses: var_referencedAddresses,
       publishedAt: var_publishedAt,
+      hashtags: var_hashtags,
+      labels: var_labels,
+      topics: var_topics,
+      regions: var_regions,
+      roles: var_roles,
+    );
+  }
+
+  @protected
+  TimeMapSummaryDto sse_decode_time_map_summary_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_address = sse_decode_String(deserializer);
+    var var_eventId = sse_decode_String(deserializer);
+    var var_pubkey = sse_decode_String(deserializer);
+    var var_dTag = sse_decode_String(deserializer);
+    var var_slug = sse_decode_opt_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_summary = sse_decode_opt_String(deserializer);
+    var var_image = sse_decode_opt_String(deserializer);
+    var var_contentJson = sse_decode_String(deserializer);
+    var var_tagsJson = sse_decode_String(deserializer);
+    var var_referencedAddresses = sse_decode_list_String(deserializer);
+    var var_contextRefs = sse_decode_list_String(deserializer);
+    var var_hashtags = sse_decode_list_String(deserializer);
+    var var_labels = sse_decode_list_String(deserializer);
+    var var_topics = sse_decode_list_String(deserializer);
+    var var_regions = sse_decode_list_String(deserializer);
+    var var_roles = sse_decode_list_String(deserializer);
+    var var_west = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_south = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_east = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_north = sse_decode_opt_box_autoadd_f_64(deserializer);
+    var var_createdAt = sse_decode_u_64(deserializer);
+    return TimeMapSummaryDto(
+      address: var_address,
+      eventId: var_eventId,
+      pubkey: var_pubkey,
+      dTag: var_dTag,
+      slug: var_slug,
+      title: var_title,
+      summary: var_summary,
+      image: var_image,
+      contentJson: var_contentJson,
+      tagsJson: var_tagsJson,
+      referencedAddresses: var_referencedAddresses,
+      contextRefs: var_contextRefs,
+      hashtags: var_hashtags,
+      labels: var_labels,
+      topics: var_topics,
+      regions: var_regions,
+      roles: var_roles,
+      west: var_west,
+      south: var_south,
+      east: var_east,
+      north: var_north,
+      createdAt: var_createdAt,
     );
   }
 
@@ -16371,30 +16562,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
-  void sse_encode_Map_String_String_None(
-    Map<String, String> self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_list_record_string_string(
-      self.entries.map((e) => (e.key, e.value)).toList(),
-      serializer,
-    );
-  }
-
-  @protected
-  void sse_encode_Map_String_relay_quality_report_dto_None(
-    Map<String, RelayQualityReportDto> self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_list_record_string_relay_quality_report_dto(
-      self.entries.map((e) => (e.key, e.value)).toList(),
-      serializer,
-    );
-  }
-
-  @protected
   void sse_encode_StreamSink_agent_stream_event_dto_Sse(
     RustStreamSink<AgentStreamEventDto> self,
     SseSerializer serializer,
@@ -16567,6 +16734,8 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_bool(self.agentAutoPayCashu, serializer);
     sse_encode_u_32(self.agentCashuMaxSats, serializer);
     sse_encode_opt_box_autoadd_bool(self.publicRelaysEnabled, serializer);
+    sse_encode_opt_box_autoadd_bool(self.autoDiscoverGlobalRelays, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.maxRelayConnections, serializer);
   }
 
   @protected
@@ -16624,6 +16793,10 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_opt_String(self.schemaHash, serializer);
     sse_encode_opt_String(self.schemaJson, serializer);
     sse_encode_u_64(self.createdAt, serializer);
+    sse_encode_opt_list_String(self.labels, serializer);
+    sse_encode_opt_list_String(self.topics, serializer);
+    sse_encode_opt_list_String(self.regions, serializer);
+    sse_encode_opt_list_String(self.roles, serializer);
   }
 
   @protected
@@ -16858,6 +17031,15 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_story_summary_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_time_map_summary_dto(
+    TimeMapSummaryDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_time_map_summary_dto(self, serializer);
   }
 
   @protected
@@ -17208,6 +17390,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_list_atlas_summary_dto(self.atlases, serializer);
     sse_encode_list_sighting_summary_dto(self.sightings, serializer);
     sse_encode_list_live_beacon_dto(self.beacons, serializer);
+    sse_encode_opt_list_time_map_summary_dto(self.timeMaps, serializer);
   }
 
   @protected
@@ -17280,6 +17463,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_opt_String(self.parentAddress, serializer);
     sse_encode_opt_String(self.parentEventId, serializer);
     sse_encode_u_64(self.createdAt, serializer);
+    sse_encode_opt_String(self.stepId, serializer);
   }
 
   @protected
@@ -17864,30 +18048,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
-  void sse_encode_list_record_string_relay_quality_report_dto(
-    List<(String, RelayQualityReportDto)> self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.length, serializer);
-    for (final item in self) {
-      sse_encode_record_string_relay_quality_report_dto(item, serializer);
-    }
-  }
-
-  @protected
-  void sse_encode_list_record_string_string(
-    List<(String, String)> self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.length, serializer);
-    for (final item in self) {
-      sse_encode_record_string_string(item, serializer);
-    }
-  }
-
-  @protected
   void sse_encode_list_relay_delivery_status_dto(
     List<RelayDeliveryStatusDto> self,
     SseSerializer serializer,
@@ -18020,6 +18180,18 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
+  void sse_encode_list_time_map_summary_dto(
+    List<TimeMapSummaryDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_time_map_summary_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_xlsx_sheet_dto(
     List<XlsxSheetDto> self,
     SseSerializer serializer,
@@ -18047,6 +18219,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_opt_String(self.imageUrl, serializer);
     sse_encode_opt_box_autoadd_u_64(self.expiresAt, serializer);
     sse_encode_u_64(self.createdAt, serializer);
+    sse_encode_opt_list_String(self.hashtags, serializer);
+    sse_encode_opt_list_String(self.labels, serializer);
+    sse_encode_opt_list_String(self.topics, serializer);
+    sse_encode_opt_list_String(self.regions, serializer);
+    sse_encode_opt_list_String(self.roles, serializer);
   }
 
   @protected
@@ -18062,6 +18239,7 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_opt_box_autoadd_atlas_summary_dto(self.atlas, serializer);
     sse_encode_opt_box_autoadd_sighting_summary_dto(self.sighting, serializer);
     sse_encode_opt_box_autoadd_live_beacon_dto(self.beacon, serializer);
+    sse_encode_opt_box_autoadd_time_map_summary_dto(self.timeMap, serializer);
   }
 
   @protected
@@ -18154,6 +18332,9 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_list_String(self.labels, serializer);
     sse_encode_list_String(self.contextRefs, serializer);
     sse_encode_u_64(self.createdAt, serializer);
+    sse_encode_opt_list_String(self.topics, serializer);
+    sse_encode_opt_list_String(self.regions, serializer);
+    sse_encode_opt_list_String(self.roles, serializer);
   }
 
   @protected
@@ -18694,6 +18875,19 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_time_map_summary_dto(
+    TimeMapSummaryDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_time_map_summary_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -18733,6 +18927,19 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_list_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_list_time_map_summary_dto(
+    List<TimeMapSummaryDto>? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_time_map_summary_dto(self, serializer);
     }
   }
 
@@ -18921,26 +19128,6 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
   }
 
   @protected
-  void sse_encode_record_string_relay_quality_report_dto(
-    (String, RelayQualityReportDto) self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.$1, serializer);
-    sse_encode_relay_quality_report_dto(self.$2, serializer);
-  }
-
-  @protected
-  void sse_encode_record_string_string(
-    (String, String) self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.$1, serializer);
-    sse_encode_String(self.$2, serializer);
-  }
-
-  @protected
   void sse_encode_relay_delivery_status_dto(
     RelayDeliveryStatusDto self,
     SseSerializer serializer,
@@ -18987,23 +19174,9 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_opt_String(self.activeUserPubkey, serializer);
     sse_encode_list_managed_relay_status_dto(self.configuredRelays, serializer);
     sse_encode_list_relay_list_entry_dto(self.nip65Relays, serializer);
-  }
-
-  @protected
-  void sse_encode_relay_manager_state(
-    RelayManagerState self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_bool(self.publicRelaysEnabled, serializer);
-    sse_encode_list_String(self.configuredRelays, serializer);
-    sse_encode_opt_String(self.activeUserPubkey, serializer);
-    sse_encode_list_relay_list_entry_dto(self.nip65Entries, serializer);
-    sse_encode_Map_String_String_None(self.relaySources, serializer);
-    sse_encode_Map_String_relay_quality_report_dto_None(
-      self.qualityCache,
-      serializer,
-    );
+    sse_encode_opt_box_autoadd_bool(self.autoDiscoverGlobalRelays, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.maxRelayConnections, serializer);
+    sse_encode_opt_list_String(self.discoveredGlobalRelays, serializer);
   }
 
   @protected
@@ -19167,6 +19340,11 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_opt_String(self.imageUrl, serializer);
     sse_encode_u_64(self.start, serializer);
     sse_encode_opt_box_autoadd_u_64(self.expiresAt, serializer);
+    sse_encode_opt_list_String(self.hashtags, serializer);
+    sse_encode_opt_list_String(self.labels, serializer);
+    sse_encode_opt_list_String(self.topics, serializer);
+    sse_encode_opt_list_String(self.regions, serializer);
+    sse_encode_opt_list_String(self.roles, serializer);
   }
 
   @protected
@@ -19199,6 +19377,41 @@ class EarthlyRustLibApiImpl extends EarthlyRustLibApiImplPlatform
     sse_encode_opt_String(self.presentationJson, serializer);
     sse_encode_list_String(self.referencedAddresses, serializer);
     sse_encode_u_64(self.publishedAt, serializer);
+    sse_encode_opt_list_String(self.hashtags, serializer);
+    sse_encode_opt_list_String(self.labels, serializer);
+    sse_encode_opt_list_String(self.topics, serializer);
+    sse_encode_opt_list_String(self.regions, serializer);
+    sse_encode_opt_list_String(self.roles, serializer);
+  }
+
+  @protected
+  void sse_encode_time_map_summary_dto(
+    TimeMapSummaryDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.address, serializer);
+    sse_encode_String(self.eventId, serializer);
+    sse_encode_String(self.pubkey, serializer);
+    sse_encode_String(self.dTag, serializer);
+    sse_encode_opt_String(self.slug, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_opt_String(self.summary, serializer);
+    sse_encode_opt_String(self.image, serializer);
+    sse_encode_String(self.contentJson, serializer);
+    sse_encode_String(self.tagsJson, serializer);
+    sse_encode_list_String(self.referencedAddresses, serializer);
+    sse_encode_list_String(self.contextRefs, serializer);
+    sse_encode_list_String(self.hashtags, serializer);
+    sse_encode_list_String(self.labels, serializer);
+    sse_encode_list_String(self.topics, serializer);
+    sse_encode_list_String(self.regions, serializer);
+    sse_encode_list_String(self.roles, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.west, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.south, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.east, serializer);
+    sse_encode_opt_box_autoadd_f_64(self.north, serializer);
+    sse_encode_u_64(self.createdAt, serializer);
   }
 
   @protected

@@ -9,11 +9,26 @@ import 'entities.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+// These functions are ignored because they are not marked as `pub`: `assemble_catalog_snapshot`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
 
-/// Fetches the latest Earthly Maps, Stories, Atlases, and non-expired Sightings
-/// across the Earthly primary relay AND active public/read relays (deduplicating
-/// addressable `kind:pubkey:d` coordinates keeping the latest `created_at`).
+/// Instant (~3 ms) disk-cache-only catalog read from `NostrLMDB` (+ embedded
+/// `LocalNode` if running) with zero WebSocket traffic — hydrates Maps, Stories,
+/// Time Maps, Atlases, Sightings, Beacons, and NIP-32 taxonomies immediately on
+/// app launch while background incremental relay sync runs.
+Future<EarthlyCatalogSnapshot> loadCachedEarthlyCatalog({
+  required int limitPerKind,
+}) => EarthlyRustLib.instance.api
+    .crateApiNostrClientCatalogLoadCachedEarthlyCatalog(
+      limitPerKind: limitPerKind,
+    );
+
+/// Fetches the latest Earthly Maps, Stories, Time Maps, Atlases, Beacons, and
+/// non-expired Sightings across the Earthly primary relay AND active global/NIP-65
+/// read relays — using incremental `since` delta filters when `NostrLMDB` is
+/// warm on disk so subsequent startups transfer kilobytes instead of 25+ MB,
+/// non-blocking relay quorum queries so dead relays never stall, and ALWAYS
+/// merging relay results with `NostrLMDB`.
 Future<EarthlyCatalogSnapshot> fetchEarthlyCatalog({
   required List<String> relayUrls,
   required int limitPerKind,
@@ -32,8 +47,8 @@ Future<EarthlyCatalogSnapshot> fetchLocalNodeCatalog() => EarthlyRustLib
     .crateApiNostrClientCatalogFetchLocalNodeCatalog();
 
 /// Opens a persistent Nostr WebSocket subscription to the configured relays for
-/// live Earthly v2 entities (`37515`, `37518`, `37520`, `37521`, `37522`) arriving
-/// after connect, pushing parsed events directly into Flutter via `StreamSink`.
+/// live Earthly v2 entities (`37515`, `37518`, `37520`, `37521`, `37522`, `37528`)
+/// arriving after connect, pushing parsed events directly into Flutter via `StreamSink`.
 Stream<LiveRelayEventDto> subscribeEarthlyRelayStream({
   required List<String> relayUrls,
 }) => EarthlyRustLib.instance.api
@@ -48,6 +63,7 @@ class EarthlyCatalogSnapshot {
   final List<AtlasSummaryDto> atlases;
   final List<SightingSummaryDto> sightings;
   final List<LiveBeaconDto> beacons;
+  final List<TimeMapSummaryDto>? timeMaps;
 
   const EarthlyCatalogSnapshot({
     required this.relayUrls,
@@ -56,6 +72,7 @@ class EarthlyCatalogSnapshot {
     required this.atlases,
     required this.sightings,
     required this.beacons,
+    this.timeMaps,
   });
 
   @override
@@ -65,7 +82,8 @@ class EarthlyCatalogSnapshot {
       stories.hashCode ^
       atlases.hashCode ^
       sightings.hashCode ^
-      beacons.hashCode;
+      beacons.hashCode ^
+      timeMaps.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -77,7 +95,8 @@ class EarthlyCatalogSnapshot {
           stories == other.stories &&
           atlases == other.atlases &&
           sightings == other.sightings &&
-          beacons == other.beacons;
+          beacons == other.beacons &&
+          timeMaps == other.timeMaps;
 }
 
 /// Real-time parsed Earthly event pushed over a persistent relay WebSocket
@@ -90,6 +109,7 @@ class LiveRelayEventDto {
   final AtlasSummaryDto? atlas;
   final SightingSummaryDto? sighting;
   final LiveBeaconDto? beacon;
+  final TimeMapSummaryDto? timeMap;
 
   const LiveRelayEventDto({
     required this.relayUrl,
@@ -99,6 +119,7 @@ class LiveRelayEventDto {
     this.atlas,
     this.sighting,
     this.beacon,
+    this.timeMap,
   });
 
   @override
@@ -109,7 +130,8 @@ class LiveRelayEventDto {
       story.hashCode ^
       atlas.hashCode ^
       sighting.hashCode ^
-      beacon.hashCode;
+      beacon.hashCode ^
+      timeMap.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -122,5 +144,6 @@ class LiveRelayEventDto {
           story == other.story &&
           atlas == other.atlas &&
           sighting == other.sighting &&
-          beacon == other.beacon;
+          beacon == other.beacon &&
+          timeMap == other.timeMap;
 }

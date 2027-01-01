@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1132062954;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1787434527;
 
 // Section: executor
 
@@ -321,6 +321,21 @@ fn wire__crate__api__spike__approve_nearby_claim_impl(
             }
         },
     )
+}
+fn wire__crate__api__nostr_client__profiles_relays__auto_expand_global_relays_nip66_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec,_,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "auto_expand_global_relays_nip66", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_target_total_relays = <Option<u32>>::sse_decode(&mut deserializer);deserializer.end(); move |context| async move {
+                    transform_result_sse::<_, String>((move || async move {
+                         let output_ok = crate::api::nostr_client::profiles_relays::auto_expand_global_relays_nip66(api_target_total_relays).await?;   std::result::Result::Ok(output_ok)
+                    })().await)
+                } })
 }
 fn wire__crate__api__nip46__await_nostrconnect_session_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
@@ -4040,6 +4055,46 @@ fn wire__crate__api__settings__load_app_settings_impl(
         },
     )
 }
+fn wire__crate__api__nostr_client__catalog__load_cached_earthly_catalog_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "load_cached_earthly_catalog",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_limit_per_kind = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, String>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::nostr_client::catalog::load_cached_earthly_catalog(
+                                api_limit_per_kind,
+                            )
+                            .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__wallet__load_cashu_wallet_state_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -5970,39 +6025,6 @@ fn wire__crate__api__spike__reject_nearby_claim_impl(
         },
     )
 }
-fn wire__crate__api__relay_pool__relay_manager_state_default_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "relay_manager_state_default",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            deserializer.end();
-            move |context| {
-                transform_result_sse::<_, ()>((move || {
-                    let output_ok =
-                        Ok::<_, ()>(crate::api::relay_pool::RelayManagerState::default())?;
-                    std::result::Result::Ok(output_ok)
-                })())
-            }
-        },
-    )
-}
 fn wire__crate__api__nostr_client__profiles_relays__relay_nip_11_info_dto_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -7261,6 +7283,45 @@ fn wire__crate__api__settings__set_public_relays_enabled_impl(
         },
     )
 }
+fn wire__crate__api__settings__set_relay_pool_preferences_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_relay_pool_preferences",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_database_path = <String>::sse_decode(&mut deserializer);
+            let api_auto_discover_global_relays = <bool>::sse_decode(&mut deserializer);
+            let api_max_relay_connections = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::settings::set_relay_pool_preferences(
+                        api_database_path,
+                        api_auto_discover_global_relays,
+                        api_max_relay_connections,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__settings__set_settings_master_key_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8302,30 +8363,6 @@ impl SseDecode for flutter_rust_bridge::DartOpaque {
     }
 }
 
-impl SseDecode for std::collections::HashMap<String, String> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <Vec<(String, String)>>::sse_decode(deserializer);
-        return inner.into_iter().collect();
-    }
-}
-
-impl SseDecode
-    for std::collections::HashMap<
-        String,
-        crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-    >
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut inner = <Vec<(
-            String,
-            crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-        )>>::sse_decode(deserializer);
-        return inner.into_iter().collect();
-    }
-}
-
 impl SseDecode
     for StreamSink<
         crate::api::agent::AgentStreamEventDto,
@@ -8515,6 +8552,8 @@ impl SseDecode for crate::api::settings::AppSettingsDto {
         let mut var_agentAutoPayCashu = <bool>::sse_decode(deserializer);
         let mut var_agentCashuMaxSats = <u32>::sse_decode(deserializer);
         let mut var_publicRelaysEnabled = <Option<bool>>::sse_decode(deserializer);
+        let mut var_autoDiscoverGlobalRelays = <Option<bool>>::sse_decode(deserializer);
+        let mut var_maxRelayConnections = <Option<u32>>::sse_decode(deserializer);
         return crate::api::settings::AppSettingsDto {
             relay_urls: var_relayUrls,
             local_pubkey_hex: var_localPubkeyHex,
@@ -8551,6 +8590,8 @@ impl SseDecode for crate::api::settings::AppSettingsDto {
             agent_auto_pay_cashu: var_agentAutoPayCashu,
             agent_cashu_max_sats: var_agentCashuMaxSats,
             public_relays_enabled: var_publicRelaysEnabled,
+            auto_discover_global_relays: var_autoDiscoverGlobalRelays,
+            max_relay_connections: var_maxRelayConnections,
         };
     }
 }
@@ -8619,6 +8660,10 @@ impl SseDecode for crate::api::nostr_client::entities::AtlasSummaryDto {
         let mut var_schemaHash = <Option<String>>::sse_decode(deserializer);
         let mut var_schemaJson = <Option<String>>::sse_decode(deserializer);
         let mut var_createdAt = <u64>::sse_decode(deserializer);
+        let mut var_labels = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_topics = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_regions = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_roles = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::nostr_client::entities::AtlasSummaryDto {
             address: var_address,
             event_id: var_eventId,
@@ -8633,6 +8678,10 @@ impl SseDecode for crate::api::nostr_client::entities::AtlasSummaryDto {
             schema_hash: var_schemaHash,
             schema_json: var_schemaJson,
             created_at: var_createdAt,
+            labels: var_labels,
+            topics: var_topics,
+            regions: var_regions,
+            roles: var_roles,
         };
     }
 }
@@ -9193,6 +9242,10 @@ impl SseDecode for crate::api::nostr_client::catalog::EarthlyCatalogSnapshot {
             <Vec<crate::api::nostr_client::entities::SightingSummaryDto>>::sse_decode(deserializer);
         let mut var_beacons =
             <Vec<crate::api::nostr_client::entities::LiveBeaconDto>>::sse_decode(deserializer);
+        let mut var_timeMaps =
+            <Option<Vec<crate::api::nostr_client::entities::TimeMapSummaryDto>>>::sse_decode(
+                deserializer,
+            );
         return crate::api::nostr_client::catalog::EarthlyCatalogSnapshot {
             relay_urls: var_relayUrls,
             maps: var_maps,
@@ -9200,6 +9253,7 @@ impl SseDecode for crate::api::nostr_client::catalog::EarthlyCatalogSnapshot {
             atlases: var_atlases,
             sightings: var_sightings,
             beacons: var_beacons,
+            time_maps: var_timeMaps,
         };
     }
 }
@@ -9290,6 +9344,7 @@ impl SseDecode for crate::api::nostr_client::entities::GeoCommentDto {
         let mut var_parentAddress = <Option<String>>::sse_decode(deserializer);
         let mut var_parentEventId = <Option<String>>::sse_decode(deserializer);
         let mut var_createdAt = <u64>::sse_decode(deserializer);
+        let mut var_stepId = <Option<String>>::sse_decode(deserializer);
         return crate::api::nostr_client::entities::GeoCommentDto {
             address: var_address,
             event_id: var_eventId,
@@ -9301,6 +9356,7 @@ impl SseDecode for crate::api::nostr_client::entities::GeoCommentDto {
             parent_address: var_parentAddress,
             parent_event_id: var_parentEventId,
             created_at: var_createdAt,
+            step_id: var_stepId,
         };
     }
 }
@@ -9976,38 +10032,6 @@ impl SseDecode for Vec<crate::api::nostr_client::profiles_relays::ProfileMetadat
     }
 }
 
-impl SseDecode
-    for Vec<(
-        String,
-        crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-    )>
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<(
-                String,
-                crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-            )>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
-impl SseDecode for Vec<(String, String)> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<(String, String)>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
 impl SseDecode for Vec<crate::api::publish::outbox::RelayDeliveryStatusDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10168,6 +10192,20 @@ impl SseDecode for Vec<crate::api::nostr_client::entities::StorySummaryDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::nostr_client::entities::TimeMapSummaryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(
+                <crate::api::nostr_client::entities::TimeMapSummaryDto>::sse_decode(deserializer),
+            );
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::geo::XlsxSheetDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10193,6 +10231,11 @@ impl SseDecode for crate::api::nostr_client::entities::LiveBeaconDto {
         let mut var_imageUrl = <Option<String>>::sse_decode(deserializer);
         let mut var_expiresAt = <Option<u64>>::sse_decode(deserializer);
         let mut var_createdAt = <u64>::sse_decode(deserializer);
+        let mut var_hashtags = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_labels = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_topics = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_regions = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_roles = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::nostr_client::entities::LiveBeaconDto {
             address: var_address,
             event_id: var_eventId,
@@ -10204,6 +10247,11 @@ impl SseDecode for crate::api::nostr_client::entities::LiveBeaconDto {
             image_url: var_imageUrl,
             expires_at: var_expiresAt,
             created_at: var_createdAt,
+            hashtags: var_hashtags,
+            labels: var_labels,
+            topics: var_topics,
+            regions: var_regions,
+            roles: var_roles,
         };
     }
 }
@@ -10225,6 +10273,10 @@ impl SseDecode for crate::api::nostr_client::catalog::LiveRelayEventDto {
             );
         let mut var_beacon =
             <Option<crate::api::nostr_client::entities::LiveBeaconDto>>::sse_decode(deserializer);
+        let mut var_timeMap =
+            <Option<crate::api::nostr_client::entities::TimeMapSummaryDto>>::sse_decode(
+                deserializer,
+            );
         return crate::api::nostr_client::catalog::LiveRelayEventDto {
             relay_url: var_relayUrl,
             kind: var_kind,
@@ -10233,6 +10285,7 @@ impl SseDecode for crate::api::nostr_client::catalog::LiveRelayEventDto {
             atlas: var_atlas,
             sighting: var_sighting,
             beacon: var_beacon,
+            time_map: var_timeMap,
         };
     }
 }
@@ -10353,6 +10406,9 @@ impl SseDecode for crate::api::nostr_client::entities::MapSummaryDto {
         let mut var_labels = <Vec<String>>::sse_decode(deserializer);
         let mut var_contextRefs = <Vec<String>>::sse_decode(deserializer);
         let mut var_createdAt = <u64>::sse_decode(deserializer);
+        let mut var_topics = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_regions = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_roles = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::nostr_client::entities::MapSummaryDto {
             address: var_address,
             event_id: var_eventId,
@@ -10372,6 +10428,9 @@ impl SseDecode for crate::api::nostr_client::entities::MapSummaryDto {
             labels: var_labels,
             context_refs: var_contextRefs,
             created_at: var_createdAt,
+            topics: var_topics,
+            regions: var_regions,
+            roles: var_roles,
         };
     }
 }
@@ -11034,6 +11093,19 @@ impl SseDecode for Option<crate::api::nostr_client::entities::StorySummaryDto> {
     }
 }
 
+impl SseDecode for Option<crate::api::nostr_client::entities::TimeMapSummaryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(
+                <crate::api::nostr_client::entities::TimeMapSummaryDto>::sse_decode(deserializer),
+            );
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -11072,6 +11144,21 @@ impl SseDecode for Option<Vec<String>> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<Vec<String>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<Vec<crate::api::nostr_client::entities::TimeMapSummaryDto>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(
+                <Vec<crate::api::nostr_client::entities::TimeMapSummaryDto>>::sse_decode(
+                    deserializer,
+                ),
+            );
         } else {
             return None;
         }
@@ -11345,32 +11432,6 @@ impl SseDecode for crate::api::publish::outbox::PublishOutcomeDto {
     }
 }
 
-impl SseDecode
-    for (
-        String,
-        crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-    )
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_field0 = <String>::sse_decode(deserializer);
-        let mut var_field1 =
-            <crate::api::nostr_client::profiles_relays::RelayQualityReportDto>::sse_decode(
-                deserializer,
-            );
-        return (var_field0, var_field1);
-    }
-}
-
-impl SseDecode for (String, String) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_field0 = <String>::sse_decode(deserializer);
-        let mut var_field1 = <String>::sse_decode(deserializer);
-        return (var_field0, var_field1);
-    }
-}
-
 impl SseDecode for crate::api::publish::outbox::RelayDeliveryStatusDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -11430,6 +11491,9 @@ impl SseDecode for crate::api::nostr_client::profiles_relays::RelayManagerSnapsh
             <Vec<crate::api::nostr_client::profiles_relays::RelayListEntryDto>>::sse_decode(
                 deserializer,
             );
+        let mut var_autoDiscoverGlobalRelays = <Option<bool>>::sse_decode(deserializer);
+        let mut var_maxRelayConnections = <Option<u32>>::sse_decode(deserializer);
+        let mut var_discoveredGlobalRelays = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::nostr_client::profiles_relays::RelayManagerSnapshotDto {
             public_relays_enabled: var_publicRelaysEnabled,
             primary_earthly_relay: var_primaryEarthlyRelay,
@@ -11438,32 +11502,9 @@ impl SseDecode for crate::api::nostr_client::profiles_relays::RelayManagerSnapsh
             active_user_pubkey: var_activeUserPubkey,
             configured_relays: var_configuredRelays,
             nip65_relays: var_nip65Relays,
-        };
-    }
-}
-
-impl SseDecode for crate::api::relay_pool::RelayManagerState {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_publicRelaysEnabled = <bool>::sse_decode(deserializer);
-        let mut var_configuredRelays = <Vec<String>>::sse_decode(deserializer);
-        let mut var_activeUserPubkey = <Option<String>>::sse_decode(deserializer);
-        let mut var_nip65Entries = <Vec<
-            crate::api::nostr_client::profiles_relays::RelayListEntryDto,
-        >>::sse_decode(deserializer);
-        let mut var_relaySources =
-            <std::collections::HashMap<String, String>>::sse_decode(deserializer);
-        let mut var_qualityCache = <std::collections::HashMap<
-            String,
-            crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-        >>::sse_decode(deserializer);
-        return crate::api::relay_pool::RelayManagerState {
-            public_relays_enabled: var_publicRelaysEnabled,
-            configured_relays: var_configuredRelays,
-            active_user_pubkey: var_activeUserPubkey,
-            nip65_entries: var_nip65Entries,
-            relay_sources: var_relaySources,
-            quality_cache: var_qualityCache,
+            auto_discover_global_relays: var_autoDiscoverGlobalRelays,
+            max_relay_connections: var_maxRelayConnections,
+            discovered_global_relays: var_discoveredGlobalRelays,
         };
     }
 }
@@ -11702,6 +11743,11 @@ impl SseDecode for crate::api::nostr_client::entities::SightingSummaryDto {
         let mut var_imageUrl = <Option<String>>::sse_decode(deserializer);
         let mut var_start = <u64>::sse_decode(deserializer);
         let mut var_expiresAt = <Option<u64>>::sse_decode(deserializer);
+        let mut var_hashtags = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_labels = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_topics = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_regions = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_roles = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::nostr_client::entities::SightingSummaryDto {
             address: var_address,
             event_id: var_eventId,
@@ -11714,6 +11760,11 @@ impl SseDecode for crate::api::nostr_client::entities::SightingSummaryDto {
             image_url: var_imageUrl,
             start: var_start,
             expires_at: var_expiresAt,
+            hashtags: var_hashtags,
+            labels: var_labels,
+            topics: var_topics,
+            regions: var_regions,
+            roles: var_roles,
         };
     }
 }
@@ -11750,6 +11801,11 @@ impl SseDecode for crate::api::nostr_client::entities::StorySummaryDto {
         let mut var_presentationJson = <Option<String>>::sse_decode(deserializer);
         let mut var_referencedAddresses = <Vec<String>>::sse_decode(deserializer);
         let mut var_publishedAt = <u64>::sse_decode(deserializer);
+        let mut var_hashtags = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_labels = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_topics = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_regions = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_roles = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::nostr_client::entities::StorySummaryDto {
             address: var_address,
             event_id: var_eventId,
@@ -11762,6 +11818,63 @@ impl SseDecode for crate::api::nostr_client::entities::StorySummaryDto {
             presentation_json: var_presentationJson,
             referenced_addresses: var_referencedAddresses,
             published_at: var_publishedAt,
+            hashtags: var_hashtags,
+            labels: var_labels,
+            topics: var_topics,
+            regions: var_regions,
+            roles: var_roles,
+        };
+    }
+}
+
+impl SseDecode for crate::api::nostr_client::entities::TimeMapSummaryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_address = <String>::sse_decode(deserializer);
+        let mut var_eventId = <String>::sse_decode(deserializer);
+        let mut var_pubkey = <String>::sse_decode(deserializer);
+        let mut var_dTag = <String>::sse_decode(deserializer);
+        let mut var_slug = <Option<String>>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_summary = <Option<String>>::sse_decode(deserializer);
+        let mut var_image = <Option<String>>::sse_decode(deserializer);
+        let mut var_contentJson = <String>::sse_decode(deserializer);
+        let mut var_tagsJson = <String>::sse_decode(deserializer);
+        let mut var_referencedAddresses = <Vec<String>>::sse_decode(deserializer);
+        let mut var_contextRefs = <Vec<String>>::sse_decode(deserializer);
+        let mut var_hashtags = <Vec<String>>::sse_decode(deserializer);
+        let mut var_labels = <Vec<String>>::sse_decode(deserializer);
+        let mut var_topics = <Vec<String>>::sse_decode(deserializer);
+        let mut var_regions = <Vec<String>>::sse_decode(deserializer);
+        let mut var_roles = <Vec<String>>::sse_decode(deserializer);
+        let mut var_west = <Option<f64>>::sse_decode(deserializer);
+        let mut var_south = <Option<f64>>::sse_decode(deserializer);
+        let mut var_east = <Option<f64>>::sse_decode(deserializer);
+        let mut var_north = <Option<f64>>::sse_decode(deserializer);
+        let mut var_createdAt = <u64>::sse_decode(deserializer);
+        return crate::api::nostr_client::entities::TimeMapSummaryDto {
+            address: var_address,
+            event_id: var_eventId,
+            pubkey: var_pubkey,
+            d_tag: var_dTag,
+            slug: var_slug,
+            title: var_title,
+            summary: var_summary,
+            image: var_image,
+            content_json: var_contentJson,
+            tags_json: var_tagsJson,
+            referenced_addresses: var_referencedAddresses,
+            context_refs: var_contextRefs,
+            hashtags: var_hashtags,
+            labels: var_labels,
+            topics: var_topics,
+            regions: var_regions,
+            roles: var_roles,
+            west: var_west,
+            south: var_south,
+            east: var_east,
+            north: var_north,
+            created_at: var_createdAt,
         };
     }
 }
@@ -11996,865 +12109,877 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         6 => wire__crate__api__spike__approve_nearby_claim_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__nip46__await_nostrconnect_session_impl(
+        7 => wire__crate__api__nostr_client__profiles_relays__auto_expand_global_relays_nip66_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        8 => wire__crate__api__private_groups__build_circle_imeta_tag_impl(
+        8 => wire__crate__api__nip46__await_nostrconnect_session_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        9 => wire__crate__api__private_groups__build_multi_device_tip_plaintext_impl(
+        9 => wire__crate__api__private_groups__build_circle_imeta_tag_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        10 => {
+        10 => wire__crate__api__private_groups__build_multi_device_tip_plaintext_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        11 => {
             wire__crate__api__wallet__claim_cashu_mint_quote_impl(port, ptr, rust_vec_len, data_len)
         }
-        11 => {
+        12 => {
             wire__crate__api__wallet__claim_incoming_nutzaps_impl(port, ptr, rust_vec_len, data_len)
         }
-        12 => wire__crate__api__private_groups__clear_external_circle_signer_impl(
+        13 => wire__crate__api__private_groups__clear_external_circle_signer_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        13 => wire__crate__api__blossom__compute_sha256_hex_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__nip46__connect_nip46_bunker_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__private_groups__create_circle_invite_url_impl(
+        14 => wire__crate__api__blossom__compute_sha256_hex_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__nip46__connect_nip46_bunker_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__private_groups__create_circle_invite_url_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        16 => wire__crate__api__private_groups__create_circle_workspace_impl(
+        17 => wire__crate__api__private_groups__create_circle_workspace_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        17 => wire__crate__api__spike__create_field_session_invite_impl(
+        18 => wire__crate__api__spike__create_field_session_invite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        18 => wire__crate__api__nip46__create_nostrconnect_offer_impl(
+        19 => wire__crate__api__nip46__create_nostrconnect_offer_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        19 => wire__crate__api__private_groups__decode_circle_invite_link_impl(
+        20 => wire__crate__api__private_groups__decode_circle_invite_link_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        20 => wire__crate__api__private_groups__decode_cordn_group_ref_link_impl(
+        21 => wire__crate__api__private_groups__decode_cordn_group_ref_link_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        21 => wire__crate__api__spike__decode_field_session_invite_impl(
+        22 => wire__crate__api__spike__decode_field_session_invite_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        22 => wire__crate__api__nostr_client__entities__decode_naddr_coordinate_impl(
+        23 => wire__crate__api__nostr_client__entities__decode_naddr_coordinate_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        23 => wire__crate__api__nostr_client__profiles_relays__decode_npub_to_hex_impl(
+        24 => wire__crate__api__nostr_client__profiles_relays__decode_npub_to_hex_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        24 => wire__crate__api__blossom__default_blossom_server_url_impl(
+        25 => wire__crate__api__blossom__default_blossom_server_url_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        25 => wire__crate__api__private_groups__default_cordn_coordinator_pubkey_impl(
+        26 => wire__crate__api__private_groups__default_cordn_coordinator_pubkey_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        26 => wire__crate__api__settings__default_public_relay_urls_impl(
+        27 => wire__crate__api__settings__default_public_relay_urls_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__private_groups__delete_circle_workspace_impl(
+        28 => wire__crate__api__private_groups__delete_circle_workspace_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        28 => wire__crate__api__publish__drafts__delete_local_draft_impl(
+        29 => wire__crate__api__publish__drafts__delete_local_draft_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        29 => wire__crate__api__agent__detect_agent_vision_support_impl(
+        30 => wire__crate__api__agent__detect_agent_vision_support_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__publish__outbox__discard_outbox_item_impl(
+        31 => wire__crate__api__publish__outbox__discard_outbox_item_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        31 => wire__crate__api__spike__discover_local_atlas_bundles_impl(
+        32 => wire__crate__api__spike__discover_local_atlas_bundles_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__nostr_client__profiles_relays__discover_public_relays_nip66_impl(
+        33 => wire__crate__api__nostr_client__profiles_relays__discover_public_relays_nip66_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__private_groups__download_and_decrypt_circle_media_impl(
+        34 => wire__crate__api__private_groups__download_and_decrypt_circle_media_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__mcp_bridge__drain_mcp_mutations_impl(
+        35 => wire__crate__api__mcp_bridge__drain_mcp_mutations_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => wire__crate__api__nostr_client__profiles_relays__encode_hex_to_npub_impl(
+        36 => wire__crate__api__nostr_client__profiles_relays__encode_hex_to_npub_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        36 => wire__crate__api__nostr_client__entities__encode_naddr_coordinate_impl(
+        37 => wire__crate__api__nostr_client__entities__encode_naddr_coordinate_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        37 => wire__crate__api__agent__fetch_agent_provider_models_impl(
+        38 => wire__crate__api__agent__fetch_agent_provider_models_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        38 => wire__crate__api__nostr_client__entities__fetch_author_portfolio_impl(
+        39 => wire__crate__api__nostr_client__entities__fetch_author_portfolio_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => wire__crate__api__private_groups__fetch_circle_join_requests_impl(
+        40 => wire__crate__api__private_groups__fetch_circle_join_requests_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => wire__crate__api__nostr_client__catalog__fetch_earthly_catalog_impl(
+        41 => wire__crate__api__nostr_client__catalog__fetch_earthly_catalog_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        41 => wire__crate__api__nostr_client__entities__fetch_entity_by_address_impl(
+        42 => wire__crate__api__nostr_client__entities__fetch_entity_by_address_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__nostr_client__entities__fetch_entity_discussion_impl(
+        43 => wire__crate__api__nostr_client__entities__fetch_entity_discussion_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        43 => wire__crate__api__nostr_client__entities__fetch_entity_social_counts_impl(
+        44 => wire__crate__api__nostr_client__entities__fetch_entity_social_counts_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        44 => wire__crate__api__nostr_client__entities__fetch_inbox_items_impl(
+        45 => wire__crate__api__nostr_client__entities__fetch_inbox_items_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        45 => wire__crate__api__nostr_client__profiles_relays__fetch_lnurl_zap_invoice_impl(
+        46 => wire__crate__api__nostr_client__profiles_relays__fetch_lnurl_zap_invoice_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        46 => wire__crate__api__nostr_client__catalog__fetch_local_node_catalog_impl(
+        47 => wire__crate__api__nostr_client__catalog__fetch_local_node_catalog_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => wire__crate__api__nostr_client__entities__fetch_maps_by_addresses_impl(
+        48 => wire__crate__api__nostr_client__entities__fetch_maps_by_addresses_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__private_groups__fetch_multi_device_tip_event_impl(
+        49 => wire__crate__api__private_groups__fetch_multi_device_tip_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        49 => wire__crate__api__wallet__fetch_nip60_data_events_impl(
+        50 => wire__crate__api__wallet__fetch_nip60_data_events_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        50 => wire__crate__api__wallet__fetch_nip60_wallet_discovery_impl(
+        51 => wire__crate__api__wallet__fetch_nip60_wallet_discovery_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => {
+        52 => {
             wire__crate__api__nwc__fetch_nwc_wallet_status_impl(port, ptr, rust_vec_len, data_len)
         }
-        52 => wire__crate__api__nostr_client__profiles_relays__fetch_profiles_impl(
+        53 => wire__crate__api__nostr_client__profiles_relays__fetch_profiles_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => {
+        54 => {
             wire__crate__api__agent__fetch_research_source_impl(port, ptr, rust_vec_len, data_len)
         }
-        54 => wire__crate__api__nostr_client__profiles_relays__fetch_shoutbox_posts_impl(
+        55 => wire__crate__api__nostr_client__profiles_relays__fetch_shoutbox_posts_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        55 => wire__crate__api__nostr_client__profiles_relays__fetch_user_relay_list_impl(
+        56 => wire__crate__api__nostr_client__profiles_relays__fetch_user_relay_list_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        56 => wire__crate__api__publish__outbox__flush_outbox_queue_impl(
+        57 => wire__crate__api__publish__outbox__flush_outbox_queue_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        57 => wire__crate__api__spike__forget_nearby_peer_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__publish__keys__generate_local_nostr_keypair_impl(
+        58 => wire__crate__api__spike__forget_nearby_peer_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__publish__keys__generate_local_nostr_keypair_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        59 => wire__crate__api__geo__geo_connect_lines_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__geo__geo_create_primitive_shape_impl(
+        60 => wire__crate__api__geo__geo_connect_lines_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__geo__geo_create_primitive_shape_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        61 => {
+        62 => {
             wire__crate__api__geo__geo_difference_polygons_impl(port, ptr, rust_vec_len, data_len)
         }
-        62 => wire__crate__api__geo__geo_dissolve_lines_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__geo__geo_explode_multipart_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__geo__geo_export_gpx_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__geo__geo_export_kml_impl(port, ptr, rust_vec_len, data_len),
-        66 => {
+        63 => wire__crate__api__geo__geo_dissolve_lines_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__geo__geo_explode_multipart_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__geo__geo_export_gpx_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__geo__geo_export_kml_impl(port, ptr, rust_vec_len, data_len),
+        67 => {
             wire__crate__api__geo__geo_export_shapefile_zip_impl(port, ptr, rust_vec_len, data_len)
         }
-        67 => wire__crate__api__geo__geo_extrude_arrow_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__geo__geo_extrude_band_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__geo__geo_import_shapefile_bytes_impl(
+        68 => wire__crate__api__geo__geo_extrude_arrow_impl(port, ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__geo__geo_extrude_band_impl(port, ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__geo__geo_import_shapefile_bytes_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        70 => {
+        71 => {
             wire__crate__api__geo__geo_import_spatial_file_impl(port, ptr, rust_vec_len, data_len)
         }
-        71 => wire__crate__api__geo__geo_line_corridor_impl(port, ptr, rust_vec_len, data_len),
-        72 => {
+        72 => wire__crate__api__geo__geo_line_corridor_impl(port, ptr, rust_vec_len, data_len),
+        73 => {
             wire__crate__api__geo__geo_measure_line_meters_impl(port, ptr, rust_vec_len, data_len)
         }
-        73 => wire__crate__api__geo__geo_measure_polygon_area_m2_impl(
+        74 => wire__crate__api__geo__geo_measure_polygon_area_m2_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        74 => wire__crate__api__geo__geo_merge_to_multipart_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__geo__geo_offset_line_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__geo__geo_offset_polygon_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__geo__geo_parse_xlsx_bytes_impl(port, ptr, rust_vec_len, data_len),
-        78 => {
+        75 => wire__crate__api__geo__geo_merge_to_multipart_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__geo__geo_offset_line_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__geo__geo_offset_polygon_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__geo__geo_parse_xlsx_bytes_impl(port, ptr, rust_vec_len, data_len),
+        79 => {
             wire__crate__api__geo__geo_query_overpass_bbox_impl(port, ptr, rust_vec_len, data_len)
         }
-        79 => wire__crate__api__geo__geo_simplify_line_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__geo__geo_simplify_polygon_impl(port, ptr, rust_vec_len, data_len),
-        81 => {
+        80 => wire__crate__api__geo__geo_simplify_line_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__geo__geo_simplify_polygon_impl(port, ptr, rust_vec_len, data_len),
+        82 => {
             wire__crate__api__geo__geo_split_line_at_point_impl(port, ptr, rust_vec_len, data_len)
         }
-        82 => wire__crate__api__geo__geo_split_line_by_line_impl(port, ptr, rust_vec_len, data_len),
-        83 => {
+        83 => wire__crate__api__geo__geo_split_line_by_line_impl(port, ptr, rust_vec_len, data_len),
+        84 => {
             wire__crate__api__geo__geo_split_polygon_by_line_impl(port, ptr, rust_vec_len, data_len)
         }
-        84 => wire__crate__api__geo__geo_transform_points_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__geo__geo_union_polygons_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__geo__geo_valhalla_isochrone_impl(port, ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__geo__geo_valhalla_route_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__geo__geo_validate_draft_geojson_impl(
+        85 => wire__crate__api__geo__geo_transform_points_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__geo__geo_union_polygons_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__geo__geo_valhalla_isochrone_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__geo__geo_valhalla_route_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__geo__geo_validate_draft_geojson_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        89 => wire__crate__api__mcp_bridge__get_mcp_bridge_status_impl(
+        90 => wire__crate__api__mcp_bridge__get_mcp_bridge_status_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        90 => wire__crate__api__nostr_client__profiles_relays__get_relay_manager_snapshot_impl(
+        91 => wire__crate__api__nostr_client__profiles_relays__get_relay_manager_snapshot_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        91 => wire__crate__api__publish__keys__import_local_nostr_nsec_impl(
+        92 => wire__crate__api__publish__keys__import_local_nostr_nsec_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        92 => wire__crate__api__spike__ingest_local_blob_impl(port, ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__spike__ingest_local_pmtiles_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__spike__ingest_local_pmtiles_from_path_impl(
+        93 => wire__crate__api__spike__ingest_local_blob_impl(port, ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__spike__ingest_local_pmtiles_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__spike__ingest_local_pmtiles_from_path_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        95 => wire__crate__api__spike__init_app_impl(port, ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__wallet__init_cashu_wallet_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__relay_pool__init_relay_pool_impl(port, ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__spike__inspect_atlas_workspace_path_impl(
+        96 => wire__crate__api__spike__init_app_impl(port, ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__wallet__init_cashu_wallet_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__relay_pool__init_relay_pool_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__spike__inspect_atlas_workspace_path_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        99 => {
+        100 => {
             wire__crate__api__spike__inspect_pmtiles_header_impl(port, ptr, rust_vec_len, data_len)
         }
-        100 => wire__crate__api__spike__join_nearby_session_impl(port, ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__publish__drafts__list_local_drafts_impl(
+        101 => wire__crate__api__spike__join_nearby_session_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__publish__drafts__list_local_drafts_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        102 => wire__crate__api__publish__outbox__list_outbox_items_impl(
+        103 => wire__crate__api__publish__outbox__list_outbox_items_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        103 => {
+        104 => {
             wire__crate__api__settings__load_app_settings_impl(port, ptr, rust_vec_len, data_len)
         }
-        104 => wire__crate__api__wallet__load_cashu_wallet_state_impl(
+        105 => wire__crate__api__nostr_client__catalog__load_cached_earthly_catalog_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        105 => wire__crate__api__private_groups__load_circles_snapshot_impl(
+        106 => wire__crate__api__wallet__load_cashu_wallet_state_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        106 => wire__crate__api__publish__drafts__load_local_draft_impl(
+        107 => wire__crate__api__private_groups__load_circles_snapshot_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        107 => wire__crate__api__spike__local_node_status_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__nostr_client__profiles_relays__mark_nip66_relay_added_impl(
+        108 => wire__crate__api__publish__drafts__load_local_draft_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        109 => wire__crate__api__spike__nearby_peers_status_impl(port, ptr, rust_vec_len, data_len),
-        110 => wire__crate__api__nip46__nip46_nip44_decrypt_impl(port, ptr, rust_vec_len, data_len),
-        111 => wire__crate__api__nip46__nip46_nip44_encrypt_impl(port, ptr, rust_vec_len, data_len),
-        112 => wire__crate__api__spike__outbox_summary_impl(port, ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__wallet__parse_nip60_wallet_relays_from_json_impl(
+        109 => wire__crate__api__spike__local_node_status_impl(port, ptr, rust_vec_len, data_len),
+        110 => wire__crate__api__nostr_client__profiles_relays__mark_nip66_relay_added_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        114 => wire__crate__api__nwc__parse_nwc_uri_impl(port, ptr, rust_vec_len, data_len),
-        115 => {
+        111 => wire__crate__api__spike__nearby_peers_status_impl(port, ptr, rust_vec_len, data_len),
+        112 => wire__crate__api__nip46__nip46_nip44_decrypt_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__nip46__nip46_nip44_encrypt_impl(port, ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__spike__outbox_summary_impl(port, ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__wallet__parse_nip60_wallet_relays_from_json_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        116 => wire__crate__api__nwc__parse_nwc_uri_impl(port, ptr, rust_vec_len, data_len),
+        117 => {
             wire__crate__api__wallet__pay_bolt11_via_cashu_impl(port, ptr, rust_vec_len, data_len)
         }
-        116 => wire__crate__api__nwc__pay_invoice_via_nwc_impl(port, ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__private_groups__poll_and_auto_approve_circle_requests_impl(
+        118 => wire__crate__api__nwc__pay_invoice_via_nwc_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__private_groups__poll_and_auto_approve_circle_requests_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        118 => wire__crate__api__private_groups__prepare_circle_encrypted_media_impl(
+        120 => wire__crate__api__private_groups__prepare_circle_encrypted_media_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        119 => wire__crate__api__private_groups__prepare_multi_device_publish_impl(
+        121 => wire__crate__api__private_groups__prepare_multi_device_publish_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        120 => wire__crate__api__publish__events__prepare_unsigned_atlas_event_impl(
+        122 => wire__crate__api__publish__events__prepare_unsigned_atlas_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        121 => wire__crate__api__publish__events__prepare_unsigned_beacon_event_impl(
+        123 => wire__crate__api__publish__events__prepare_unsigned_beacon_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        122 => wire__crate__api__blossom__prepare_unsigned_blossom_upload_auth_impl(
+        124 => wire__crate__api__blossom__prepare_unsigned_blossom_upload_auth_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        123 => wire__crate__api__publish__events__prepare_unsigned_comment_event_impl(
+        125 => wire__crate__api__publish__events__prepare_unsigned_comment_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        124 => wire__crate__api__publish__events__prepare_unsigned_deletion_event_impl(
+        126 => wire__crate__api__publish__events__prepare_unsigned_deletion_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        125 => wire__crate__api__publish__events__prepare_unsigned_map_event_impl(
+        127 => wire__crate__api__publish__events__prepare_unsigned_map_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        126 => wire__crate__api__private_groups__prepare_unsigned_multi_device_tip_event_impl(
+        128 => wire__crate__api__private_groups__prepare_unsigned_multi_device_tip_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        127 => wire__crate__api__publish__events__prepare_unsigned_profile_event_impl(
+        129 => wire__crate__api__publish__events__prepare_unsigned_profile_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        128 => wire__crate__api__publish__events__prepare_unsigned_proposal_event_impl(
+        130 => wire__crate__api__publish__events__prepare_unsigned_proposal_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        129 => wire__crate__api__publish__events__prepare_unsigned_proposal_status_event_impl(
+        131 => wire__crate__api__publish__events__prepare_unsigned_proposal_status_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        130 => wire__crate__api__publish__events__prepare_unsigned_reaction_event_impl(
+        132 => wire__crate__api__publish__events__prepare_unsigned_reaction_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        131 => wire__crate__api__publish__events__prepare_unsigned_relay_list_event_impl(
+        133 => wire__crate__api__publish__events__prepare_unsigned_relay_list_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        132 => wire__crate__api__publish__events__prepare_unsigned_shoutbox_post_impl(
+        134 => wire__crate__api__publish__events__prepare_unsigned_shoutbox_post_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        133 => wire__crate__api__publish__events__prepare_unsigned_sighting_event_impl(
+        135 => wire__crate__api__publish__events__prepare_unsigned_sighting_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        134 => wire__crate__api__publish__events__prepare_unsigned_story_event_impl(
+        136 => wire__crate__api__publish__events__prepare_unsigned_story_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        135 => wire__crate__api__publish__events__prepare_unsigned_story_proposal_event_impl(
+        137 => wire__crate__api__publish__events__prepare_unsigned_story_proposal_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        136 => wire__crate__api__publish__events__prepare_unsigned_zap_request_event_impl(
+        138 => wire__crate__api__publish__events__prepare_unsigned_zap_request_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        137 => wire__crate__api__nostr_client__profiles_relays__probe_relays_health_impl(
+        139 => wire__crate__api__nostr_client__profiles_relays__probe_relays_health_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        138 => wire__crate__api__nostr_client__profiles_relays__probe_relays_quality_impl(
+        140 => wire__crate__api__nostr_client__profiles_relays__probe_relays_quality_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        139 => wire__crate__api__nostr_client__profiles_relays__pubkey_to_npub_impl(
+        141 => wire__crate__api__nostr_client__profiles_relays__pubkey_to_npub_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        140 => wire__crate__api__private_groups__publish_multi_device_snapshot_direct_impl(
+        142 => wire__crate__api__private_groups__publish_multi_device_snapshot_direct_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        141 => wire__crate__api__publish__outbox__publish_nearby_event_via_outbox_impl(
+        143 => wire__crate__api__publish__outbox__publish_nearby_event_via_outbox_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        142 => wire__crate__api__wallet__publish_nip61_nutzap_info_impl(
+        144 => wire__crate__api__wallet__publish_nip61_nutzap_info_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        143 => wire__crate__api__publish__outbox__publish_signed_event_via_outbox_impl(
+        145 => wire__crate__api__publish__outbox__publish_signed_event_via_outbox_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        144 => wire__crate__api__private_groups__publish_signed_multi_device_tip_event_impl(
+        146 => wire__crate__api__private_groups__publish_signed_multi_device_tip_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        145 => {
+        147 => {
             wire__crate__api__wallet__receive_cashu_token_impl(port, ptr, rust_vec_len, data_len)
         }
-        146 => wire__crate__api__spike__refresh_nearby_peer_impl(port, ptr, rust_vec_len, data_len),
-        147 => wire__crate__api__private_groups__register_external_circle_signer_impl(
+        148 => wire__crate__api__spike__refresh_nearby_peer_impl(port, ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__private_groups__register_external_circle_signer_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        148 => wire__crate__api__spike__reject_nearby_claim_impl(port, ptr, rust_vec_len, data_len),
-        149 => wire__crate__api__relay_pool__relay_manager_state_default_impl(
+        150 => wire__crate__api__spike__reject_nearby_claim_impl(port, ptr, rust_vec_len, data_len),
+        151 => wire__crate__api__nostr_client__profiles_relays__relay_nip_11_info_dto_default_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        150 => wire__crate__api__nostr_client__profiles_relays__relay_nip_11_info_dto_default_impl(
+        152 => wire__crate__api__wallet__remove_cashu_mint_impl(port, ptr, rust_vec_len, data_len),
+        153 => wire__crate__api__private_groups__remove_circle_member_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        151 => wire__crate__api__wallet__remove_cashu_mint_impl(port, ptr, rust_vec_len, data_len),
-        152 => wire__crate__api__private_groups__remove_circle_member_impl(
+        154 => wire__crate__api__private_groups__repair_circle_sync_state_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        153 => wire__crate__api__private_groups__repair_circle_sync_state_impl(
+        155 => wire__crate__api__wallet__request_cashu_mint_quote_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        154 => wire__crate__api__wallet__request_cashu_mint_quote_impl(
+        156 => wire__crate__api__private_groups__request_join_circle_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        155 => wire__crate__api__private_groups__request_join_circle_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        156 => {
+        157 => {
             wire__crate__api__spike__resolve_local_blob_url_impl(port, ptr, rust_vec_len, data_len)
         }
-        157 => wire__crate__api__nostr_client__blob_media__resolve_map_blob_geojson_impl(
+        158 => wire__crate__api__nostr_client__blob_media__resolve_map_blob_geojson_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        158 => wire__crate__api__private_groups__respond_circle_dataset_proposal_impl(
+        159 => wire__crate__api__private_groups__respond_circle_dataset_proposal_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        159 => wire__crate__api__publish__outbox__retry_outbox_item_impl(
+        160 => wire__crate__api__publish__outbox__retry_outbox_item_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        160 => wire__crate__api__nostr_client__search_geo__reverse_geocode_location_impl(
+        161 => wire__crate__api__nostr_client__search_geo__reverse_geocode_location_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        161 => wire__crate__api__spike__revoke_nearby_peer_impl(port, ptr, rust_vec_len, data_len),
-        162 => {
+        162 => wire__crate__api__spike__revoke_nearby_peer_impl(port, ptr, rust_vec_len, data_len),
+        163 => {
             wire__crate__api__agent__run_earthly_agent_turn_impl(port, ptr, rust_vec_len, data_len)
         }
-        163 => {
+        164 => {
             wire__crate__api__settings__save_app_settings_impl(port, ptr, rust_vec_len, data_len)
         }
-        164 => wire__crate__api__publish__drafts__save_local_draft_impl(
+        165 => wire__crate__api__publish__drafts__save_local_draft_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        165 => wire__crate__api__nostr_client__search_geo__search_places_impl(
+        166 => wire__crate__api__nostr_client__search_geo__search_places_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        166 => wire__crate__api__nostr_client__search_geo__search_relay_catalog_nip50_impl(
+        167 => wire__crate__api__nostr_client__search_geo__search_relay_catalog_nip50_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        167 => wire__crate__api__wallet__send_cashu_token_impl(port, ptr, rust_vec_len, data_len),
-        168 => wire__crate__api__private_groups__send_circle_comment_impl(
+        168 => wire__crate__api__wallet__send_cashu_token_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__private_groups__send_circle_comment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        169 => wire__crate__api__private_groups__send_circle_comment_with_media_impl(
+        170 => wire__crate__api__private_groups__send_circle_comment_with_media_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        170 => wire__crate__api__private_groups__send_circle_dataset_impl(
+        171 => wire__crate__api__private_groups__send_circle_dataset_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        171 => wire__crate__api__private_groups__send_circle_dataset_proposal_impl(
+        172 => wire__crate__api__private_groups__send_circle_dataset_proposal_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        172 => wire__crate__api__private_groups__send_circle_dataset_with_media_impl(
+        173 => wire__crate__api__private_groups__send_circle_dataset_with_media_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        173 => wire__crate__api__wallet__send_nip61_nutzap_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__private_groups__set_circle_administrator_impl(
+        174 => wire__crate__api__wallet__send_nip61_nutzap_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__private_groups__set_circle_administrator_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        175 => wire__crate__api__private_groups__set_circle_auto_approve_impl(
+        176 => wire__crate__api__private_groups__set_circle_auto_approve_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        176 => wire__crate__api__settings__set_public_relays_enabled_impl(
+        177 => wire__crate__api__settings__set_public_relays_enabled_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        177 => wire__crate__api__settings__set_settings_master_key_impl(
+        178 => wire__crate__api__settings__set_relay_pool_preferences_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        178 => wire__crate__api__spike__shutdown_local_node_impl(port, ptr, rust_vec_len, data_len),
-        179 => wire__crate__api__nip46__sign_event_with_nip46_bunker_impl(
+        179 => wire__crate__api__settings__set_settings_master_key_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        180 => wire__crate__api__publish__keys__sign_event_with_nsec_impl(
+        180 => wire__crate__api__spike__shutdown_local_node_impl(port, ptr, rust_vec_len, data_len),
+        181 => wire__crate__api__nip46__sign_event_with_nip46_bunker_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        181 => wire__crate__api__spike__start_local_node_impl(port, ptr, rust_vec_len, data_len),
-        182 => {
+        182 => wire__crate__api__publish__keys__sign_event_with_nsec_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        183 => wire__crate__api__spike__start_local_node_impl(port, ptr, rust_vec_len, data_len),
+        184 => {
             wire__crate__api__spike__start_local_node_fips_impl(port, ptr, rust_vec_len, data_len)
         }
-        183 => {
+        185 => {
             wire__crate__api__spike__start_local_node_lan_impl(port, ptr, rust_vec_len, data_len)
         }
-        184 => {
+        186 => {
             wire__crate__api__mcp_bridge__start_mcp_bridge_impl(port, ptr, rust_vec_len, data_len)
         }
-        185 => {
+        187 => {
             wire__crate__api__mcp_bridge__stop_mcp_bridge_impl(port, ptr, rust_vec_len, data_len)
         }
-        186 => wire__crate__api__private_groups__stream_circle_updates_impl(
+        188 => wire__crate__api__private_groups__stream_circle_updates_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        187 => wire__crate__api__agent__stream_earthly_agent_turn_impl(
+        189 => wire__crate__api__agent__stream_earthly_agent_turn_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        188 => wire__crate__api__nostr_client__catalog__subscribe_earthly_relay_stream_impl(
+        190 => wire__crate__api__nostr_client__catalog__subscribe_earthly_relay_stream_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        189 => wire__crate__api__private_groups__sync_all_circle_workspaces_readonly_impl(
+        191 => wire__crate__api__private_groups__sync_all_circle_workspaces_readonly_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        190 => wire__crate__api__private_groups__sync_circle_workspace_impl(
+        192 => wire__crate__api__private_groups__sync_circle_workspace_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        191 => wire__crate__api__private_groups__sync_circle_workspace_readonly_impl(
+        193 => wire__crate__api__private_groups__sync_circle_workspace_readonly_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        192 => {
+        194 => {
             wire__crate__api__mcp_bridge__sync_mcp_workspace_impl(port, ptr, rust_vec_len, data_len)
         }
-        193 => wire__crate__api__private_groups__sync_multi_device_direct_impl(
+        195 => wire__crate__api__private_groups__sync_multi_device_direct_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        194 => wire__crate__api__spike__sync_nearby_peer_impl(port, ptr, rust_vec_len, data_len),
-        195 => wire__crate__api__wallet__sync_nip60_wallet_impl(port, ptr, rust_vec_len, data_len),
-        196 => wire__crate__api__wallet__sync_nip60_wallet_with_bunker_impl(
+        196 => wire__crate__api__spike__sync_nearby_peer_impl(port, ptr, rust_vec_len, data_len),
+        197 => wire__crate__api__wallet__sync_nip60_wallet_impl(port, ptr, rust_vec_len, data_len),
+        198 => wire__crate__api__wallet__sync_nip60_wallet_with_bunker_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        197 => wire__crate__api__nostr_client__profiles_relays__sync_user_nip65_relays_impl(
+        199 => wire__crate__api__nostr_client__profiles_relays__sync_user_nip65_relays_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        198 => wire__crate__api__blossom__upload_blob_to_blossom_impl(
+        200 => wire__crate__api__blossom__upload_blob_to_blossom_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        199 => wire__crate__api__publish__validation__validate_map_against_atlas_schema_impl(
+        201 => wire__crate__api__publish__validation__validate_map_against_atlas_schema_impl(
             port,
             ptr,
             rust_vec_len,
@@ -13041,6 +13166,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::settings::AppSettingsDto {
             self.agent_auto_pay_cashu.into_into_dart().into_dart(),
             self.agent_cashu_max_sats.into_into_dart().into_dart(),
             self.public_relays_enabled.into_into_dart().into_dart(),
+            self.auto_discover_global_relays
+                .into_into_dart()
+                .into_dart(),
+            self.max_relay_connections.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13142,6 +13271,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::nostr_client::entities::Atlas
             self.schema_hash.into_into_dart().into_dart(),
             self.schema_json.into_into_dart().into_dart(),
             self.created_at.into_into_dart().into_dart(),
+            self.labels.into_into_dart().into_dart(),
+            self.topics.into_into_dart().into_dart(),
+            self.regions.into_into_dart().into_dart(),
+            self.roles.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13771,6 +13904,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::nostr_client::catalog::Earthl
             self.atlases.into_into_dart().into_dart(),
             self.sightings.into_into_dart().into_dart(),
             self.beacons.into_into_dart().into_dart(),
+            self.time_maps.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13894,6 +14028,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::nostr_client::entities::GeoCo
             self.parent_address.into_into_dart().into_dart(),
             self.parent_event_id.into_into_dart().into_dart(),
             self.created_at.into_into_dart().into_dart(),
+            self.step_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14036,6 +14171,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::nostr_client::entities::LiveB
             self.image_url.into_into_dart().into_dart(),
             self.expires_at.into_into_dart().into_dart(),
             self.created_at.into_into_dart().into_dart(),
+            self.hashtags.into_into_dart().into_dart(),
+            self.labels.into_into_dart().into_dart(),
+            self.topics.into_into_dart().into_dart(),
+            self.regions.into_into_dart().into_dart(),
+            self.roles.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14062,6 +14202,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::nostr_client::catalog::LiveRe
             self.atlas.into_into_dart().into_dart(),
             self.sighting.into_into_dart().into_dart(),
             self.beacon.into_into_dart().into_dart(),
+            self.time_map.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -14221,6 +14362,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::nostr_client::entities::MapSu
             self.labels.into_into_dart().into_dart(),
             self.context_refs.into_into_dart().into_dart(),
             self.created_at.into_into_dart().into_dart(),
+            self.topics.into_into_dart().into_dart(),
+            self.regions.into_into_dart().into_dart(),
+            self.roles.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -15160,6 +15304,11 @@ impl flutter_rust_bridge::IntoDart
             self.active_user_pubkey.into_into_dart().into_dart(),
             self.configured_relays.into_into_dart().into_dart(),
             self.nip65_relays.into_into_dart().into_dart(),
+            self.auto_discover_global_relays
+                .into_into_dart()
+                .into_dart(),
+            self.max_relay_connections.into_into_dart().into_dart(),
+            self.discovered_global_relays.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -15174,31 +15323,6 @@ impl
     > for crate::api::nostr_client::profiles_relays::RelayManagerSnapshotDto
 {
     fn into_into_dart(self) -> crate::api::nostr_client::profiles_relays::RelayManagerSnapshotDto {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::relay_pool::RelayManagerState {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.public_relays_enabled.into_into_dart().into_dart(),
-            self.configured_relays.into_into_dart().into_dart(),
-            self.active_user_pubkey.into_into_dart().into_dart(),
-            self.nip65_entries.into_into_dart().into_dart(),
-            self.relay_sources.into_into_dart().into_dart(),
-            self.quality_cache.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::api::relay_pool::RelayManagerState
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::relay_pool::RelayManagerState>
-    for crate::api::relay_pool::RelayManagerState
-{
-    fn into_into_dart(self) -> crate::api::relay_pool::RelayManagerState {
         self
     }
 }
@@ -15466,6 +15590,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::nostr_client::entities::Sight
             self.image_url.into_into_dart().into_dart(),
             self.start.into_into_dart().into_dart(),
             self.expires_at.into_into_dart().into_dart(),
+            self.hashtags.into_into_dart().into_dart(),
+            self.labels.into_into_dart().into_dart(),
+            self.topics.into_into_dart().into_dart(),
+            self.regions.into_into_dart().into_dart(),
+            self.roles.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -15520,6 +15649,11 @@ impl flutter_rust_bridge::IntoDart for crate::api::nostr_client::entities::Story
             self.presentation_json.into_into_dart().into_dart(),
             self.referenced_addresses.into_into_dart().into_dart(),
             self.published_at.into_into_dart().into_dart(),
+            self.hashtags.into_into_dart().into_dart(),
+            self.labels.into_into_dart().into_dart(),
+            self.topics.into_into_dart().into_dart(),
+            self.regions.into_into_dart().into_dart(),
+            self.roles.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -15532,6 +15666,47 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::nostr_client::entities::Story
     for crate::api::nostr_client::entities::StorySummaryDto
 {
     fn into_into_dart(self) -> crate::api::nostr_client::entities::StorySummaryDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::nostr_client::entities::TimeMapSummaryDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.address.into_into_dart().into_dart(),
+            self.event_id.into_into_dart().into_dart(),
+            self.pubkey.into_into_dart().into_dart(),
+            self.d_tag.into_into_dart().into_dart(),
+            self.slug.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.summary.into_into_dart().into_dart(),
+            self.image.into_into_dart().into_dart(),
+            self.content_json.into_into_dart().into_dart(),
+            self.tags_json.into_into_dart().into_dart(),
+            self.referenced_addresses.into_into_dart().into_dart(),
+            self.context_refs.into_into_dart().into_dart(),
+            self.hashtags.into_into_dart().into_dart(),
+            self.labels.into_into_dart().into_dart(),
+            self.topics.into_into_dart().into_dart(),
+            self.regions.into_into_dart().into_dart(),
+            self.roles.into_into_dart().into_dart(),
+            self.west.into_into_dart().into_dart(),
+            self.south.into_into_dart().into_dart(),
+            self.east.into_into_dart().into_dart(),
+            self.north.into_into_dart().into_dart(),
+            self.created_at.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::nostr_client::entities::TimeMapSummaryDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::nostr_client::entities::TimeMapSummaryDto>
+    for crate::api::nostr_client::entities::TimeMapSummaryDto
+{
+    fn into_into_dart(self) -> crate::api::nostr_client::entities::TimeMapSummaryDto {
         self
     }
 }
@@ -15738,28 +15913,6 @@ impl SseEncode for flutter_rust_bridge::DartOpaque {
     }
 }
 
-impl SseEncode for std::collections::HashMap<String, String> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <Vec<(String, String)>>::sse_encode(self.into_iter().collect(), serializer);
-    }
-}
-
-impl SseEncode
-    for std::collections::HashMap<
-        String,
-        crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-    >
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <Vec<(
-            String,
-            crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-        )>>::sse_encode(self.into_iter().collect(), serializer);
-    }
-}
-
 impl SseEncode
     for StreamSink<
         crate::api::agent::AgentStreamEventDto,
@@ -15912,6 +16065,8 @@ impl SseEncode for crate::api::settings::AppSettingsDto {
         <bool>::sse_encode(self.agent_auto_pay_cashu, serializer);
         <u32>::sse_encode(self.agent_cashu_max_sats, serializer);
         <Option<bool>>::sse_encode(self.public_relays_enabled, serializer);
+        <Option<bool>>::sse_encode(self.auto_discover_global_relays, serializer);
+        <Option<u32>>::sse_encode(self.max_relay_connections, serializer);
     }
 }
 
@@ -15961,6 +16116,10 @@ impl SseEncode for crate::api::nostr_client::entities::AtlasSummaryDto {
         <Option<String>>::sse_encode(self.schema_hash, serializer);
         <Option<String>>::sse_encode(self.schema_json, serializer);
         <u64>::sse_encode(self.created_at, serializer);
+        <Option<Vec<String>>>::sse_encode(self.labels, serializer);
+        <Option<Vec<String>>>::sse_encode(self.topics, serializer);
+        <Option<Vec<String>>>::sse_encode(self.regions, serializer);
+        <Option<Vec<String>>>::sse_encode(self.roles, serializer);
     }
 }
 
@@ -16324,6 +16483,10 @@ impl SseEncode for crate::api::nostr_client::catalog::EarthlyCatalogSnapshot {
             self.beacons,
             serializer,
         );
+        <Option<Vec<crate::api::nostr_client::entities::TimeMapSummaryDto>>>::sse_encode(
+            self.time_maps,
+            serializer,
+        );
     }
 }
 
@@ -16393,6 +16556,7 @@ impl SseEncode for crate::api::nostr_client::entities::GeoCommentDto {
         <Option<String>>::sse_encode(self.parent_address, serializer);
         <Option<String>>::sse_encode(self.parent_event_id, serializer);
         <u64>::sse_encode(self.created_at, serializer);
+        <Option<String>>::sse_encode(self.step_id, serializer);
     }
 }
 
@@ -16885,34 +17049,6 @@ impl SseEncode for Vec<crate::api::nostr_client::profiles_relays::ProfileMetadat
     }
 }
 
-impl SseEncode
-    for Vec<(
-        String,
-        crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-    )>
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <(
-                String,
-                crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-            )>::sse_encode(item, serializer);
-        }
-    }
-}
-
-impl SseEncode for Vec<(String, String)> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <(String, String)>::sse_encode(item, serializer);
-        }
-    }
-}
-
 impl SseEncode for Vec<crate::api::publish::outbox::RelayDeliveryStatusDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -17031,6 +17167,16 @@ impl SseEncode for Vec<crate::api::nostr_client::entities::StorySummaryDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::nostr_client::entities::TimeMapSummaryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::nostr_client::entities::TimeMapSummaryDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::geo::XlsxSheetDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -17054,6 +17200,11 @@ impl SseEncode for crate::api::nostr_client::entities::LiveBeaconDto {
         <Option<String>>::sse_encode(self.image_url, serializer);
         <Option<u64>>::sse_encode(self.expires_at, serializer);
         <u64>::sse_encode(self.created_at, serializer);
+        <Option<Vec<String>>>::sse_encode(self.hashtags, serializer);
+        <Option<Vec<String>>>::sse_encode(self.labels, serializer);
+        <Option<Vec<String>>>::sse_encode(self.topics, serializer);
+        <Option<Vec<String>>>::sse_encode(self.regions, serializer);
+        <Option<Vec<String>>>::sse_encode(self.roles, serializer);
     }
 }
 
@@ -17077,6 +17228,10 @@ impl SseEncode for crate::api::nostr_client::catalog::LiveRelayEventDto {
         );
         <Option<crate::api::nostr_client::entities::LiveBeaconDto>>::sse_encode(
             self.beacon,
+            serializer,
+        );
+        <Option<crate::api::nostr_client::entities::TimeMapSummaryDto>>::sse_encode(
+            self.time_map,
             serializer,
         );
     }
@@ -17165,6 +17320,9 @@ impl SseEncode for crate::api::nostr_client::entities::MapSummaryDto {
         <Vec<String>>::sse_encode(self.labels, serializer);
         <Vec<String>>::sse_encode(self.context_refs, serializer);
         <u64>::sse_encode(self.created_at, serializer);
+        <Option<Vec<String>>>::sse_encode(self.topics, serializer);
+        <Option<Vec<String>>>::sse_encode(self.regions, serializer);
+        <Option<Vec<String>>>::sse_encode(self.roles, serializer);
     }
 }
 
@@ -17618,6 +17776,16 @@ impl SseEncode for Option<crate::api::nostr_client::entities::StorySummaryDto> {
     }
 }
 
+impl SseEncode for Option<crate::api::nostr_client::entities::TimeMapSummaryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::nostr_client::entities::TimeMapSummaryDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<u16> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -17654,6 +17822,18 @@ impl SseEncode for Option<Vec<String>> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <Vec<String>>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<Vec<crate::api::nostr_client::entities::TimeMapSummaryDto>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<crate::api::nostr_client::entities::TimeMapSummaryDto>>::sse_encode(
+                value, serializer,
+            );
         }
     }
 }
@@ -17821,29 +18001,6 @@ impl SseEncode for crate::api::publish::outbox::PublishOutcomeDto {
     }
 }
 
-impl SseEncode
-    for (
-        String,
-        crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-    )
-{
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.0, serializer);
-        <crate::api::nostr_client::profiles_relays::RelayQualityReportDto>::sse_encode(
-            self.1, serializer,
-        );
-    }
-}
-
-impl SseEncode for (String, String) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.0, serializer);
-        <String>::sse_encode(self.1, serializer);
-    }
-}
-
 impl SseEncode for crate::api::publish::outbox::RelayDeliveryStatusDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -17888,24 +18045,9 @@ impl SseEncode for crate::api::nostr_client::profiles_relays::RelayManagerSnapsh
             self.nip65_relays,
             serializer,
         );
-    }
-}
-
-impl SseEncode for crate::api::relay_pool::RelayManagerState {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <bool>::sse_encode(self.public_relays_enabled, serializer);
-        <Vec<String>>::sse_encode(self.configured_relays, serializer);
-        <Option<String>>::sse_encode(self.active_user_pubkey, serializer);
-        <Vec<crate::api::nostr_client::profiles_relays::RelayListEntryDto>>::sse_encode(
-            self.nip65_entries,
-            serializer,
-        );
-        <std::collections::HashMap<String, String>>::sse_encode(self.relay_sources, serializer);
-        <std::collections::HashMap<
-            String,
-            crate::api::nostr_client::profiles_relays::RelayQualityReportDto,
-        >>::sse_encode(self.quality_cache, serializer);
+        <Option<bool>>::sse_encode(self.auto_discover_global_relays, serializer);
+        <Option<u32>>::sse_encode(self.max_relay_connections, serializer);
+        <Option<Vec<String>>>::sse_encode(self.discovered_global_relays, serializer);
     }
 }
 
@@ -18051,6 +18193,11 @@ impl SseEncode for crate::api::nostr_client::entities::SightingSummaryDto {
         <Option<String>>::sse_encode(self.image_url, serializer);
         <u64>::sse_encode(self.start, serializer);
         <Option<u64>>::sse_encode(self.expires_at, serializer);
+        <Option<Vec<String>>>::sse_encode(self.hashtags, serializer);
+        <Option<Vec<String>>>::sse_encode(self.labels, serializer);
+        <Option<Vec<String>>>::sse_encode(self.topics, serializer);
+        <Option<Vec<String>>>::sse_encode(self.regions, serializer);
+        <Option<Vec<String>>>::sse_encode(self.roles, serializer);
     }
 }
 
@@ -18079,6 +18226,39 @@ impl SseEncode for crate::api::nostr_client::entities::StorySummaryDto {
         <Option<String>>::sse_encode(self.presentation_json, serializer);
         <Vec<String>>::sse_encode(self.referenced_addresses, serializer);
         <u64>::sse_encode(self.published_at, serializer);
+        <Option<Vec<String>>>::sse_encode(self.hashtags, serializer);
+        <Option<Vec<String>>>::sse_encode(self.labels, serializer);
+        <Option<Vec<String>>>::sse_encode(self.topics, serializer);
+        <Option<Vec<String>>>::sse_encode(self.regions, serializer);
+        <Option<Vec<String>>>::sse_encode(self.roles, serializer);
+    }
+}
+
+impl SseEncode for crate::api::nostr_client::entities::TimeMapSummaryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.address, serializer);
+        <String>::sse_encode(self.event_id, serializer);
+        <String>::sse_encode(self.pubkey, serializer);
+        <String>::sse_encode(self.d_tag, serializer);
+        <Option<String>>::sse_encode(self.slug, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <Option<String>>::sse_encode(self.summary, serializer);
+        <Option<String>>::sse_encode(self.image, serializer);
+        <String>::sse_encode(self.content_json, serializer);
+        <String>::sse_encode(self.tags_json, serializer);
+        <Vec<String>>::sse_encode(self.referenced_addresses, serializer);
+        <Vec<String>>::sse_encode(self.context_refs, serializer);
+        <Vec<String>>::sse_encode(self.hashtags, serializer);
+        <Vec<String>>::sse_encode(self.labels, serializer);
+        <Vec<String>>::sse_encode(self.topics, serializer);
+        <Vec<String>>::sse_encode(self.regions, serializer);
+        <Vec<String>>::sse_encode(self.roles, serializer);
+        <Option<f64>>::sse_encode(self.west, serializer);
+        <Option<f64>>::sse_encode(self.south, serializer);
+        <Option<f64>>::sse_encode(self.east, serializer);
+        <Option<f64>>::sse_encode(self.north, serializer);
+        <u64>::sse_encode(self.created_at, serializer);
     }
 }
 

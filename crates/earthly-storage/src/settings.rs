@@ -17,16 +17,41 @@ pub const PRIMARY_EARTHLY_RELAY: &str = "wss://relay.earthly.city";
 
 /// Well-known production public Nostr relays connected by default alongside the Earthly relay.
 pub const DEFAULT_PUBLIC_RELAYS: &[&str] = &[
-    "wss://relay.damus.io",
-    "wss://nos.lol",
     "wss://relay.primal.net",
+    "wss://nos.lol",
+    "wss://relay.ditto.pub",
+    "wss://nostr.mom",
+    "wss://nostr.bitcoiner.social",
+    "wss://relay.damus.io",
 ];
 
-/// Specialized profile & NIP-65 discovery relay used for kind 0 / 10002 lookups.
+/// Newly added v2 public relays merged during `v1 -> v2` settings migration without
+/// overriding relays a v1 user intentionally removed.
+pub const V2_ADDED_PUBLIC_RELAYS: &[&str] = &[
+    "wss://relay.ditto.pub",
+    "wss://nostr.mom",
+    "wss://nostr.bitcoiner.social",
+];
+
+/// Specialized profile & NIP-65 discovery relay (primary legacy constant).
 pub const PROFILE_DISCOVERY_RELAY: &str = "wss://purplepag.es";
 
-/// Schema version for default public relay migration from v0.2.0 Earthly-only installs.
-pub const CURRENT_RELAY_MIGRATION_VERSION: u32 = 1;
+/// Amethyst-style dedicated Indexer Relays for fast `kind 0` metadata and `kind 10002`
+/// NIP-65 outbox relay list lookups across the global network.
+pub const DEFAULT_INDEXER_RELAYS: &[&str] = &[
+    "wss://purplepag.es",
+    "wss://indexer.coracle.social",
+    "wss://directory.yabu.me",
+    "wss://profiles.nostr1.com",
+];
+
+/// Default target maximum concurrent relay connections in the global pool.
+pub const DEFAULT_MAX_RELAY_CONNECTIONS: u32 = 24;
+pub const MIN_MAX_RELAY_CONNECTIONS: u32 = 8;
+pub const MAX_MAX_RELAY_CONNECTIONS: u32 = 48;
+
+/// Schema version for default public relay migration.
+pub const CURRENT_RELAY_MIGRATION_VERSION: u32 = 2;
 
 /// Canonical production relay list: Earthly primary relay followed by default public relays.
 pub fn default_production_relay_urls() -> Vec<String> {
@@ -91,6 +116,14 @@ fn dedup_normalized_relays(urls: impl IntoIterator<Item = String>) -> Vec<String
 
 fn default_public_relays_enabled() -> bool {
     true
+}
+
+fn default_auto_discover_global_relays() -> bool {
+    true
+}
+
+fn default_max_relay_connections() -> u32 {
+    DEFAULT_MAX_RELAY_CONNECTIONS
 }
 
 fn default_cordn_pubkey() -> String {
@@ -245,6 +278,10 @@ pub struct PersistedAppSettings {
     pub agent_cashu_max_sats: u32,
     #[serde(default = "default_public_relays_enabled")]
     pub public_relays_enabled: bool,
+    #[serde(default = "default_auto_discover_global_relays")]
+    pub auto_discover_global_relays: bool,
+    #[serde(default = "default_max_relay_connections")]
+    pub max_relay_connections: u32,
     #[serde(default)]
     pub relay_migration_version: u32,
 }
@@ -287,6 +324,8 @@ impl Default for PersistedAppSettings {
             agent_auto_pay_cashu: false,
             agent_cashu_max_sats: default_agent_cashu_max_sats(),
             public_relays_enabled: default_public_relays_enabled(),
+            auto_discover_global_relays: default_auto_discover_global_relays(),
+            max_relay_connections: default_max_relay_connections(),
             relay_migration_version: CURRENT_RELAY_MIGRATION_VERSION,
         }
     }
@@ -384,11 +423,21 @@ impl AppSettingsStore {
                         vec![PRIMARY_EARTHLY_RELAY.to_owned()]
                     };
                 }
-                // One-time transparent upgrade migration from v0.2.0 installs that only
-                // persisted `["wss://relay.earthly.city"]` (preserving all custom relays).
+                // Transparent upgrade migrations:
+                // - v0 -> v2: v0.2.0 Earthly-only installs gain all DEFAULT_PUBLIC_RELAYS
+                // - v1 -> v2: v0.2.1..v0.2.5 installs gain newly added V2_ADDED_PUBLIC_RELAYS
+                //   without re-adding relays a v1 user intentionally removed.
+                parsed.max_relay_connections = parsed
+                    .max_relay_connections
+                    .clamp(MIN_MAX_RELAY_CONNECTIONS, MAX_MAX_RELAY_CONNECTIONS);
                 if parsed.relay_migration_version < CURRENT_RELAY_MIGRATION_VERSION {
                     if parsed.public_relays_enabled {
-                        for relay in DEFAULT_PUBLIC_RELAYS {
+                        let to_merge: &[&str] = if parsed.relay_migration_version == 0 {
+                            DEFAULT_PUBLIC_RELAYS
+                        } else {
+                            V2_ADDED_PUBLIC_RELAYS
+                        };
+                        for relay in to_merge {
                             let url = (*relay).to_owned();
                             if !parsed.relay_urls.contains(&url) {
                                 parsed.relay_urls.push(url);
@@ -458,6 +507,9 @@ impl AppSettingsStore {
         normalized.point_cluster_radius = normalized.point_cluster_radius.clamp(20, 120);
         normalized.point_cluster_max_zoom = normalized.point_cluster_max_zoom.clamp(4, 18);
         normalized.agent_cashu_max_sats = normalized.agent_cashu_max_sats.clamp(1, 100_000);
+        normalized.max_relay_connections = normalized
+            .max_relay_connections
+            .clamp(MIN_MAX_RELAY_CONNECTIONS, MAX_MAX_RELAY_CONNECTIONS);
 
         let mut persisted = normalized.clone();
         if let Some(ref box_cipher) = secret_box {

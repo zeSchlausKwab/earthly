@@ -41,6 +41,8 @@ class StoryReaderMargin extends StatefulWidget {
     required this.onOpenDiscussion,
     required this.onKeepOnShelf,
     required this.onClose,
+    this.expectedMapCount = 0,
+    this.onRetryLoadMaps,
     this.onBack,
     this.onHeightFractionChanged,
     this.isOwned = false,
@@ -71,6 +73,8 @@ class StoryReaderMargin extends StatefulWidget {
   final VoidCallback onFitAllGeometry;
   final VoidCallback onOpenDiscussion;
   final VoidCallback onKeepOnShelf;
+  final int expectedMapCount;
+  final VoidCallback? onRetryLoadMaps;
   final VoidCallback? onBack;
   final ValueChanged<double>? onHeightFractionChanged;
   final VoidCallback onClose;
@@ -554,16 +558,60 @@ class _StoryReaderMarginState extends State<StoryReaderMargin> {
                             ),
                           ],
                         )
-                      : Text(
-                          '${widget.onOpenPerson != null ? '· ' : ''}${datasets.length} map${datasets.length == 1 ? '' : 's'} · $totalFeatures geom${widget.calloutCount > 0 ? ' · ${widget.calloutCount} callout${widget.calloutCount == 1 ? '' : 's'}' : ''}',
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 10.5,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
+                      : Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${widget.onOpenPerson != null ? '· ' : ''}'
+                                '${widget.expectedMapCount > datasets.length ? '${datasets.length}/${widget.expectedMapCount} maps' : '${datasets.length} map${datasets.length == 1 ? '' : 's'}'}'
+                                ' · $totalFeatures geom${widget.calloutCount > 0 ? ' · ${widget.calloutCount} callout${widget.calloutCount == 1 ? '' : 's'}' : ''}',
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 10.5,
+                                  color: widget.expectedMapCount >
+                                          datasets.length
+                                      ? EarthlyColors.amber
+                                      : theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            if (widget.expectedMapCount > datasets.length &&
+                                widget.onRetryLoadMaps != null)
+                              InkWell(
+                                key: const Key('story-retry-maps-btn'),
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: widget.onRetryLoadMaps,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: const [
+                                      Icon(
+                                        Icons.refresh,
+                                        size: 12,
+                                        color: EarthlyColors.amber,
+                                      ),
+                                      SizedBox(width: 3),
+                                      Text(
+                                        'Retry',
+                                        style: TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: EarthlyColors.amber,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                 ),
               ],

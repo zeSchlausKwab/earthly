@@ -311,11 +311,6 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
     unawaited(
       _accountWallet.syncExternalCircleSigner(isHeadlessTest: _isHeadlessTest),
     );
-    if (_accountWallet.nip60WalletEnabled) {
-      unawaited(
-        _accountWallet.refreshCashuWalletState(isHeadlessTest: _isHeadlessTest),
-      );
-    }
     unawaited(_agent.refreshVisionSupport(isHeadlessTest: _isHeadlessTest));
     final bookmarksUpdated =
         await _mapLayers.restoreMacOsSecurityScopedBookmarks(
@@ -328,8 +323,12 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
       isHeadlessTest: _isHeadlessTest,
     );
     await _draft.restoreSavedDraft();
-    unawaited(_spaces.flushAndRefreshOutbox(isHeadlessTest: _isHeadlessTest));
     unawaited(_draft.syncActiveGpsTrackFromService());
+
+    // 1. Hydrate catalog & Time Maps immediately from local NostrLMDB (~3 ms),
+    // then run incremental `since` sync + live stream without startup stampede.
+    unawaited(_preloadCatalog());
+    unawaited(_startLiveRelayStream());
     unawaited(
       _spaces
           .refreshCirclesSnapshot(
@@ -340,9 +339,42 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
         if (mounted) unawaited(_startCircleLiveStream());
       }),
     );
-    unawaited(_preloadCatalog());
-    unawaited(_refreshInbox());
-    unawaited(_startLiveRelayStream());
+
+    // 2. Stagger non-critical background syncs & NIP-66 global relay expansion
+    // so initial interactive map/story queries get full WebSocket bandwidth.
+    unawaited(
+      Future<void>.delayed(const Duration(milliseconds: 1400), () async {
+        if (!mounted || _isHeadlessTest) return;
+        unawaited(_spaces.flushAndRefreshOutbox(isHeadlessTest: _isHeadlessTest));
+        unawaited(_refreshInbox());
+        if (_accountWallet.nip60WalletEnabled) {
+          unawaited(
+            _accountWallet.refreshCashuWalletState(
+              isHeadlessTest: _isHeadlessTest,
+            ),
+          );
+        }
+      }),
+    );
+    if (_catalog.publicRelaysEnabled && _catalog.autoDiscoverGlobalRelays) {
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 2800), () async {
+          if (!mounted || _isHeadlessTest) return;
+          if (!_catalog.publicRelaysEnabled ||
+              !_catalog.autoDiscoverGlobalRelays) {
+            return;
+          }
+          try {
+            final added = await autoExpandGlobalRelaysNip66(
+              targetTotalRelays: _catalog.maxRelayConnections,
+            );
+            if (mounted && added.isNotEmpty) {
+              unawaited(_startLiveRelayStream());
+            }
+          } catch (_) {}
+        }),
+      );
+    }
 
     final initialLink = await DeviceBridge.getInitialDeepLink();
     if (initialLink != null && mounted) {
@@ -391,6 +423,8 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
         restoredBlossomServerUrl: loaded.blossomServerUrl,
         restoredStoryDraftJson: loaded.storyDraftJson,
         restoredPublicRelaysEnabled: loaded.publicRelaysEnabled,
+        restoredAutoDiscoverGlobalRelays: loaded.autoDiscoverGlobalRelays,
+        restoredMaxRelayConnections: loaded.maxRelayConnections,
       );
       _mapLayers.applyRestoredPresentation(
         offlinePacks: loaded.offlinePacks,
@@ -470,6 +504,8 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
           agentAutoPayCashu: _agent.settings.autoPayCashu,
           agentCashuMaxSats: _agent.settings.cashuMaxSats,
           publicRelaysEnabled: _catalog.publicRelaysEnabled,
+          autoDiscoverGlobalRelays: _catalog.autoDiscoverGlobalRelays,
+          maxRelayConnections: _catalog.maxRelayConnections,
         ),
       );
     } catch (_) {}
@@ -4553,6 +4589,10 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
           datasetsByAddress: _catalog.storyDatasets,
           decodedRefsByToken: _catalog.storyDecodedRefs,
           loadingLinkedMaps: _catalog.loadingStoryMaps,
+          expectedMapCount: _catalog.activeStoryTargetAddresses.length,
+          onRetryLoadMaps: () => unawaited(
+            _catalog.retryActiveStoryMaps(onFlyToBounds: _flyToBounds),
+          ),
           activeViewIndex: _catalog.activeStoryViewIndex,
           calloutCount: visibleCalloutCount,
           onSelectViewIndex: (index) => _catalog.selectStoryView(
@@ -5510,6 +5550,33 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
             return getRelayManagerSnapshot(configuredRelays: urls);
           },
           publicRelaysEnabled: _catalog.publicRelaysEnabled,
+          autoDiscoverGlobalRelays: _catalog.autoDiscoverGlobalRelays,
+          maxRelayConnections: _catalog.maxRelayConnections,
+          onSetRelayPoolPreferences: (autoDiscover, maxConns) async {
+            _catalog.setRelayPoolPreferencesState(
+              autoDiscover: autoDiscover,
+              maxConnections: maxConns,
+            );
+            if (_isHeadlessTest) return;
+            await RustBridge.ensureInitialized();
+            final dbPath = await _databasePath();
+            await setRelayPoolPreferences(
+              databasePath: dbPath,
+              autoDiscoverGlobalRelays: autoDiscover,
+              maxRelayConnections: maxConns,
+            );
+          },
+          onAutoExpandGlobalRelays: (targetTotal) async {
+            if (_isHeadlessTest) return const <String>[];
+            await RustBridge.ensureInitialized();
+            final added = await autoExpandGlobalRelaysNip66(
+              targetTotalRelays: targetTotal,
+            );
+            if (added.isNotEmpty) {
+              unawaited(_startLiveRelayStream());
+            }
+            return added;
+          },
           onSetPublicRelaysEnabled: (enabled) async {
             _catalog.setPublicRelaysEnabledState(enabled);
             if (_isHeadlessTest) {

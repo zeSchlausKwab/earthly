@@ -6,7 +6,8 @@
 use std::sync::{OnceLock, RwLock};
 
 use earthly_storage::settings::{
-    CURRENT_RELAY_MIGRATION_VERSION, DEFAULT_PUBLIC_RELAYS, PRIMARY_EARTHLY_RELAY,
+    CURRENT_RELAY_MIGRATION_VERSION, DEFAULT_MAX_RELAY_CONNECTIONS, DEFAULT_PUBLIC_RELAYS,
+    MAX_MAX_RELAY_CONNECTIONS, MIN_MAX_RELAY_CONNECTIONS, PRIMARY_EARTHLY_RELAY,
     default_production_relay_urls,
 };
 use earthly_storage::{
@@ -111,6 +112,8 @@ pub struct AppSettingsDto {
     pub agent_auto_pay_cashu: bool,
     pub agent_cashu_max_sats: u32,
     pub public_relays_enabled: Option<bool>,
+    pub auto_discover_global_relays: Option<bool>,
+    pub max_relay_connections: Option<u32>,
 }
 
 pub fn load_app_settings(database_path: String) -> Result<AppSettingsDto, String> {
@@ -120,6 +123,10 @@ pub fn load_app_settings(database_path: String) -> Result<AppSettingsDto, String
         .load_with_master_key(master_key.as_deref())
         .map_err(|e| e.to_string())?;
     crate::api::relay_pool::set_relay_manager_public_enabled(loaded.public_relays_enabled);
+    crate::api::relay_pool::set_relay_manager_pool_preferences(
+        loaded.auto_discover_global_relays,
+        loaded.max_relay_connections,
+    );
     crate::api::relay_pool::sync_configured_relays(&loaded.relay_urls);
     Ok(from_record(loaded))
 }
@@ -130,19 +137,33 @@ pub fn save_app_settings(
 ) -> Result<AppSettingsDto, String> {
     let master_key = current_master_key()?;
     let store = AppSettingsStore::open(database_path).map_err(|e| e.to_string())?;
-    let existing_public_enabled = if settings.public_relays_enabled.is_some() {
-        settings.public_relays_enabled.unwrap_or(true)
-    } else {
-        store
-            .load_with_master_key(master_key.as_deref())
-            .map(|s| s.public_relays_enabled)
-            .unwrap_or(true)
-    };
-    let record = to_record(settings, existing_public_enabled);
+    let existing = store.load_with_master_key(master_key.as_deref()).ok();
+    let existing_public_enabled = settings
+        .public_relays_enabled
+        .or_else(|| existing.as_ref().map(|s| s.public_relays_enabled))
+        .unwrap_or(true);
+    let existing_auto_discover = settings
+        .auto_discover_global_relays
+        .or_else(|| existing.as_ref().map(|s| s.auto_discover_global_relays))
+        .unwrap_or(true);
+    let existing_max_conns = settings
+        .max_relay_connections
+        .or_else(|| existing.as_ref().map(|s| s.max_relay_connections))
+        .unwrap_or(DEFAULT_MAX_RELAY_CONNECTIONS);
+    let record = to_record(
+        settings,
+        existing_public_enabled,
+        existing_auto_discover,
+        existing_max_conns,
+    );
     let saved = store
         .save_with_master_key(&record, master_key.as_deref())
         .map_err(|e| e.to_string())?;
     crate::api::relay_pool::set_relay_manager_public_enabled(saved.public_relays_enabled);
+    crate::api::relay_pool::set_relay_manager_pool_preferences(
+        saved.auto_discover_global_relays,
+        saved.max_relay_connections,
+    );
     crate::api::relay_pool::sync_configured_relays(&saved.relay_urls);
     Ok(from_record(saved))
 }
@@ -183,7 +204,36 @@ pub fn set_public_relays_enabled(
         .save_with_master_key(&current, master_key.as_deref())
         .map_err(|e| e.to_string())?;
     crate::api::relay_pool::set_relay_manager_public_enabled(saved.public_relays_enabled);
+    crate::api::relay_pool::set_relay_manager_pool_preferences(
+        saved.auto_discover_global_relays,
+        saved.max_relay_connections,
+    );
     crate::api::relay_pool::sync_configured_relays(&saved.relay_urls);
+    Ok(from_record(saved))
+}
+
+/// Persists NIP-66 global relay auto-discovery and maximum connection pool size
+/// (`8..=48`) in SQLite and updates the live Relay Manager immediately.
+pub fn set_relay_pool_preferences(
+    database_path: String,
+    auto_discover_global_relays: bool,
+    max_relay_connections: u32,
+) -> Result<AppSettingsDto, String> {
+    let master_key = current_master_key()?;
+    let store = AppSettingsStore::open(database_path).map_err(|e| e.to_string())?;
+    let mut current = store
+        .load_with_master_key(master_key.as_deref())
+        .map_err(|e| e.to_string())?;
+    current.auto_discover_global_relays = auto_discover_global_relays;
+    current.max_relay_connections =
+        max_relay_connections.clamp(MIN_MAX_RELAY_CONNECTIONS, MAX_MAX_RELAY_CONNECTIONS);
+    let saved = store
+        .save_with_master_key(&current, master_key.as_deref())
+        .map_err(|e| e.to_string())?;
+    crate::api::relay_pool::set_relay_manager_pool_preferences(
+        saved.auto_discover_global_relays,
+        saved.max_relay_connections,
+    );
     Ok(from_record(saved))
 }
 
@@ -270,10 +320,17 @@ fn from_record(r: PersistedAppSettings) -> AppSettingsDto {
         agent_auto_pay_cashu: r.agent_auto_pay_cashu,
         agent_cashu_max_sats: r.agent_cashu_max_sats,
         public_relays_enabled: Some(r.public_relays_enabled),
+        auto_discover_global_relays: Some(r.auto_discover_global_relays),
+        max_relay_connections: Some(r.max_relay_connections),
     }
 }
 
-fn to_record(d: AppSettingsDto, resolved_public_relays_enabled: bool) -> PersistedAppSettings {
+fn to_record(
+    d: AppSettingsDto,
+    resolved_public_relays_enabled: bool,
+    resolved_auto_discover: bool,
+    resolved_max_connections: u32,
+) -> PersistedAppSettings {
     PersistedAppSettings {
         relay_urls: d.relay_urls,
         local_pubkey_hex: d.local_pubkey_hex,
@@ -353,6 +410,13 @@ fn to_record(d: AppSettingsDto, resolved_public_relays_enabled: bool) -> Persist
         public_relays_enabled: d
             .public_relays_enabled
             .unwrap_or(resolved_public_relays_enabled),
+        auto_discover_global_relays: d
+            .auto_discover_global_relays
+            .unwrap_or(resolved_auto_discover),
+        max_relay_connections: d
+            .max_relay_connections
+            .unwrap_or(resolved_max_connections)
+            .clamp(MIN_MAX_RELAY_CONNECTIONS, MAX_MAX_RELAY_CONNECTIONS),
         relay_migration_version: CURRENT_RELAY_MIGRATION_VERSION,
     }
 }
@@ -582,12 +646,24 @@ mod tests {
         assert_eq!(saved.public_relays_enabled, Some(false));
 
         // Toggling public relays back ON merges default public relays while preserving custom relay.
-        let reenabled = set_public_relays_enabled(db, true).unwrap();
+        let reenabled = set_public_relays_enabled(db.clone(), true).unwrap();
         assert_eq!(reenabled.public_relays_enabled, Some(true));
         assert!(reenabled.relay_urls.contains(&PRIMARY_EARTHLY_RELAY.to_owned()));
         assert!(reenabled.relay_urls.contains(&"wss://field.custom.example".to_owned()));
         assert!(reenabled.relay_urls.contains(&"wss://relay.damus.io".to_owned()));
         assert!(reenabled.relay_urls.contains(&"wss://nos.lol".to_owned()));
         assert!(reenabled.relay_urls.contains(&"wss://relay.primal.net".to_owned()));
+
+        // Pool preferences persist, clamp bounds [8, 48], and update RelayManagerState.
+        let updated_pool = set_relay_pool_preferences(db.clone(), false, 99).unwrap();
+        assert_eq!(updated_pool.auto_discover_global_relays, Some(false));
+        assert_eq!(updated_pool.max_relay_connections, Some(48));
+        let snap = crate::api::relay_pool::snapshot_relay_manager_state();
+        assert!(!snap.auto_discover_global_relays);
+        assert_eq!(snap.max_relay_connections, 48);
+
+        let reloaded = load_app_settings(db).unwrap();
+        assert_eq!(reloaded.auto_discover_global_relays, Some(false));
+        assert_eq!(reloaded.max_relay_connections, Some(48));
     }
 }

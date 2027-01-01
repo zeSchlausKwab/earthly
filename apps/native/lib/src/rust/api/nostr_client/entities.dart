@@ -11,8 +11,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'profiles_relays.dart';
 
-// These functions are ignored because they are not marked as `pub`: `atlas_to_dto`, `beacon_to_dto`, `compact_preview`, `compute_markdown_line_diff_counts`, `derive_inbox_items_from_events`, `event_to_raw`, `first_tag`, `hex_val`, `humanize_ident`, `inbox_entity_label`, `map_to_dto`, `parse_coord`, `parse_live_relay_event`, `percent_decode_fragment`, `sighting_to_dto`, `story_to_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `atlas_to_dto`, `beacon_to_dto`, `compact_preview`, `compute_markdown_line_diff_counts`, `derive_inbox_items_from_events`, `event_to_raw`, `first_tag`, `hex_val`, `humanize_ident`, `inbox_entity_label`, `map_to_dto`, `parse_coord`, `parse_live_relay_event`, `percent_decode_fragment`, `sighting_to_dto`, `story_to_dto`, `time_map_to_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Decodes a `nostr:naddr1...` (with optional `#featureId` fragment) or bare
 /// `naddr1...` into its canonical `<kind>:<pubkey>:<d>` coordinate and optional
@@ -39,9 +39,10 @@ Future<String> encodeNaddrCoordinate({
       featureId: featureId,
     );
 
-/// Fetches a single addressable Earthly entity (Map `37515`, Story `37520`, or
-/// Atlas `37518`) by its canonical `<kind>:<pubkey>:<d>` coordinate — used when
-/// opening shared `nostr:naddr1...` links or QR codes.
+/// Fetches a single addressable Earthly entity (Map `37515`, Story `37520`,
+/// Time Map `37528`, Atlas `37518`, or Sighting `37522`) by its canonical
+/// `<kind>:<pubkey>:<d>` coordinate — returning instantly from `NostrLMDB`
+/// when cached, or racing configured + author NIP-65 outbox relays otherwise.
 Future<LiveRelayEventDto?> fetchEntityByAddress({
   required List<String> relayUrls,
   required String address,
@@ -52,8 +53,10 @@ Future<LiveRelayEventDto?> fetchEntityByAddress({
     );
 
 /// Fetches specific kind-37515 Map Datasets by their canonical
-/// `37515:<pubkey>:<d-tag>` coordinates (used when opening a Story or Atlas
-/// whose referenced datasets are not yet in the local catalog).
+/// `37515:<pubkey>:<d-tag>` coordinates — serving cached datasets from
+/// `NostrLMDB` in ~2 ms and racing configured + author NIP-65 outbox relays
+/// only for missing datasets (exiting immediately once satisfied instead of
+/// stalling on dead relays).
 Future<List<MapSummaryDto>> fetchMapsByAddresses({
   required List<String> relayUrls,
   required List<String> addresses,
@@ -140,6 +143,10 @@ class AtlasSummaryDto {
   final String? schemaHash;
   final String? schemaJson;
   final BigInt createdAt;
+  final List<String>? labels;
+  final List<String>? topics;
+  final List<String>? regions;
+  final List<String>? roles;
 
   const AtlasSummaryDto({
     required this.address,
@@ -155,6 +162,10 @@ class AtlasSummaryDto {
     this.schemaHash,
     this.schemaJson,
     required this.createdAt,
+    this.labels,
+    this.topics,
+    this.regions,
+    this.roles,
   });
 
   @override
@@ -171,7 +182,11 @@ class AtlasSummaryDto {
       hashtags.hashCode ^
       schemaHash.hashCode ^
       schemaJson.hashCode ^
-      createdAt.hashCode;
+      createdAt.hashCode ^
+      labels.hashCode ^
+      topics.hashCode ^
+      regions.hashCode ^
+      roles.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -190,7 +205,11 @@ class AtlasSummaryDto {
           hashtags == other.hashtags &&
           schemaHash == other.schemaHash &&
           schemaJson == other.schemaJson &&
-          createdAt == other.createdAt;
+          createdAt == other.createdAt &&
+          labels == other.labels &&
+          topics == other.topics &&
+          regions == other.regions &&
+          roles == other.roles;
 }
 
 class AuthorPortfolioDto {
@@ -346,6 +365,7 @@ class GeoCommentDto {
   final String? parentAddress;
   final String? parentEventId;
   final BigInt createdAt;
+  final String? stepId;
 
   const GeoCommentDto({
     required this.address,
@@ -358,6 +378,7 @@ class GeoCommentDto {
     this.parentAddress,
     this.parentEventId,
     required this.createdAt,
+    this.stepId,
   });
 
   @override
@@ -371,7 +392,8 @@ class GeoCommentDto {
       rootAddress.hashCode ^
       parentAddress.hashCode ^
       parentEventId.hashCode ^
-      createdAt.hashCode;
+      createdAt.hashCode ^
+      stepId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -387,7 +409,8 @@ class GeoCommentDto {
           rootAddress == other.rootAddress &&
           parentAddress == other.parentAddress &&
           parentEventId == other.parentEventId &&
-          createdAt == other.createdAt;
+          createdAt == other.createdAt &&
+          stepId == other.stepId;
 }
 
 class GeoProposalDto {
@@ -542,6 +565,11 @@ class LiveBeaconDto {
   final String? imageUrl;
   final BigInt? expiresAt;
   final BigInt createdAt;
+  final List<String>? hashtags;
+  final List<String>? labels;
+  final List<String>? topics;
+  final List<String>? regions;
+  final List<String>? roles;
 
   const LiveBeaconDto({
     required this.address,
@@ -554,6 +582,11 @@ class LiveBeaconDto {
     this.imageUrl,
     this.expiresAt,
     required this.createdAt,
+    this.hashtags,
+    this.labels,
+    this.topics,
+    this.regions,
+    this.roles,
   });
 
   @override
@@ -567,7 +600,12 @@ class LiveBeaconDto {
       status.hashCode ^
       imageUrl.hashCode ^
       expiresAt.hashCode ^
-      createdAt.hashCode;
+      createdAt.hashCode ^
+      hashtags.hashCode ^
+      labels.hashCode ^
+      topics.hashCode ^
+      regions.hashCode ^
+      roles.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -583,7 +621,12 @@ class LiveBeaconDto {
           status == other.status &&
           imageUrl == other.imageUrl &&
           expiresAt == other.expiresAt &&
-          createdAt == other.createdAt;
+          createdAt == other.createdAt &&
+          hashtags == other.hashtags &&
+          labels == other.labels &&
+          topics == other.topics &&
+          regions == other.regions &&
+          roles == other.roles;
 }
 
 class MapSummaryDto {
@@ -605,6 +648,9 @@ class MapSummaryDto {
   final List<String> labels;
   final List<String> contextRefs;
   final BigInt createdAt;
+  final List<String>? topics;
+  final List<String>? regions;
+  final List<String>? roles;
 
   const MapSummaryDto({
     required this.address,
@@ -625,6 +671,9 @@ class MapSummaryDto {
     required this.labels,
     required this.contextRefs,
     required this.createdAt,
+    this.topics,
+    this.regions,
+    this.roles,
   });
 
   @override
@@ -646,7 +695,10 @@ class MapSummaryDto {
       hashtags.hashCode ^
       labels.hashCode ^
       contextRefs.hashCode ^
-      createdAt.hashCode;
+      createdAt.hashCode ^
+      topics.hashCode ^
+      regions.hashCode ^
+      roles.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -670,7 +722,10 @@ class MapSummaryDto {
           hashtags == other.hashtags &&
           labels == other.labels &&
           contextRefs == other.contextRefs &&
-          createdAt == other.createdAt;
+          createdAt == other.createdAt &&
+          topics == other.topics &&
+          regions == other.regions &&
+          roles == other.roles;
 }
 
 class SightingSummaryDto {
@@ -685,6 +740,11 @@ class SightingSummaryDto {
   final String? imageUrl;
   final BigInt start;
   final BigInt? expiresAt;
+  final List<String>? hashtags;
+  final List<String>? labels;
+  final List<String>? topics;
+  final List<String>? regions;
+  final List<String>? roles;
 
   const SightingSummaryDto({
     required this.address,
@@ -698,6 +758,11 @@ class SightingSummaryDto {
     this.imageUrl,
     required this.start,
     this.expiresAt,
+    this.hashtags,
+    this.labels,
+    this.topics,
+    this.regions,
+    this.roles,
   });
 
   @override
@@ -712,7 +777,12 @@ class SightingSummaryDto {
       lat.hashCode ^
       imageUrl.hashCode ^
       start.hashCode ^
-      expiresAt.hashCode;
+      expiresAt.hashCode ^
+      hashtags.hashCode ^
+      labels.hashCode ^
+      topics.hashCode ^
+      regions.hashCode ^
+      roles.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -729,7 +799,12 @@ class SightingSummaryDto {
           lat == other.lat &&
           imageUrl == other.imageUrl &&
           start == other.start &&
-          expiresAt == other.expiresAt;
+          expiresAt == other.expiresAt &&
+          hashtags == other.hashtags &&
+          labels == other.labels &&
+          topics == other.topics &&
+          regions == other.regions &&
+          roles == other.roles;
 }
 
 class StorySummaryDto {
@@ -744,6 +819,11 @@ class StorySummaryDto {
   final String? presentationJson;
   final List<String> referencedAddresses;
   final BigInt publishedAt;
+  final List<String>? hashtags;
+  final List<String>? labels;
+  final List<String>? topics;
+  final List<String>? regions;
+  final List<String>? roles;
 
   const StorySummaryDto({
     required this.address,
@@ -757,6 +837,11 @@ class StorySummaryDto {
     this.presentationJson,
     required this.referencedAddresses,
     required this.publishedAt,
+    this.hashtags,
+    this.labels,
+    this.topics,
+    this.regions,
+    this.roles,
   });
 
   @override
@@ -771,7 +856,12 @@ class StorySummaryDto {
       content.hashCode ^
       presentationJson.hashCode ^
       referencedAddresses.hashCode ^
-      publishedAt.hashCode;
+      publishedAt.hashCode ^
+      hashtags.hashCode ^
+      labels.hashCode ^
+      topics.hashCode ^
+      regions.hashCode ^
+      roles.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -788,5 +878,113 @@ class StorySummaryDto {
           content == other.content &&
           presentationJson == other.presentationJson &&
           referencedAddresses == other.referencedAddresses &&
-          publishedAt == other.publishedAt;
+          publishedAt == other.publishedAt &&
+          hashtags == other.hashtags &&
+          labels == other.labels &&
+          topics == other.topics &&
+          regions == other.regions &&
+          roles == other.roles;
+}
+
+class TimeMapSummaryDto {
+  final String address;
+  final String eventId;
+  final String pubkey;
+  final String dTag;
+  final String? slug;
+  final String title;
+  final String? summary;
+  final String? image;
+  final String contentJson;
+  final String tagsJson;
+  final List<String> referencedAddresses;
+  final List<String> contextRefs;
+  final List<String> hashtags;
+  final List<String> labels;
+  final List<String> topics;
+  final List<String> regions;
+  final List<String> roles;
+  final double? west;
+  final double? south;
+  final double? east;
+  final double? north;
+  final BigInt createdAt;
+
+  const TimeMapSummaryDto({
+    required this.address,
+    required this.eventId,
+    required this.pubkey,
+    required this.dTag,
+    this.slug,
+    required this.title,
+    this.summary,
+    this.image,
+    required this.contentJson,
+    required this.tagsJson,
+    required this.referencedAddresses,
+    required this.contextRefs,
+    required this.hashtags,
+    required this.labels,
+    required this.topics,
+    required this.regions,
+    required this.roles,
+    this.west,
+    this.south,
+    this.east,
+    this.north,
+    required this.createdAt,
+  });
+
+  @override
+  int get hashCode =>
+      address.hashCode ^
+      eventId.hashCode ^
+      pubkey.hashCode ^
+      dTag.hashCode ^
+      slug.hashCode ^
+      title.hashCode ^
+      summary.hashCode ^
+      image.hashCode ^
+      contentJson.hashCode ^
+      tagsJson.hashCode ^
+      referencedAddresses.hashCode ^
+      contextRefs.hashCode ^
+      hashtags.hashCode ^
+      labels.hashCode ^
+      topics.hashCode ^
+      regions.hashCode ^
+      roles.hashCode ^
+      west.hashCode ^
+      south.hashCode ^
+      east.hashCode ^
+      north.hashCode ^
+      createdAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TimeMapSummaryDto &&
+          runtimeType == other.runtimeType &&
+          address == other.address &&
+          eventId == other.eventId &&
+          pubkey == other.pubkey &&
+          dTag == other.dTag &&
+          slug == other.slug &&
+          title == other.title &&
+          summary == other.summary &&
+          image == other.image &&
+          contentJson == other.contentJson &&
+          tagsJson == other.tagsJson &&
+          referencedAddresses == other.referencedAddresses &&
+          contextRefs == other.contextRefs &&
+          hashtags == other.hashtags &&
+          labels == other.labels &&
+          topics == other.topics &&
+          regions == other.regions &&
+          roles == other.roles &&
+          west == other.west &&
+          south == other.south &&
+          east == other.east &&
+          north == other.north &&
+          createdAt == other.createdAt;
 }

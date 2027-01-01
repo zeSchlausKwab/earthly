@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `abort_all`, `adaptive_poll_interval_ms`, `decode_hex_32`, `decrypt_circle_media_ciphertext`, `encode_hex_lower`, `external_signer_lock`, `fetch_http_bytes_capped`, `fetch_sealed_multi_device_blob`, `media_imeta_to_dto`, `new`, `normalize_http_base_url`, `normalize_pubkey_hex`, `normalize_relay_urls`, `now_secs`, `parse_external_signed_event`, `publish_event_to_relays`, `resolve_signer`, `sanitize_attachment_filename`, `sha256_hex`, `sign_blossom_upload_auth_local`, `workspace_dto_fingerprint`, `workspace_to_dto`
+// These functions are ignored because they are not marked as `pub`: `abort_all`, `adaptive_poll_interval_ms`, `decode_hex_32`, `decrypt_circle_media_ciphertext`, `encode_hex_lower`, `external_signer_lock`, `fetch_http_bytes_capped`, `fetch_sealed_multi_device_blob`, `media_imeta_to_dto`, `new`, `normalize_cordn_relay_urls`, `normalize_http_base_url`, `normalize_multi_device_relay_urls`, `normalize_pubkey_hex`, `normalize_relay_urls`, `now_secs`, `parse_external_signed_event`, `publish_event_to_relays`, `resolve_signer`, `sanitize_attachment_filename`, `sha256_hex`, `sign_blossom_upload_auth_local`, `workspace_dto_fingerprint`, `workspace_to_dto`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `ActiveEndpointStream`, `ActiveStreamsGuard`, `CircleStreamEvent`, `ExternalDartCircleSigner`, `ExternalSignEnvelope`, `ExternalSignPayload`, `RegisteredExternalSigner`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `pubkey_hex`, `sign_event_template`
 
@@ -206,6 +206,9 @@ Future<CircleWorkspaceDto> repairCircleSyncState({
 
 /// Seals every active Circle Group document + Meta document with a 32-byte DEK via NIP-44 v2,
 /// returning blobs ready for Blossom upload plus a pre-built tip JSON payload.
+/// Reuses any persisted per-identity DEK and `prev` document hashes from SQLite `multi_device_state`,
+/// includes removal tombstones, and embeds the latest last-resort KeyPackage bundle so upgraded
+/// or secondary devices can also decrypt pending Cordn Welcomes.
 Future<PreparedMultiDevicePublishDto> prepareMultiDevicePublish({
   required String databasePath,
   required String ownerPubkeyHex,
@@ -257,6 +260,7 @@ Future<String> publishSignedMultiDeviceTipEvent({
 
 /// One-shot end-to-end multi-device snapshot publish for local `nsec` users:
 /// seals all Circles + Meta with a per-identity DEK, uploads blobs to Blossom with BUD-02 auth,
+/// merges any non-tombstoned remote group pointers so other devices' groups are never overwritten,
 /// self-encrypts the tip via NIP-44 v2, signs `kind 30078`, and publishes to relays.
 Future<MultiDeviceSyncSummaryDto> publishMultiDeviceSnapshotDirect({
   required String databasePath,
@@ -296,9 +300,12 @@ Future<MultiDeviceSyncSummaryDto> applyDecryptedMultiDeviceTip({
       tipPlaintextJson: tipPlaintextJson,
     );
 
-/// One-shot multi-device sync for local `nsec` users: fetches the latest `kind 30078` tip event,
-/// decrypts it with NIP-44 v2, downloads sealed Blossom blobs, unseals with the DEK, and
-/// reconciles all Group & Meta documents into SQLite.
+/// One-shot multi-device recovery & sync for local `nsec` users:
+/// 1. Fetches and decrypts the latest `kind 30078` (`d: "cordn-md-tip-v1"`) tip event.
+/// 2. Downloads sealed Blossom blobs, unseals with the DEK, restores any backed-up last-resort
+///    KeyPackage, and reconciles all Group & Meta documents into SQLite.
+/// 3. Scans Cordn `welcome_take` against any stored KeyPackages / pending joins to adopt
+///    approved Welcomes that were not yet in the snapshot.
 Future<MultiDeviceSyncSummaryDto> syncMultiDeviceDirect({
   required String databasePath,
   required String signerNsec,

@@ -370,6 +370,9 @@ List<List<String>> parseRawNostrTags(Object? rawTags) {
 EntityTaxonomy taxonomyFromDtoFields({
   List<String> labels = const <String>[],
   List<String> hashtags = const <String>[],
+  List<String> explicitTopics = const <String>[],
+  List<String> explicitRegions = const <String>[],
+  List<String> explicitRoles = const <String>[],
   EntityTaxonomy? wireTaxonomy,
 }) {
   final categories = <String>[];
@@ -380,6 +383,19 @@ EntityTaxonomy taxonomyFromDtoFields({
 
   void addUnique(List<String> target, String value) {
     if (!target.contains(value)) target.add(value);
+  }
+
+  for (final raw in explicitTopics) {
+    final norm = raw.trim().toLowerCase();
+    if (norm.isNotEmpty) addUnique(topics, norm);
+  }
+  for (final raw in explicitRegions) {
+    final code = normalizeIsoCountryCode(raw);
+    if (code != null) addUnique(regions, code);
+  }
+  for (final raw in explicitRoles) {
+    final norm = raw.trim().toLowerCase();
+    if (norm.isNotEmpty) addUnique(roles, norm);
   }
 
   for (final raw in labels) {
@@ -433,8 +449,9 @@ EntityTaxonomy taxonomyFromDtoFields({
   return wireTaxonomy.merge(dtoTax);
 }
 
-/// Resolves hybrid taxonomy for a [MapSummaryDto], combining wire-enriched tags
-/// (when available) with DTO `labels` & `hashtags`.
+/// Resolves hybrid taxonomy for a [MapSummaryDto], combining Rust FFI NIP-32
+/// fields (`topics`, `regions`, `roles`, `labels`, `hashtags`) with optional
+/// [taxonomyByAddress] overrides.
 EntityTaxonomy taxonomyForMapDto(
   MapSummaryDto map, {
   Map<String, EntityTaxonomy>? taxonomyByAddress,
@@ -442,6 +459,9 @@ EntityTaxonomy taxonomyForMapDto(
     taxonomyFromDtoFields(
       labels: map.labels,
       hashtags: map.hashtags,
+      explicitTopics: map.topics ?? const <String>[],
+      explicitRegions: map.regions ?? const <String>[],
+      explicitRoles: map.roles ?? const <String>[],
       wireTaxonomy: taxonomyByAddress?[map.address],
     );
 
@@ -450,7 +470,14 @@ EntityTaxonomy taxonomyForStoryDto(
   StorySummaryDto story, {
   Map<String, EntityTaxonomy>? taxonomyByAddress,
 }) =>
-    taxonomyByAddress?[story.address] ?? EntityTaxonomy.empty;
+    taxonomyFromDtoFields(
+      labels: story.labels ?? const <String>[],
+      hashtags: story.hashtags ?? const <String>[],
+      explicitTopics: story.topics ?? const <String>[],
+      explicitRegions: story.regions ?? const <String>[],
+      explicitRoles: story.roles ?? const <String>[],
+      wireTaxonomy: taxonomyByAddress?[story.address],
+    );
 
 /// Resolves hybrid taxonomy for an [AtlasSummaryDto].
 EntityTaxonomy taxonomyForAtlasDto(
@@ -458,8 +485,26 @@ EntityTaxonomy taxonomyForAtlasDto(
   Map<String, EntityTaxonomy>? taxonomyByAddress,
 }) =>
     taxonomyFromDtoFields(
+      labels: atlas.labels ?? const <String>[],
       hashtags: atlas.hashtags,
+      explicitTopics: atlas.topics ?? const <String>[],
+      explicitRegions: atlas.regions ?? const <String>[],
+      explicitRoles: atlas.roles ?? const <String>[],
       wireTaxonomy: taxonomyByAddress?[atlas.address],
+    );
+
+/// Resolves hybrid taxonomy for a [SightingSummaryDto].
+EntityTaxonomy taxonomyForSightingDto(
+  SightingSummaryDto sighting, {
+  Map<String, EntityTaxonomy>? taxonomyByAddress,
+}) =>
+    taxonomyFromDtoFields(
+      labels: sighting.labels ?? const <String>[],
+      hashtags: sighting.hashtags ?? const <String>[],
+      explicitTopics: sighting.topics ?? const <String>[],
+      explicitRegions: sighting.regions ?? const <String>[],
+      explicitRoles: sighting.roles ?? const <String>[],
+      wireTaxonomy: taxonomyByAddress?[sighting.address],
     );
 
 /// True when a [MapSummaryDto] is a Time Map child snapshot (`earthly:role/snapshot`).

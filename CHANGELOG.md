@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.2.6] - 2027-01-01
+
+- Added instant `NostrLMDB` cache-first startup hydration (`stale-while-revalidate`)
+  and incremental `since` delta sync so app launches render cached Maps, Stories,
+  Time Maps (`kind 37528`), Atlases, Sightings, Beacons, profiles, and NIP-32
+  taxonomies immediately without re-downloading the full catalog on every start.
+- Fixed Stories (including the Cuba Crisis Story) failing with `0 maps` when a
+  configured public relay stalls or lacks referenced `37515` datasets by
+  replacing `join_all` relay waits with a non-blocking `JoinSet` quorum fetcher,
+  dynamic author NIP-65 (`kind 10002`) outbox relay resolution, reactive Story /
+  Time Map dataset backfilling, and an inline `Retry` control.
+- Upgraded the Relay Manager with Amethyst-inspired multi-monitor NIP-66
+  (`nostr.watch`, `relaypag.es`, `monitorlizard.nostr1.com`) global relay
+  auto-discovery, single-socket `OPEN` + `READ` (`EOSE`) + `NIP-11` quality
+  verification, EWMA latency ranking with 2-minute failure quarantine, dedicated
+  NIP-65 indexer relays, and configurable pool sizes (`12 / 24 / 36 / 48`).
+
 ## [0.2.5] - 2026-12-30
 
 - Fixed a critical native MapLibre rendering crash caused by `geobase 1.5.0`

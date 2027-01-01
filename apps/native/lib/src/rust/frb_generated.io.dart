@@ -53,13 +53,6 @@ abstract class EarthlyRustLibApiImplPlatform
   Object dco_decode_DartOpaque(dynamic raw);
 
   @protected
-  Map<String, String> dco_decode_Map_String_String_None(dynamic raw);
-
-  @protected
-  Map<String, RelayQualityReportDto>
-  dco_decode_Map_String_relay_quality_report_dto_None(dynamic raw);
-
-  @protected
   RustStreamSink<AgentStreamEventDto>
   dco_decode_StreamSink_agent_stream_event_dto_Sse(dynamic raw);
 
@@ -187,6 +180,9 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   StorySummaryDto dco_decode_box_autoadd_story_summary_dto(dynamic raw);
+
+  @protected
+  TimeMapSummaryDto dco_decode_box_autoadd_time_map_summary_dto(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
@@ -447,13 +443,6 @@ abstract class EarthlyRustLibApiImplPlatform
   List<ProfileMetadataDto> dco_decode_list_profile_metadata_dto(dynamic raw);
 
   @protected
-  List<(String, RelayQualityReportDto)>
-  dco_decode_list_record_string_relay_quality_report_dto(dynamic raw);
-
-  @protected
-  List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
-
-  @protected
   List<RelayDeliveryStatusDto> dco_decode_list_relay_delivery_status_dto(
     dynamic raw,
   );
@@ -491,6 +480,9 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   List<StorySummaryDto> dco_decode_list_story_summary_dto(dynamic raw);
+
+  @protected
+  List<TimeMapSummaryDto> dco_decode_list_time_map_summary_dto(dynamic raw);
 
   @protected
   List<XlsxSheetDto> dco_decode_list_xlsx_sheet_dto(dynamic raw);
@@ -666,6 +658,11 @@ abstract class EarthlyRustLibApiImplPlatform
   StorySummaryDto? dco_decode_opt_box_autoadd_story_summary_dto(dynamic raw);
 
   @protected
+  TimeMapSummaryDto? dco_decode_opt_box_autoadd_time_map_summary_dto(
+    dynamic raw,
+  );
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
 
   @protected
@@ -676,6 +673,11 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
+
+  @protected
+  List<TimeMapSummaryDto>? dco_decode_opt_list_time_map_summary_dto(
+    dynamic raw,
+  );
 
   @protected
   OsmImportResultDto dco_decode_osm_import_result_dto(dynamic raw);
@@ -719,13 +721,6 @@ abstract class EarthlyRustLibApiImplPlatform
   PublishOutcomeDto dco_decode_publish_outcome_dto(dynamic raw);
 
   @protected
-  (String, RelayQualityReportDto)
-  dco_decode_record_string_relay_quality_report_dto(dynamic raw);
-
-  @protected
-  (String, String) dco_decode_record_string_string(dynamic raw);
-
-  @protected
   RelayDeliveryStatusDto dco_decode_relay_delivery_status_dto(dynamic raw);
 
   @protected
@@ -736,9 +731,6 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   RelayManagerSnapshotDto dco_decode_relay_manager_snapshot_dto(dynamic raw);
-
-  @protected
-  RelayManagerState dco_decode_relay_manager_state(dynamic raw);
 
   @protected
   RelayNip11InfoDto dco_decode_relay_nip_11_info_dto(dynamic raw);
@@ -775,6 +767,9 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   StorySummaryDto dco_decode_story_summary_dto(dynamic raw);
+
+  @protected
+  TimeMapSummaryDto dco_decode_time_map_summary_dto(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -825,17 +820,6 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   Object sse_decode_DartOpaque(SseDeserializer deserializer);
-
-  @protected
-  Map<String, String> sse_decode_Map_String_String_None(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  Map<String, RelayQualityReportDto>
-  sse_decode_Map_String_relay_quality_report_dto_None(
-    SseDeserializer deserializer,
-  );
 
   @protected
   RustStreamSink<AgentStreamEventDto>
@@ -1013,6 +997,11 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   StorySummaryDto sse_decode_box_autoadd_story_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TimeMapSummaryDto sse_decode_box_autoadd_time_map_summary_dto(
     SseDeserializer deserializer,
   );
 
@@ -1367,17 +1356,6 @@ abstract class EarthlyRustLibApiImplPlatform
   );
 
   @protected
-  List<(String, RelayQualityReportDto)>
-  sse_decode_list_record_string_relay_quality_report_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  List<(String, String)> sse_decode_list_record_string_string(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   List<RelayDeliveryStatusDto> sse_decode_list_relay_delivery_status_dto(
     SseDeserializer deserializer,
   );
@@ -1429,6 +1407,11 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   List<StorySummaryDto> sse_decode_list_story_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TimeMapSummaryDto> sse_decode_list_time_map_summary_dto(
     SseDeserializer deserializer,
   );
 
@@ -1662,6 +1645,11 @@ abstract class EarthlyRustLibApiImplPlatform
   );
 
   @protected
+  TimeMapSummaryDto? sse_decode_opt_box_autoadd_time_map_summary_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
@@ -1672,6 +1660,11 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<TimeMapSummaryDto>? sse_decode_opt_list_time_map_summary_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   OsmImportResultDto sse_decode_osm_import_result_dto(
@@ -1735,17 +1728,6 @@ abstract class EarthlyRustLibApiImplPlatform
   );
 
   @protected
-  (String, RelayQualityReportDto)
-  sse_decode_record_string_relay_quality_report_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  (String, String) sse_decode_record_string_string(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   RelayDeliveryStatusDto sse_decode_relay_delivery_status_dto(
     SseDeserializer deserializer,
   );
@@ -1760,11 +1742,6 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   RelayManagerSnapshotDto sse_decode_relay_manager_snapshot_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  RelayManagerState sse_decode_relay_manager_state(
     SseDeserializer deserializer,
   );
 
@@ -1817,6 +1794,11 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   StorySummaryDto sse_decode_story_summary_dto(SseDeserializer deserializer);
+
+  @protected
+  TimeMapSummaryDto sse_decode_time_map_summary_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -1887,18 +1869,6 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   void sse_encode_DartOpaque(Object self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_Map_String_String_None(
-    Map<String, String> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_Map_String_relay_quality_report_dto_None(
-    Map<String, RelayQualityReportDto> self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_StreamSink_agent_stream_event_dto_Sse(
@@ -2122,6 +2092,12 @@ abstract class EarthlyRustLibApiImplPlatform
   @protected
   void sse_encode_box_autoadd_story_summary_dto(
     StorySummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_time_map_summary_dto(
+    TimeMapSummaryDto self,
     SseSerializer serializer,
   );
 
@@ -2567,18 +2543,6 @@ abstract class EarthlyRustLibApiImplPlatform
   );
 
   @protected
-  void sse_encode_list_record_string_relay_quality_report_dto(
-    List<(String, RelayQualityReportDto)> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_record_string_string(
-    List<(String, String)> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_list_relay_delivery_status_dto(
     List<RelayDeliveryStatusDto> self,
     SseSerializer serializer,
@@ -2641,6 +2605,12 @@ abstract class EarthlyRustLibApiImplPlatform
   @protected
   void sse_encode_list_story_summary_dto(
     List<StorySummaryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_time_map_summary_dto(
+    List<TimeMapSummaryDto> self,
     SseSerializer serializer,
   );
 
@@ -2921,6 +2891,12 @@ abstract class EarthlyRustLibApiImplPlatform
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_time_map_summary_dto(
+    TimeMapSummaryDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
@@ -2931,6 +2907,12 @@ abstract class EarthlyRustLibApiImplPlatform
 
   @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_time_map_summary_dto(
+    List<TimeMapSummaryDto>? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_osm_import_result_dto(
@@ -3008,18 +2990,6 @@ abstract class EarthlyRustLibApiImplPlatform
   );
 
   @protected
-  void sse_encode_record_string_relay_quality_report_dto(
-    (String, RelayQualityReportDto) self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_record_string_string(
-    (String, String) self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_relay_delivery_status_dto(
     RelayDeliveryStatusDto self,
     SseSerializer serializer,
@@ -3040,12 +3010,6 @@ abstract class EarthlyRustLibApiImplPlatform
   @protected
   void sse_encode_relay_manager_snapshot_dto(
     RelayManagerSnapshotDto self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_relay_manager_state(
-    RelayManagerState self,
     SseSerializer serializer,
   );
 
@@ -3115,6 +3079,12 @@ abstract class EarthlyRustLibApiImplPlatform
   @protected
   void sse_encode_story_summary_dto(
     StorySummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_time_map_summary_dto(
+    TimeMapSummaryDto self,
     SseSerializer serializer,
   );
 

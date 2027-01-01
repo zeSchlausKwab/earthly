@@ -1,9 +1,12 @@
 import 'dart:convert';
 
+import 'package:earthly_native/controllers/catalog_shelf_controller.dart';
 import 'package:earthly_native/drawing/drawing_model.dart';
 import 'package:earthly_native/nostr/shelf_renderer.dart';
 import 'package:earthly_native/nostr/story_presentation.dart';
+import 'package:earthly_native/shell/story_reader_margin.dart';
 import 'package:earthly_native/src/rust/api/nostr_client.dart';
+import 'package:earthly_native/theme/earthly_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre/maplibre.dart';
@@ -478,5 +481,230 @@ void main() {
           .toList();
       expect(titles, containsAll(<String>[londonLabel, sharkLabel]));
     });
+  });
+
+  group('Cached catalog hydration & reactive Story map backfill', () {
+    test(
+      'setCatalog hydrates Time Maps + NIP-32 taxonomies and backfills missing Story maps on late arrival or Retry',
+      () async {
+        final cubaMap1 = _makeEntry(
+          dTag: 'cuba- naval-ring',
+          title: 'Caribbean Blockade Ring',
+          features: [
+            {
+              'type': 'Feature',
+              'id': 'pt-havana',
+              'geometry': {
+                'type': 'Point',
+                'coordinates': [-82.36, 23.13],
+              },
+              'properties': {'name': 'Havana Port'},
+            },
+          ],
+        ).summary;
+        final cubaMap2 = _makeEntry(
+          dTag: 'cuba-air-corridor',
+          title: 'Florida Straits Air Corridor',
+          features: [
+            {
+              'type': 'Feature',
+              'id': 'pt-key-west',
+              'geometry': {
+                'type': 'Point',
+                'coordinates': [-81.78, 24.55],
+              },
+              'properties': {'name': 'Key West NAS'},
+            },
+          ],
+        ).summary;
+
+        var networkAvailable = false;
+        final controller = CatalogShelfController(
+          resolveMapBlobsOverride: (m) async => m.geojson,
+          fetchMapsByAddressesOverride: (relays, addresses) async {
+            if (!networkAvailable) return const <MapSummaryDto>[];
+            return <MapSummaryDto>[
+              if (addresses.contains(cubaMap1.address)) cubaMap1,
+              if (addresses.contains(cubaMap2.address)) cubaMap2,
+            ];
+          },
+        );
+
+        final cubaStory = StorySummaryDto(
+          address: '37520:${'a' * 64}:cuba-crisis-2026',
+          eventId: 'ev-cuba-story',
+          pubkey: 'a' * 64,
+          dTag: 'cuba-crisis-2026',
+          title: 'Cuba Crisis (2026)',
+          content: '''---
+title: Cuba Crisis (2026)
+views:
+  - name: Flashpoint
+    center: [-82.1, 23.8]
+    zoom: 6.2
+    layers:
+      - id: ring
+        source: ${cubaMap1.address}
+      - id: corridor
+        source: ${cubaMap2.address}
+---
+Escalation in the Florida Straits.''',
+          referencedAddresses: [cubaMap1.address, cubaMap2.address],
+          publishedAt: BigInt.from(1798450000),
+          topics: const ['conflict', 'maritime'],
+          regions: const ['CU', 'US'],
+          hashtags: const ['cuba'],
+        );
+
+        final timeMapDto = TimeMapSummaryDto(
+          address: '37528:${'a' * 64}:cuba-timemap',
+          eventId: 'ev-cuba-tm',
+          pubkey: 'a' * 64,
+          dTag: 'cuba-timemap',
+          title: 'Cuba Conflict Daily Timeline',
+          contentJson: jsonEncode({
+            'modelVersion': 'earthly/2',
+            'version': 1,
+            'title': 'Cuba Conflict Daily Timeline',
+            'defaultLanding': 'latest',
+            'baseLayers': [],
+            'steps': [
+              {
+                'id': 'day-1',
+                'at': '2026-12-28',
+                'label': 'Naval Quarantine',
+                'layers': [
+                  {'id': 'l-ring', 'source': cubaMap1.address},
+                ],
+                'content': 'Day 1 naval quarantine deployed.',
+              },
+            ],
+          }),
+          tagsJson: jsonEncode([
+            ['d', 'cuba-timemap'],
+            ['L', 'earthly:topic'],
+            ['l', 'conflict', 'earthly:topic'],
+          ]),
+          referencedAddresses: [cubaMap1.address],
+          contextRefs: const [],
+          createdAt: BigInt.from(1798450100),
+          hashtags: const ['cuba'],
+          labels: const [],
+          topics: const ['conflict'],
+          regions: const ['CU'],
+          roles: const [],
+        );
+
+        // 1. Open Story while maps are missing on fast relay (`0 maps` initial state).
+        await controller.openStory(
+          cubaStory,
+          onPrepareDrawer: () {},
+          onFlyToCamera: (_) {},
+          onFlyToBounds: (_) {},
+        );
+        expect(controller.activeStory?.address, cubaStory.address);
+        expect(controller.loadingStoryMaps, isFalse);
+        expect(controller.storyDatasets, isEmpty);
+
+        // 2. Late catalog / LMDB snapshot arrives containing cubaMap1 + TimeMap + taxonomy ->
+        // automatically backfills cubaMap1 into `storyDatasets` AND hydrates `catalogTimeMaps` & `catalogTaxonomiesByAddress`!
+        controller.setCatalog(
+          EarthlyCatalogSnapshot(
+            relayUrls: const ['cache://lmdb'],
+            maps: [cubaMap1],
+            stories: [cubaStory],
+            atlases: const [],
+            sightings: const [],
+            beacons: const [],
+            timeMaps: [timeMapDto],
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(controller.catalogTimeMaps, hasLength(1));
+        expect(
+          controller.catalogTimeMaps.single.title,
+          'Cuba Conflict Daily Timeline',
+        );
+        expect(
+          controller.catalogTaxonomiesByAddress[cubaStory.address]?.topics,
+          containsAll(<String>['conflict', 'maritime']),
+        );
+        expect(controller.storyDatasets.keys, contains(cubaMap1.address));
+        expect(controller.storyDatasets.containsKey(cubaMap2.address), isFalse);
+
+        // 3. Relays come online; manual `retryActiveStoryMaps()` fetches remaining cubaMap2!
+        networkAvailable = true;
+        await controller.retryActiveStoryMaps();
+        expect(
+          controller.storyDatasets.keys,
+          containsAll(<String>[cubaMap1.address, cubaMap2.address]),
+        );
+      },
+    );
+
+    testWidgets(
+      'StoryReaderMargin shows loaded/expected map count and Retry button when maps are missing',
+      (WidgetTester tester) async {
+        var retried = false;
+        final mapAddr1 = '37515:${'a' * 64}:cuba-1';
+        final mapAddr2 = '37515:${'a' * 64}:cuba-2';
+        final story = StorySummaryDto(
+          address: '37520:${'a' * 64}:cuba-story',
+          eventId: 'ev-story',
+          pubkey: 'a' * 64,
+          dTag: 'cuba-story',
+          title: 'Cuba Story Missing Maps',
+          content: 'Body text',
+          referencedAddresses: [mapAddr1, mapAddr2],
+          publishedAt: BigInt.from(1798450000),
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildEarthlyTheme(Brightness.dark),
+            home: Scaffold(
+              body: SizedBox(
+                width: 390,
+                height: 760,
+                child: Stack(
+                  children: [
+                    StoryReaderMargin(
+                      story: story,
+                      relayUrls: const ['wss://relay.earthly.city'],
+                      parsed: parseStoryDocument(markdown: story.content),
+                      datasetsByAddress: const {},
+                      decodedRefsByToken: const {},
+                      loadingLinkedMaps: false,
+                      activeViewIndex: null,
+                      calloutCount: 0,
+                      expectedMapCount: 2,
+                      onRetryLoadMaps: () => retried = true,
+                      onSelectViewIndex: (_) {},
+                      onFocusDataset: (_) {},
+                      onActivateNaddrRef: (_) {},
+                      onActivateGeoRef: (_, _, _) {},
+                      onFitAllGeometry: () {},
+                      onOpenDiscussion: () {},
+                      onKeepOnShelf: () {},
+                      onClose: () {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('0/2 maps'), findsOneWidget);
+        final retryBtn = find.byKey(const Key('story-retry-maps-btn'));
+        expect(retryBtn, findsOneWidget);
+        await tester.ensureVisible(retryBtn);
+        await tester.tap(retryBtn);
+        await tester.pumpAndSettle();
+        expect(retried, isTrue);
+      },
+    );
   });
 }

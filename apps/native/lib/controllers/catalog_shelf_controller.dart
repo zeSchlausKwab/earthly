@@ -60,13 +60,18 @@ class CatalogShelfController extends ChangeNotifier {
 
   static const List<String> defaultProductionRelayUrls = <String>[
     'wss://relay.earthly.city',
-    'wss://relay.damus.io',
-    'wss://nos.lol',
     'wss://relay.primal.net',
+    'wss://nos.lol',
+    'wss://relay.ditto.pub',
+    'wss://nostr.mom',
+    'wss://nostr.bitcoiner.social',
+    'wss://relay.damus.io',
   ];
 
   List<String> relayUrls = List<String>.from(defaultProductionRelayUrls);
   bool publicRelaysEnabled = true;
+  bool autoDiscoverGlobalRelays = true;
+  int maxRelayConnections = 24;
   EarthlyCatalogSnapshot? catalog;
   bool catalogLoading = false;
 
@@ -127,6 +132,7 @@ class CatalogShelfController extends ChangeNotifier {
   final Map<String, ShelfMapEntry> storyDatasets = <String, ShelfMapEntry>{};
   final Map<String, DecodedNaddrDto> storyDecodedRefs =
       <String, DecodedNaddrDto>{};
+  final Set<String> activeStoryTargetAddresses = <String>{};
   bool loadingStoryMaps = false;
   int? activeStoryViewIndex;
   String? focusedStoryDatasetAddress;
@@ -288,12 +294,20 @@ class CatalogShelfController extends ChangeNotifier {
     required String restoredBlossomServerUrl,
     required String? restoredStoryDraftJson,
     bool? restoredPublicRelaysEnabled,
+    bool? restoredAutoDiscoverGlobalRelays,
+    int? restoredMaxRelayConnections,
   }) {
     if (restoredRelayUrls.isNotEmpty) {
       relayUrls = List<String>.from(restoredRelayUrls);
     }
     if (restoredPublicRelaysEnabled != null) {
       publicRelaysEnabled = restoredPublicRelaysEnabled;
+    }
+    if (restoredAutoDiscoverGlobalRelays != null) {
+      autoDiscoverGlobalRelays = restoredAutoDiscoverGlobalRelays;
+    }
+    if (restoredMaxRelayConnections != null) {
+      maxRelayConnections = restoredMaxRelayConnections.clamp(8, 48);
     }
     pinnedEntityIds
       ..clear()
@@ -325,13 +339,33 @@ class CatalogShelfController extends ChangeNotifier {
     notifyListeners();
     try {
       await RustBridge.ensureInitialized();
+      // 1. Instant (~3 ms) cache-first hydration from on-disk NostrLMDB so the
+      // UI renders Maps, Stories, Time Maps, Atlases, and Taxonomies immediately
+      // without waiting for WebSocket handshakes.
+      try {
+        final cached = await loadCachedEarthlyCatalog(limitPerKind: 250);
+        final hasCachedItems = cached.maps.isNotEmpty ||
+            cached.stories.isNotEmpty ||
+            cached.atlases.isNotEmpty ||
+            cached.sightings.isNotEmpty ||
+            (cached.timeMaps?.isNotEmpty ?? false);
+        if (hasCachedItems) {
+          setCatalog(cached);
+          onCatalogLoaded?.call(cached);
+        }
+      } catch (_) {}
+
+      // 2. Background incremental (`since`) delta sync + NostrLMDB merge.
       final fetched = await fetchEarthlyCatalog(
         relayUrls: relayUrls,
         limitPerKind: 250,
       );
       setCatalog(fetched);
       onCatalogLoaded?.call(fetched);
-      unawaited(refreshTimeMapsAndTaxonomies(isHeadlessTest: isHeadlessTest));
+      if (fetchTimeMapsOverride != null ||
+          fetchCatalogTaxonomiesOverride != null) {
+        unawaited(refreshTimeMapsAndTaxonomies(isHeadlessTest: isHeadlessTest));
+      }
     } catch (_) {
     } finally {
       catalogLoading = false;
@@ -339,8 +373,9 @@ class CatalogShelfController extends ChangeNotifier {
     }
   }
 
-  /// Refreshes `kind 37528` Time Maps and NIP-32 `L`/`l` + `#t` taxonomy tags
-  /// from configured relays without blocking Rust catalog fetches.
+  /// Refreshes `kind 37528` Time Maps and NIP-32 `L`/`l` + `#t` taxonomy tags.
+  /// When no test overrides are injected, `fetchEarthlyCatalog` already populates
+  /// both directly from `NostrLMDB` + Rust FFI without duplicate WebSocket queries.
   Future<void> refreshTimeMapsAndTaxonomies({bool isHeadlessTest = false}) async {
     if (isHeadlessTest &&
         fetchTimeMapsOverride == null &&
@@ -348,18 +383,18 @@ class CatalogShelfController extends ChangeNotifier {
       return;
     }
     try {
-      final results = await Future.wait<Object>([
-        fetchTimeMapsOverride != null
-            ? fetchTimeMapsOverride!(relayUrls)
-            : fetchTimeMapsFromRelays(relayUrls: relayUrls),
-        fetchCatalogTaxonomiesOverride != null
-            ? fetchCatalogTaxonomiesOverride!(relayUrls)
-            : fetchCatalogTaxonomiesFromRelays(relayUrls: relayUrls),
-      ]);
-      final fetchedTimeMaps = results[0] as List<TimeMapSummary>;
-      final fetchedTax = results[1] as Map<String, EntityTaxonomy>;
-      setTimeMaps(fetchedTimeMaps);
-      mergeCatalogTaxonomies(fetchedTax);
+      if (fetchTimeMapsOverride != null) {
+        final fetchedTimeMaps = await fetchTimeMapsOverride!(relayUrls);
+        setTimeMaps(fetchedTimeMaps);
+      } else if (catalog?.timeMaps == null) {
+        final fetchedTimeMaps =
+            await fetchTimeMapsFromRelays(relayUrls: relayUrls);
+        setTimeMaps(fetchedTimeMaps);
+      }
+      if (fetchCatalogTaxonomiesOverride != null) {
+        final fetchedTax = await fetchCatalogTaxonomiesOverride!(relayUrls);
+        mergeCatalogTaxonomies(fetchedTax);
+      }
     } catch (_) {}
   }
 
@@ -390,10 +425,120 @@ class CatalogShelfController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _ingestCatalogTimeMapsAndTaxonomies(EarthlyCatalogSnapshot? snap) {
+    if (snap == null) return;
+    final nextTax = <String, EntityTaxonomy>{...catalogTaxonomiesByAddress};
+    for (final m in snap.maps) {
+      final tax = taxonomyForMapDto(m, taxonomyByAddress: nextTax);
+      if (!tax.isEmpty) nextTax[m.address] = tax;
+    }
+    for (final s in snap.stories) {
+      final tax = taxonomyForStoryDto(s, taxonomyByAddress: nextTax);
+      if (!tax.isEmpty) nextTax[s.address] = tax;
+    }
+    for (final a in snap.atlases) {
+      final tax = taxonomyForAtlasDto(a, taxonomyByAddress: nextTax);
+      if (!tax.isEmpty) nextTax[a.address] = tax;
+    }
+    for (final sg in snap.sightings) {
+      final tax = taxonomyForSightingDto(sg, taxonomyByAddress: nextTax);
+      if (!tax.isEmpty) nextTax[sg.address] = tax;
+    }
+    if (snap.timeMaps != null && fetchTimeMapsOverride == null) {
+      final byAddr = <String, TimeMapSummary>{
+        for (final existing in catalogTimeMaps) existing.address: existing,
+      };
+      for (final dto in snap.timeMaps!) {
+        final parsed = TimeMapSummary.fromDto(dto);
+        if (parsed == null) continue;
+        final prev = byAddr[parsed.address];
+        if (prev == null || parsed.createdAt >= prev.createdAt) {
+          byAddr[parsed.address] = parsed;
+          if (!parsed.taxonomy.isEmpty) {
+            nextTax[parsed.address] = parsed.taxonomy;
+          }
+        }
+      }
+      final sorted = byAddr.values.toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      catalogTimeMaps = List<TimeMapSummary>.unmodifiable(sorted);
+    }
+    catalogTaxonomiesByAddress = nextTax;
+  }
+
+  /// Reactively backfills any missing or updated `37515` datasets for an
+  /// currently-open Story or Time Map whenever catalog or live relay maps arrive.
+  bool _backfillActivePresentationDatasets() {
+    final snapMaps = catalog?.maps;
+    if (snapMaps == null || snapMaps.isEmpty) return false;
+    final knownByAddr = <String, MapSummaryDto>{
+      for (final m in snapMaps) m.address: _withCachedBlobIfAvailable(m),
+      for (final s in shelfMaps)
+        s.summary.address: _withCachedBlobIfAvailable(s.summary),
+    };
+
+    var changed = false;
+    final blobsToResolve = <MapSummaryDto>[];
+
+    if (activeStory != null && activeStoryTargetAddresses.isNotEmpty) {
+      for (final addr in activeStoryTargetAddresses) {
+        final candidate = knownByAddr[addr];
+        if (candidate == null) continue;
+        final existing = storyDatasets[addr];
+        if (existing == null ||
+            candidate.createdAt > existing.summary.createdAt) {
+          storyDatasets[addr] = entryFromSummary(candidate);
+          changed = true;
+          if (candidate.blobRefs.isNotEmpty) {
+            blobsToResolve.add(candidate);
+          }
+        }
+      }
+      if (changed &&
+          loadingStoryMaps &&
+          activeStoryTargetAddresses.every(storyDatasets.containsKey)) {
+        loadingStoryMaps = false;
+      }
+    }
+
+    if (activeTimeMap != null) {
+      final tmTargets = activeTimeMap!.content.referencedMapAddresses;
+      for (final addr in tmTargets) {
+        final candidate = knownByAddr[addr];
+        if (candidate == null) continue;
+        final existing = timeMapDatasets[addr];
+        if (existing == null ||
+            candidate.createdAt > existing.summary.createdAt) {
+          timeMapDatasets[addr] = entryFromSummary(candidate);
+          changed = true;
+          if (candidate.blobRefs.isNotEmpty) {
+            blobsToResolve.add(candidate);
+          }
+        }
+      }
+      if (changed &&
+          loadingTimeMapLayers &&
+          tmTargets.every(timeMapDatasets.containsKey)) {
+        loadingTimeMapLayers = false;
+      }
+    }
+
+    for (final m in blobsToResolve) {
+      unawaited(ensureMapBlobsResolved(m));
+    }
+    return changed;
+  }
+
   void setCatalog(EarthlyCatalogSnapshot? next) {
     final prevSightingsCount = catalog?.sightings.length ?? 0;
     final prevBeaconsCount = catalog?.beacons.length ?? 0;
     catalog = next;
+    _ingestCatalogTimeMapsAndTaxonomies(next);
+    final backfilledStory = _backfillActivePresentationDatasets();
+    if (backfilledStory) {
+      storyRevision += 1;
+      mapContentListenable.notifyListeners();
+    }
     if ((next?.sightings.length ?? 0) != prevSightingsCount) {
       sightingsRevision += 1;
       mapContentListenable.notifyListeners();
@@ -474,6 +619,25 @@ class CatalogShelfController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setRelayPoolPreferencesState({
+    bool? autoDiscover,
+    int? maxConnections,
+  }) {
+    var changed = false;
+    if (autoDiscover != null && autoDiscoverGlobalRelays != autoDiscover) {
+      autoDiscoverGlobalRelays = autoDiscover;
+      changed = true;
+    }
+    if (maxConnections != null) {
+      final clamped = maxConnections.clamp(8, 48);
+      if (maxRelayConnections != clamped) {
+        maxRelayConnections = clamped;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
   void setBlossomServerUrl(String url, {VoidCallback? onPersist}) {
     blossomServerUrl = url;
     notifyListeners();
@@ -508,6 +672,9 @@ class CatalogShelfController extends ChangeNotifier {
       labels: map.labels,
       contextRefs: map.contextRefs,
       createdAt: map.createdAt,
+      topics: map.topics,
+      regions: map.regions,
+      roles: map.roles,
     );
   }
 
@@ -523,6 +690,7 @@ class CatalogShelfController extends ChangeNotifier {
         atlases: catalog!.atlases,
         sightings: catalog!.sightings,
         beacons: catalog!.beacons,
+        timeMaps: catalog!.timeMaps,
       );
     }
     var shelfChanged = false;
@@ -844,8 +1012,10 @@ class CatalogShelfController extends ChangeNotifier {
     );
 
     final knownByAddr = <String, MapSummaryDto>{
-      for (final m in catalog?.maps ?? const <MapSummaryDto>[]) m.address: m,
-      for (final s in shelfMaps) s.summary.address: s.summary,
+      for (final m in catalog?.maps ?? const <MapSummaryDto>[])
+        m.address: _withCachedBlobIfAvailable(m),
+      for (final s in shelfMaps)
+        s.summary.address: _withCachedBlobIfAvailable(s.summary),
     };
 
     final targetAddresses = <String>{
@@ -887,13 +1057,19 @@ class CatalogShelfController extends ChangeNotifier {
     }
     activeStory = story;
     parsedStory = parsed;
+    activeStoryTargetAddresses
+      ..clear()
+      ..addAll(targetAddresses);
     deskStories.removeWhere((s) => s.address == story.address);
     deskStories.insert(0, story);
     storyDatasets
       ..clear()
       ..addAll(initialDatasets);
     storyDecodedRefs.clear();
-    loadingStoryMaps = true;
+    final hasInlineNaddrs = parsed.inlineRefs
+        .any((r) => r.kind == StoryInlineRefKind.naddr && r.naddrUri != null);
+    loadingStoryMaps =
+        hasInlineNaddrs || initialDatasets.length < targetAddresses.length;
     activeStoryViewIndex = null;
     focusedStoryDatasetAddress = null;
     focusedStoryFeatureId = null;
@@ -914,13 +1090,21 @@ class CatalogShelfController extends ChangeNotifier {
       final decodedMap = <String, DecodedNaddrDto>{};
       final hintedRelays = <String>{...relayUrls};
 
-      for (final ref in parsed.inlineRefs) {
-        if (ref.kind != StoryInlineRefKind.naddr || ref.naddrUri == null) {
-          continue;
-        }
-        final decoded = await decodeNaddrCoordinate(naddrUri: ref.naddrUri!);
-        if (decoded != null) {
-          decodedMap[ref.rawToken] = decoded;
+      final naddrRefs = parsed.inlineRefs
+          .where(
+            (ref) => ref.kind == StoryInlineRefKind.naddr && ref.naddrUri != null,
+          )
+          .toList(growable: false);
+      if (naddrRefs.isNotEmpty) {
+        final decodedResults = await Future.wait<DecodedNaddrDto?>(
+          naddrRefs.map(
+            (ref) => decodeNaddrCoordinate(naddrUri: ref.naddrUri!),
+          ),
+        );
+        for (var i = 0; i < naddrRefs.length; i++) {
+          final decoded = decodedResults[i];
+          if (decoded == null) continue;
+          decodedMap[naddrRefs[i].rawToken] = decoded;
           if (decoded.kind == 37515) {
             targetAddresses.add(decoded.address);
           }
@@ -930,10 +1114,22 @@ class CatalogShelfController extends ChangeNotifier {
         }
       }
 
+      if (activeStory?.address == story.address) {
+        activeStoryTargetAddresses
+          ..clear()
+          ..addAll(targetAddresses);
+      }
+
+      // Re-check latest catalog in case background catalog sync completed while decoding.
+      final latestKnown = <String, MapSummaryDto>{
+        ...knownByAddr,
+        for (final m in catalog?.maps ?? const <MapSummaryDto>[])
+          m.address: _withCachedBlobIfAvailable(m),
+      };
       for (final addr in targetAddresses) {
         if (!initialDatasets.containsKey(addr) &&
-            knownByAddr.containsKey(addr)) {
-          initialDatasets[addr] = entryFromSummary(knownByAddr[addr]!);
+            latestKnown.containsKey(addr)) {
+          initialDatasets[addr] = entryFromSummary(latestKnown[addr]!);
         }
       }
 
@@ -942,12 +1138,16 @@ class CatalogShelfController extends ChangeNotifier {
           .toList(growable: false);
 
       if (missingAddresses.isNotEmpty) {
-        final fetched = await fetchMapsByAddresses(
-          relayUrls: hintedRelays.toList(growable: false),
-          addresses: missingAddresses,
-        );
+        final targetRelays = hintedRelays.toList(growable: false);
+        final fetched = fetchMapsByAddressesOverride != null
+            ? await fetchMapsByAddressesOverride!(targetRelays, missingAddresses)
+            : await fetchMapsByAddresses(
+                relayUrls: targetRelays,
+                addresses: missingAddresses,
+              );
         for (final map in fetched) {
-          initialDatasets[map.address] = entryFromSummary(map);
+          initialDatasets[map.address] =
+              entryFromSummary(_withCachedBlobIfAvailable(map));
         }
       }
 
@@ -969,6 +1169,71 @@ class CatalogShelfController extends ChangeNotifier {
 
       if (parsed.initialView == null && initialDatasets.isNotEmpty) {
         final bounds = computeCombinedBounds(initialDatasets.values);
+        if (bounds != null) onFlyToBounds(bounds);
+      }
+    } catch (_) {
+      if (activeStory?.address == story.address) {
+        loadingStoryMaps = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Retries fetching any missing `37515` datasets referenced by the currently
+  /// open Story (using `NostrLMDB` + author outbox + active global relays).
+  Future<void> retryActiveStoryMaps({
+    void Function(GeoBox bounds)? onFlyToBounds,
+  }) async {
+    final story = activeStory;
+    if (story == null || loadingStoryMaps) return;
+    final missing = activeStoryTargetAddresses
+        .where((a) => !storyDatasets.containsKey(a))
+        .toList(growable: false);
+    if (missing.isEmpty) return;
+
+    loadingStoryMaps = true;
+    notifyListeners();
+    try {
+      _backfillActivePresentationDatasets();
+      final stillMissing = activeStoryTargetAddresses
+          .where((a) => !storyDatasets.containsKey(a))
+          .toList(growable: false);
+      if (stillMissing.isNotEmpty) {
+        final hintedRelays = <String>{
+          ...relayUrls,
+          for (final d in storyDecodedRefs.values)
+            for (final r in d.relays)
+              if (r.startsWith('wss://')) r,
+        }.toList(growable: false);
+        final List<MapSummaryDto> fetched;
+        if (fetchMapsByAddressesOverride != null) {
+          fetched = await fetchMapsByAddressesOverride!(
+            hintedRelays,
+            stillMissing,
+          );
+        } else {
+          await RustBridge.ensureInitialized();
+          fetched = await fetchMapsByAddresses(
+            relayUrls: hintedRelays,
+            addresses: stillMissing,
+          );
+        }
+        if (activeStory?.address != story.address) return;
+        for (final map in fetched) {
+          final resolved = _withCachedBlobIfAvailable(map);
+          storyDatasets[map.address] = entryFromSummary(resolved);
+          if (resolved.blobRefs.isNotEmpty) {
+            unawaited(ensureMapBlobsResolved(resolved));
+          }
+        }
+      }
+      if (activeStory?.address != story.address) return;
+      loadingStoryMaps = false;
+      _notifyStoryChanged();
+      if (parsedStory?.initialView == null &&
+          storyDatasets.isNotEmpty &&
+          onFlyToBounds != null) {
+        final bounds = computeCombinedBounds(storyDatasets.values);
         if (bounds != null) onFlyToBounds(bounds);
       }
     } catch (_) {
@@ -1050,6 +1315,7 @@ class CatalogShelfController extends ChangeNotifier {
     parsedStory = null;
     storyDatasets.clear();
     storyDecodedRefs.clear();
+    activeStoryTargetAddresses.clear();
     loadingStoryMaps = false;
     activeStoryViewIndex = null;
     focusedStoryDatasetAddress = null;
@@ -1092,6 +1358,7 @@ class CatalogShelfController extends ChangeNotifier {
     parsedStory = null;
     storyDatasets.clear();
     storyDecodedRefs.clear();
+    activeStoryTargetAddresses.clear();
     activeStoryViewIndex = null;
 
     upsertTimeMap(timeMap);
@@ -1952,6 +2219,18 @@ class CatalogShelfController extends ChangeNotifier {
     if (event.beacon != null) {
       beaconsByAddr[event.beacon!.address] = event.beacon!;
     }
+    if (event.timeMap != null) {
+      final parsedTm = TimeMapSummary.fromDto(event.timeMap!);
+      if (parsedTm != null) {
+        upsertTimeMap(parsedTm);
+      }
+    }
+
+    final timeMapsByAddr = <String, TimeMapSummaryDto>{
+      for (final tm in base?.timeMaps ?? const <TimeMapSummaryDto>[])
+        tm.address: tm,
+      if (event.timeMap != null) event.timeMap!.address: event.timeMap!,
+    };
 
     catalog = EarthlyCatalogSnapshot(
       relayUrls: base?.relayUrls ?? relayUrls,
@@ -1965,7 +2244,14 @@ class CatalogShelfController extends ChangeNotifier {
         ..sort((a, b) => b.start.compareTo(a.start)),
       beacons: beaconsByAddr.values.toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
+      timeMaps: timeMapsByAddr.values.toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
     );
+    _ingestCatalogTimeMapsAndTaxonomies(catalog);
+    if (_backfillActivePresentationDatasets()) {
+      storyRevision += 1;
+      mapContentListenable.notifyListeners();
+    }
 
     if (shelfChanged) {
       shelfRevision += 1;
@@ -2007,6 +2293,12 @@ class CatalogShelfController extends ChangeNotifier {
       for (final b in base?.beacons ?? const <LiveBeaconDto>[]) b.address: b,
       for (final b in localSnap.beacons) b.address: b,
     };
+    final timeMapsByAddr = <String, TimeMapSummaryDto>{
+      for (final tm in base?.timeMaps ?? const <TimeMapSummaryDto>[])
+        tm.address: tm,
+      for (final tm in localSnap.timeMaps ?? const <TimeMapSummaryDto>[])
+        tm.address: tm,
+    };
 
     catalog = EarthlyCatalogSnapshot(
       relayUrls: base?.relayUrls ?? localSnap.relayUrls,
@@ -2020,7 +2312,14 @@ class CatalogShelfController extends ChangeNotifier {
         ..sort((a, b) => b.start.compareTo(a.start)),
       beacons: beaconsByAddr.values.toList()
         ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
+      timeMaps: timeMapsByAddr.values.toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt)),
     );
+    _ingestCatalogTimeMapsAndTaxonomies(catalog);
+    if (_backfillActivePresentationDatasets()) {
+      storyRevision += 1;
+      mapContentListenable.notifyListeners();
+    }
 
     var shelfChanged = false;
     for (var i = 0; i < shelfMaps.length; i++) {

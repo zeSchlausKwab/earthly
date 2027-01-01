@@ -2,37 +2,67 @@
 //! production Relay Manager (default public relays, NIP-65 read/write routing,
 //! live quality cache), plus a disk-backed SHA-256 Blossom GeoJSON LRU cache.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, RwLock as StdRwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use earthly_storage::settings::{
-    DEFAULT_PUBLIC_RELAYS, PRIMARY_EARTHLY_RELAY, PROFILE_DISCOVERY_RELAY,
-    default_production_relay_urls, normalize_relay_url,
+    DEFAULT_INDEXER_RELAYS, DEFAULT_MAX_RELAY_CONNECTIONS, DEFAULT_PUBLIC_RELAYS,
+    MAX_MAX_RELAY_CONNECTIONS, MIN_MAX_RELAY_CONNECTIONS, PRIMARY_EARTHLY_RELAY,
+    PROFILE_DISCOVERY_RELAY, default_production_relay_urls, normalize_relay_url,
 };
-use nostr::RelayUrl;
+use nostr::{Event, Filter, RelayUrl};
 use nostr_lmdb::NostrLMDB;
-use nostr_sdk::Client;
-use nostr_sdk::prelude::{MemoryDatabase, MemoryDatabaseOptions};
+use nostr_sdk::prelude::{MemoryDatabase, MemoryDatabaseOptions, RelayStatus, ReqExitPolicy};
+use nostr_sdk::{Client, Relay};
 use sha2::{Digest, Sha256};
 use tokio::sync::RwLock as AsyncRwLock;
+use tokio::task::JoinSet;
 
-use crate::api::nostr_client::{RelayListEntryDto, RelayQualityReportDto};
+use crate::api::nostr_client::{
+    Nip66RelayCandidateDto, RelayListEntryDto, RelayQualityReportDto,
+};
 
 /// Maximum total size of cached Blossom GeoJSON payloads (64 MiB).
 pub(crate) const BLOSSOM_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 const LMDB_SUBDIR: &str = "nostr-cache.lmdb";
 const BLOSSOM_SUBDIR: &str = "blossom_cache";
 const LRU_INDEX_FILE: &str = ".lru_index.json";
+const SYNC_WATERMARK_FILE: &str = "nostr-sync-state.json";
 const LMDB_MAP_SIZE_BYTES: usize = 512 * 1024 * 1024;
-const MAX_FANOUT_WRITE_RELAYS: usize = 12;
-const MAX_FANOUT_READ_RELAYS: usize = 14;
+const RELAY_QUARANTINE_SECS: u64 = 120;
+const AUTHOR_OUTBOX_CACHE_TTL_SECS: u64 = 7_200;
+pub(crate) const NIP66_DISCOVERY_CACHE_TTL_SECS: u64 = 86_400;
 
-/// Default NIP-66 (`nostr.watch`) monitor relays publishing `kind 30166` events.
+/// Verified active NIP-66 (`nostr.watch`) monitor relays publishing `kind 30166`
+/// global relay discovery events (matching Amethyst `Nip66Discovery.MONITOR_RELAYS`).
 pub(crate) const NIP66_MONITOR_RELAYS: &[&str] = &[
     "wss://relay.nostr.watch",
-    "wss://history.nostr.watch",
+    "wss://relaypag.es",
+    "wss://monitorlizard.nostr1.com",
 ];
+
+#[flutter_rust_bridge::frb(ignore)]
+#[derive(Clone, Debug)]
+pub(crate) struct RelayRuntimeTelemetry {
+    pub ewma_rtt_ms: Option<u32>,
+    pub consecutive_failures: u32,
+    pub quarantined_until_secs: u64,
+    pub last_ok_secs: u64,
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+impl Default for RelayRuntimeTelemetry {
+    fn default() -> Self {
+        Self {
+            ewma_rtt_ms: None,
+            consecutive_failures: 0,
+            quarantined_until_secs: 0,
+            last_ok_secs: 0,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct SharedRelayPool {
@@ -40,16 +70,24 @@ pub(crate) struct SharedRelayPool {
     data_dir: Option<PathBuf>,
 }
 
+#[flutter_rust_bridge::frb(ignore)]
 #[derive(Clone, Debug)]
 pub(crate) struct RelayManagerState {
     pub public_relays_enabled: bool,
+    pub auto_discover_global_relays: bool,
+    pub max_relay_connections: usize,
     pub configured_relays: Vec<String>,
+    pub discovered_global_relays: Vec<String>,
     pub active_user_pubkey: Option<String>,
     pub nip65_entries: Vec<RelayListEntryDto>,
+    pub author_outbox_cache: HashMap<String, (u64, Vec<RelayListEntryDto>)>,
     pub relay_sources: HashMap<String, String>,
     pub quality_cache: HashMap<String, RelayQualityReportDto>,
+    pub telemetry: HashMap<String, RelayRuntimeTelemetry>,
+    pub nip66_discovery_cache: Option<(u64, Vec<Nip66RelayCandidateDto>)>,
 }
 
+#[flutter_rust_bridge::frb(ignore)]
 impl Default for RelayManagerState {
     fn default() -> Self {
         let mut relay_sources = HashMap::new();
@@ -57,17 +95,22 @@ impl Default for RelayManagerState {
         for url in DEFAULT_PUBLIC_RELAYS {
             relay_sources.insert((*url).to_owned(), "public_default".to_owned());
         }
-        relay_sources.insert(
-            PROFILE_DISCOVERY_RELAY.to_owned(),
-            "profile_discovery".to_owned(),
-        );
+        for url in DEFAULT_INDEXER_RELAYS {
+            relay_sources.insert((*url).to_owned(), "profile_discovery".to_owned());
+        }
         Self {
             public_relays_enabled: true,
+            auto_discover_global_relays: true,
+            max_relay_connections: DEFAULT_MAX_RELAY_CONNECTIONS as usize,
             configured_relays: default_production_relay_urls(),
+            discovered_global_relays: Vec::new(),
             active_user_pubkey: None,
             nip65_entries: Vec::new(),
+            author_outbox_cache: HashMap::new(),
             relay_sources,
             quality_cache: HashMap::new(),
+            telemetry: HashMap::new(),
+            nip66_discovery_cache: None,
         }
     }
 }
@@ -148,11 +191,14 @@ pub(crate) fn is_all_local_relays(urls: &[String]) -> bool {
     !urls.is_empty() && urls.iter().all(|u| is_local_or_private_relay_url(u))
 }
 
-/// Returns `true` for specialized profile/relay-list directory relays (e.g. `purplepag.es`)
-/// that only serve kinds 0, 3, and 10002 and reject general Earthly/wallet writes.
+/// Returns `true` for specialized profile/relay-list directory/indexer relays
+/// (e.g. `purplepag.es`, `indexer.coracle.social`, `directory.yabu.me`, `profiles.nostr1.com`)
+/// that serve kinds 0, 3, and 10002 and must not receive general Earthly/wallet writes.
 pub(crate) fn is_profile_directory_relay(raw_url: &str) -> bool {
     normalize_relay_url(raw_url).is_some_and(|norm| {
-        norm == PROFILE_DISCOVERY_RELAY || norm.starts_with("wss://purplepag.es/")
+        DEFAULT_INDEXER_RELAYS.contains(&norm.as_str())
+            || norm == PROFILE_DISCOVERY_RELAY
+            || norm.starts_with("wss://purplepag.es/")
     })
 }
 
@@ -178,6 +224,187 @@ pub(crate) fn set_relay_manager_public_enabled(enabled: bool) {
     if let Ok(mut guard) = relay_manager_lock().write() {
         guard.public_relays_enabled = enabled;
     }
+}
+
+/// Updates `auto_discover_global_relays` and `max_relay_connections` (`8..=48`) in the Relay Manager.
+pub(crate) fn set_relay_manager_pool_preferences(auto_discover: bool, max_connections: u32) {
+    let clamped =
+        max_connections.clamp(MIN_MAX_RELAY_CONNECTIONS, MAX_MAX_RELAY_CONNECTIONS) as usize;
+    if let Ok(mut guard) = relay_manager_lock().write() {
+        guard.auto_discover_global_relays = auto_discover;
+        guard.max_relay_connections = clamped;
+    }
+}
+
+pub(crate) fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Records a successful relay round-trip (`elapsed_ms`), clearing failure streaks & quarantine.
+pub(crate) fn record_relay_query_ok(url: &str, elapsed_ms: u32) {
+    let Some(norm) = normalize_relay_url(url) else {
+        return;
+    };
+    let now = unix_now_secs();
+    if let Ok(mut guard) = relay_manager_lock().write() {
+        let entry = guard.telemetry.entry(norm).or_default();
+        entry.consecutive_failures = 0;
+        entry.quarantined_until_secs = 0;
+        entry.last_ok_secs = now;
+        entry.ewma_rtt_ms = Some(match entry.ewma_rtt_ms {
+            Some(prev) => ((prev as u64 * 3 + elapsed_ms as u64) / 4) as u32,
+            None => elapsed_ms,
+        });
+    }
+}
+
+/// Records a relay connection/query failure and temporarily quarantines repeatedly
+/// failing non-primary public relays so they never stall subsequent requests.
+pub(crate) fn record_relay_query_failure(url: &str) {
+    let Some(norm) = normalize_relay_url(url) else {
+        return;
+    };
+    if norm == PRIMARY_EARTHLY_RELAY || is_local_or_private_relay_url(&norm) {
+        return;
+    }
+    let now = unix_now_secs();
+    if let Ok(mut guard) = relay_manager_lock().write() {
+        let entry = guard.telemetry.entry(norm).or_default();
+        entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+        if entry.consecutive_failures >= 2 {
+            entry.quarantined_until_secs = now.saturating_add(RELAY_QUARANTINE_SECS);
+        }
+    }
+}
+
+/// Merges live-verified NIP-66 global relays into the active Relay Manager pool.
+pub(crate) fn merge_discovered_global_relays(urls: &[String]) -> Vec<String> {
+    let mut newly_added = Vec::new();
+    if let Ok(mut guard) = relay_manager_lock().write() {
+        let max_cap = guard.max_relay_connections;
+        for raw in urls {
+            let Some(norm) = normalize_relay_url(raw) else {
+                continue;
+            };
+            if is_local_or_private_relay_url(&norm) || is_profile_directory_relay(&norm) {
+                continue;
+            }
+            guard
+                .relay_sources
+                .entry(norm.clone())
+                .or_insert_with(|| "nip66".to_owned());
+            let already_known = guard.configured_relays.contains(&norm)
+                || guard.discovered_global_relays.contains(&norm);
+            if !already_known
+                && guard.configured_relays.len() + guard.discovered_global_relays.len() < max_cap
+            {
+                guard.discovered_global_relays.push(norm.clone());
+                newly_added.push(norm);
+            }
+        }
+    }
+    newly_added
+}
+
+/// Caches NIP-66 global relay candidates for 24 hours (Amethyst `Nip66Discovery` pattern).
+pub(crate) fn cache_nip66_candidates(candidates: Vec<Nip66RelayCandidateDto>) {
+    let now = unix_now_secs();
+    if let Ok(mut guard) = relay_manager_lock().write() {
+        guard.nip66_discovery_cache = Some((now, candidates));
+    }
+}
+
+/// Reads cached NIP-66 global relay candidates if newer than `max_age_secs`.
+pub(crate) fn cached_nip66_candidates(max_age_secs: u64) -> Option<Vec<Nip66RelayCandidateDto>> {
+    let now = unix_now_secs();
+    let guard = relay_manager_lock().read().ok()?;
+    let (ts, ref list) = *guard.nip66_discovery_cache.as_ref()?;
+    if now.saturating_sub(ts) <= max_age_secs && !list.is_empty() {
+        Some(list.clone())
+    } else {
+        None
+    }
+}
+
+/// Caches an external author's NIP-65 (`kind 10002`) relay list for outbox routing.
+pub(crate) fn cache_author_outbox_relays(pubkey_hex: &str, entries: Vec<RelayListEntryDto>) {
+    let now = unix_now_secs();
+    if let Ok(mut guard) = relay_manager_lock().write() {
+        guard
+            .author_outbox_cache
+            .insert(pubkey_hex.to_ascii_lowercase(), (now, entries));
+    }
+}
+
+/// Reads an author's cached NIP-65 write relays if within TTL.
+pub(crate) fn cached_author_write_relays(pubkey_hex: &str) -> Option<Vec<String>> {
+    let now = unix_now_secs();
+    let guard = relay_manager_lock().read().ok()?;
+    let (ts, entries) = guard
+        .author_outbox_cache
+        .get(&pubkey_hex.to_ascii_lowercase())?;
+    if now.saturating_sub(*ts) > AUTHOR_OUTBOX_CACHE_TTL_SECS {
+        return None;
+    }
+    Some(
+        entries
+            .iter()
+            .filter(|e| {
+                e.write
+                    && !is_local_or_private_relay_url(&e.url)
+                    && !is_profile_directory_relay(&e.url)
+            })
+            .map(|e| e.url.clone())
+            .collect(),
+    )
+}
+
+fn relay_sort_key(state: &RelayManagerState, url: &str, idx: usize, now: u64) -> (u8, u32, usize) {
+    if url == PRIMARY_EARTHLY_RELAY {
+        return (0, 0, 0);
+    }
+    let quarantined = state
+        .telemetry
+        .get(url)
+        .is_some_and(|t| t.quarantined_until_secs > now);
+    let probed_offline = state.quality_cache.get(url).is_some_and(|q| !q.reachable);
+    if quarantined || probed_offline {
+        return (3, 60_000, idx);
+    }
+    if let Some(rtt) = state
+        .telemetry
+        .get(url)
+        .and_then(|t| t.ewma_rtt_ms)
+        .or_else(|| {
+            state
+                .quality_cache
+                .get(url)
+                .filter(|q| q.reachable)
+                .map(|q| q.rtt_ms)
+        })
+    {
+        return (1, rtt, idx);
+    }
+    (2, 1_000, idx)
+}
+
+fn sort_relays_by_health(state: &RelayManagerState, urls: &mut [String]) {
+    if urls.len() <= 2 {
+        return;
+    }
+    let now = unix_now_secs();
+    let indexed: HashMap<String, usize> = urls
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.clone(), i))
+        .collect();
+    urls.sort_by_key(|u| {
+        let idx = indexed.get(u).copied().unwrap_or(usize::MAX);
+        relay_sort_key(state, u, idx, now)
+    });
 }
 
 /// Updates the configured relay list in the Relay Manager (ignoring loopback-only test URLs).
@@ -298,23 +525,33 @@ pub(crate) fn resolve_read_relays(explicit: &[String]) -> Vec<String> {
     }
 
     let state = snapshot_relay_manager_state();
+    let max_read = state
+        .max_relay_connections
+        .clamp(MIN_MAX_RELAY_CONNECTIONS as usize, MAX_MAX_RELAY_CONNECTIONS as usize);
     let mut out = Vec::new();
+    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, max_read);
     for url in &norm_explicit {
         if !is_profile_directory_relay(url) {
-            push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, url, max_read);
         }
     }
-    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, MAX_FANOUT_READ_RELAYS);
 
     if state.public_relays_enabled {
         for url in &state.configured_relays {
             if !is_local_or_private_relay_url(url) && !is_profile_directory_relay(url) {
-                push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+                push_unique_relay(&mut out, url, max_read);
             }
         }
         if out.len() <= 1 {
             for url in DEFAULT_PUBLIC_RELAYS {
-                push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+                push_unique_relay(&mut out, url, max_read);
+            }
+        }
+        if state.auto_discover_global_relays {
+            for url in &state.discovered_global_relays {
+                if !is_local_or_private_relay_url(url) && !is_profile_directory_relay(url) {
+                    push_unique_relay(&mut out, url, max_read);
+                }
             }
         }
     }
@@ -324,13 +561,14 @@ pub(crate) fn resolve_read_relays(explicit: &[String]) -> Vec<String> {
             && !is_local_or_private_relay_url(&entry.url)
             && !is_profile_directory_relay(&entry.url)
         {
-            push_unique_relay(&mut out, &entry.url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, &entry.url, max_read);
         }
     }
 
     if out.is_empty() {
         out.push(PRIMARY_EARTHLY_RELAY.to_owned());
     }
+    sort_relays_by_health(&state, &mut out);
     out
 }
 
@@ -357,26 +595,34 @@ pub(crate) fn resolve_write_relays(explicit: &[String], event_kind: Option<u16>)
 
     let is_profile_or_relay_list = matches!(event_kind, Some(0 | 3 | 10_002));
     let state = snapshot_relay_manager_state();
+    let max_write = state.max_relay_connections.clamp(8, 36);
     let mut out = Vec::new();
 
+    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, max_write);
     for url in &norm_explicit {
         if is_profile_or_relay_list || !is_profile_directory_relay(url) {
-            push_unique_relay(&mut out, url, MAX_FANOUT_WRITE_RELAYS);
+            push_unique_relay(&mut out, url, max_write);
         }
     }
-    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, MAX_FANOUT_WRITE_RELAYS);
 
     if state.public_relays_enabled {
         for url in &state.configured_relays {
             if !is_local_or_private_relay_url(url)
                 && (is_profile_or_relay_list || !is_profile_directory_relay(url))
             {
-                push_unique_relay(&mut out, url, MAX_FANOUT_WRITE_RELAYS);
+                push_unique_relay(&mut out, url, max_write);
             }
         }
         if out.len() <= 1 {
             for url in DEFAULT_PUBLIC_RELAYS {
-                push_unique_relay(&mut out, url, MAX_FANOUT_WRITE_RELAYS);
+                push_unique_relay(&mut out, url, max_write);
+            }
+        }
+        if state.auto_discover_global_relays {
+            for url in &state.discovered_global_relays {
+                if !is_local_or_private_relay_url(url) && !is_profile_directory_relay(url) {
+                    push_unique_relay(&mut out, url, max_write);
+                }
             }
         }
     }
@@ -386,23 +632,27 @@ pub(crate) fn resolve_write_relays(explicit: &[String], event_kind: Option<u16>)
             && !is_local_or_private_relay_url(&entry.url)
             && (is_profile_or_relay_list || !is_profile_directory_relay(&entry.url))
         {
-            push_unique_relay(&mut out, &entry.url, MAX_FANOUT_WRITE_RELAYS);
+            push_unique_relay(&mut out, &entry.url, max_write);
         }
     }
 
     if is_profile_or_relay_list && state.public_relays_enabled {
-        push_unique_relay(&mut out, PROFILE_DISCOVERY_RELAY, MAX_FANOUT_WRITE_RELAYS);
+        for indexer in DEFAULT_INDEXER_RELAYS {
+            push_unique_relay(&mut out, indexer, max_write);
+        }
     }
 
     if out.is_empty() {
         out.push(PRIMARY_EARTHLY_RELAY.to_owned());
     }
+    sort_relays_by_health(&state, &mut out);
     out
 }
 
 /// Resolves profile & metadata discovery relays (`kind 0`, `kind 10002`, `kind 10019`):
-/// fans out across `purplepag.es`, major public relays, user NIP-65 read relays, and
-/// `relay.earthly.city` while preserving loopback-only isolation for offline tests.
+/// fans out across dedicated Indexer Relays (`purplepag.es`, `coracle`, `yabu`, `nostr1`),
+/// major public relays, user NIP-65 read relays, and `relay.earthly.city` while preserving
+/// loopback-only isolation for offline tests.
 pub(crate) fn resolve_profile_discovery_relays(explicit: &[String]) -> Vec<String> {
     let norm_explicit: Vec<String> = explicit
         .iter()
@@ -413,29 +663,42 @@ pub(crate) fn resolve_profile_discovery_relays(explicit: &[String]) -> Vec<Strin
     }
 
     let state = snapshot_relay_manager_state();
+    let max_read = state
+        .max_relay_connections
+        .clamp(MIN_MAX_RELAY_CONNECTIONS as usize, MAX_MAX_RELAY_CONNECTIONS as usize);
     let mut out = Vec::new();
+    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, max_read);
     for url in &norm_explicit {
-        push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+        push_unique_relay(&mut out, url, max_read);
     }
-    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, MAX_FANOUT_READ_RELAYS);
-    push_unique_relay(&mut out, PROFILE_DISCOVERY_RELAY, MAX_FANOUT_READ_RELAYS);
 
     if state.public_relays_enabled {
+        for indexer in DEFAULT_INDEXER_RELAYS {
+            push_unique_relay(&mut out, indexer, max_read);
+        }
         for url in DEFAULT_PUBLIC_RELAYS {
-            push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, url, max_read);
         }
         for url in &state.configured_relays {
             if !is_local_or_private_relay_url(url) {
-                push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+                push_unique_relay(&mut out, url, max_read);
+            }
+        }
+        if state.auto_discover_global_relays {
+            for url in &state.discovered_global_relays {
+                if !is_local_or_private_relay_url(url) {
+                    push_unique_relay(&mut out, url, max_read);
+                }
             }
         }
     }
 
     for entry in &state.nip65_entries {
         if entry.read && !is_local_or_private_relay_url(&entry.url) {
-            push_unique_relay(&mut out, &entry.url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, &entry.url, max_read);
         }
     }
+    sort_relays_by_health(&state, &mut out);
     out
 }
 
@@ -450,20 +713,30 @@ pub(crate) fn resolve_zap_read_relays(explicit: &[String]) -> Vec<String> {
     }
 
     let state = snapshot_relay_manager_state();
+    let max_read = state
+        .max_relay_connections
+        .clamp(MIN_MAX_RELAY_CONNECTIONS as usize, MAX_MAX_RELAY_CONNECTIONS as usize);
     let mut out = Vec::new();
+    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, max_read);
     for url in &norm_explicit {
         if !is_profile_directory_relay(url) {
-            push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, url, max_read);
         }
     }
-    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, MAX_FANOUT_READ_RELAYS);
     if state.public_relays_enabled {
         for url in DEFAULT_PUBLIC_RELAYS {
-            push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, url, max_read);
         }
         for url in &state.configured_relays {
             if !is_local_or_private_relay_url(url) && !is_profile_directory_relay(url) {
-                push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+                push_unique_relay(&mut out, url, max_read);
+            }
+        }
+        if state.auto_discover_global_relays {
+            for url in &state.discovered_global_relays {
+                if !is_local_or_private_relay_url(url) && !is_profile_directory_relay(url) {
+                    push_unique_relay(&mut out, url, max_read);
+                }
             }
         }
     }
@@ -472,9 +745,10 @@ pub(crate) fn resolve_zap_read_relays(explicit: &[String]) -> Vec<String> {
             && !is_local_or_private_relay_url(&entry.url)
             && !is_profile_directory_relay(&entry.url)
         {
-            push_unique_relay(&mut out, &entry.url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, &entry.url, max_read);
         }
     }
+    sort_relays_by_health(&state, &mut out);
     out
 }
 
@@ -490,28 +764,39 @@ pub(crate) fn resolve_wallet_relays(explicit: &[String]) -> Vec<String> {
     }
 
     let state = snapshot_relay_manager_state();
+    let max_read = state
+        .max_relay_connections
+        .clamp(MIN_MAX_RELAY_CONNECTIONS as usize, MAX_MAX_RELAY_CONNECTIONS as usize);
     let mut out = Vec::new();
+    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, max_read);
     for url in &norm_explicit {
         if !is_profile_directory_relay(url) {
-            push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, url, max_read);
         }
     }
-    push_unique_relay(&mut out, PRIMARY_EARTHLY_RELAY, MAX_FANOUT_READ_RELAYS);
     if state.public_relays_enabled {
         for url in DEFAULT_PUBLIC_RELAYS {
-            push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, url, max_read);
         }
         for url in &state.configured_relays {
             if !is_local_or_private_relay_url(url) && !is_profile_directory_relay(url) {
-                push_unique_relay(&mut out, url, MAX_FANOUT_READ_RELAYS);
+                push_unique_relay(&mut out, url, max_read);
+            }
+        }
+        if state.auto_discover_global_relays {
+            for url in &state.discovered_global_relays {
+                if !is_local_or_private_relay_url(url) && !is_profile_directory_relay(url) {
+                    push_unique_relay(&mut out, url, max_read);
+                }
             }
         }
     }
     for entry in &state.nip65_entries {
         if !is_local_or_private_relay_url(&entry.url) && !is_profile_directory_relay(&entry.url) {
-            push_unique_relay(&mut out, &entry.url, MAX_FANOUT_READ_RELAYS);
+            push_unique_relay(&mut out, &entry.url, max_read);
         }
     }
+    sort_relays_by_health(&state, &mut out);
     out
 }
 
@@ -623,6 +908,245 @@ async fn ensure_relays_connected(client: &Client, relay_urls: &[String]) -> Resu
     Ok(())
 }
 
+/// Waits until `relay` reaches `RelayStatus::Connected`, returning `false`
+/// immediately if its connection attempt already transitioned to `Disconnected`,
+/// `Terminated`, or `Banned` (unlike `Relay::wait_for_connection`, which hangs
+/// for the full timeout while `Disconnected` in auto-reconnect backoff).
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) async fn wait_until_connected_or_failed(relay: &Relay, timeout: Duration) -> bool {
+    if relay.is_connected() {
+        return true;
+    }
+    let deadline = Instant::now() + timeout;
+    loop {
+        let status = relay.status();
+        match status {
+            RelayStatus::Connected => return true,
+            RelayStatus::Disconnected
+            | RelayStatus::Terminated
+            | RelayStatus::Banned
+            | RelayStatus::Sleeping => return false,
+            RelayStatus::Initialized | RelayStatus::Pending | RelayStatus::Connecting => {
+                if Instant::now() >= deadline {
+                    return relay.is_connected();
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        }
+    }
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+#[derive(Clone, Debug)]
+pub(crate) struct QuorumFetchOpts {
+    pub connect_timeout: Duration,
+    pub per_relay_timeout: Duration,
+    pub quorum_grace: Duration,
+    pub min_quorum_relays: usize,
+    pub expected_coordinates: Option<HashSet<String>>,
+    pub expected_authors_kind0: Option<HashSet<String>>,
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+impl Default for QuorumFetchOpts {
+    fn default() -> Self {
+        Self {
+            connect_timeout: Duration::from_millis(2_400),
+            per_relay_timeout: Duration::from_secs(10),
+            quorum_grace: Duration::from_millis(1_100),
+            min_quorum_relays: 2,
+            expected_coordinates: None,
+            expected_authors_kind0: None,
+        }
+    }
+}
+
+/// Non-blocking multi-relay event fetcher that waits per-relay for active TLS
+/// handshakes, skips quarantined dead relays, returns within ~180 ms as soon as
+/// specific requested coordinates/profiles are satisfied, and bounds tail latency
+/// once a healthy relay quorum (including `relay.earthly.city` when targeted) has
+/// finished `EOSE` — eliminating 12–18s stalls caused by dead relays in `join_all`.
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) async fn fetch_events_quorum(
+    client: &Client,
+    urls: &[String],
+    filter: Filter,
+    opts: QuorumFetchOpts,
+) -> Vec<Event> {
+    let mut deduped = Vec::new();
+    for raw in urls {
+        if let Some(norm) = normalize_relay_url(raw) {
+            if !deduped.contains(&norm) {
+                deduped.push(norm);
+            }
+        }
+    }
+    if deduped.is_empty() {
+        return Vec::new();
+    }
+
+    let now = unix_now_secs();
+    let state = snapshot_relay_manager_state();
+    let non_quarantined_count = deduped
+        .iter()
+        .filter(|u| {
+            *u == PRIMARY_EARTHLY_RELAY
+                || !state
+                    .telemetry
+                    .get(*u)
+                    .is_some_and(|t| t.quarantined_until_secs > now)
+        })
+        .count();
+
+    let active_urls: Vec<String> = if non_quarantined_count >= 2 {
+        deduped
+            .into_iter()
+            .filter(|u| {
+                u == PRIMARY_EARTHLY_RELAY
+                    || !state
+                        .telemetry
+                        .get(u)
+                        .is_some_and(|t| t.quarantined_until_secs > now)
+            })
+            .collect()
+    } else {
+        deduped
+    };
+
+    let has_primary = active_urls.iter().any(|u| u == PRIMARY_EARTHLY_RELAY);
+    let active_len = active_urls.len();
+    let mut join_set = JoinSet::new();
+
+    for url in active_urls {
+        let client_c = client.clone();
+        let filter_c = filter.clone();
+        let connect_to = opts.connect_timeout;
+        let req_to = opts.per_relay_timeout;
+        join_set.spawn(async move {
+            let t0 = Instant::now();
+            let Ok(parsed) = RelayUrl::parse(&url) else {
+                return (url, Err("invalid url".to_owned()), 0u32);
+            };
+            let Ok(relay) = client_c.relay(&parsed).await else {
+                return (url, Err("relay not registered".to_owned()), 0u32);
+            };
+            if !wait_until_connected_or_failed(&relay, connect_to).await {
+                return (
+                    url,
+                    Err("relay not connected".to_owned()),
+                    t0.elapsed().as_millis() as u32,
+                );
+            }
+            match relay
+                .fetch_events(filter_c, req_to, ReqExitPolicy::ExitOnEOSE)
+                .await
+            {
+                Ok(events) => {
+                    let list: Vec<Event> = events.into_iter().collect();
+                    (url, Ok(list), t0.elapsed().as_millis() as u32)
+                }
+                Err(err) => (url, Err(err.to_string()), t0.elapsed().as_millis() as u32),
+            }
+        });
+    }
+
+    let mut seen_ids = HashSet::new();
+    let mut out = Vec::new();
+    let mut found_coords = HashSet::new();
+    let mut found_authors0 = HashSet::new();
+    let mut ok_count = 0usize;
+    let mut primary_done = !has_primary;
+    let mut grace_deadline: Option<tokio::time::Instant> = None;
+    let target_quorum = opts.min_quorum_relays.min(active_len).max(1);
+
+    loop {
+        let next_item = if let Some(deadline) = grace_deadline {
+            match tokio::time::timeout_at(deadline, join_set.join_next()).await {
+                Ok(res) => res,
+                Err(_) => {
+                    join_set.abort_all();
+                    break;
+                }
+            }
+        } else {
+            join_set.join_next().await
+        };
+
+        let Some(joined) = next_item else {
+            break;
+        };
+        let Ok((url, res, elapsed_ms)) = joined else {
+            continue;
+        };
+
+        if url == PRIMARY_EARTHLY_RELAY {
+            primary_done = true;
+        }
+
+        match res {
+            Ok(events) => {
+                ok_count += 1;
+                record_relay_query_ok(&url, elapsed_ms);
+                for ev in events {
+                    if ev.kind.as_u16() == 0 {
+                        found_authors0.insert(ev.pubkey.to_hex());
+                    }
+                    if let Some(d) = ev.tags.identifier() {
+                        found_coords.insert(format!(
+                            "{}:{}:{d}",
+                            ev.kind.as_u16(),
+                            ev.pubkey.to_hex()
+                        ));
+                    }
+                    if seen_ids.insert(ev.id) {
+                        out.push(ev);
+                    }
+                }
+            }
+            Err(_) => {
+                record_relay_query_failure(&url);
+            }
+        }
+
+        if let Some(ref wanted) = opts.expected_coordinates {
+            if !wanted.is_empty() && wanted.is_subset(&found_coords) {
+                let fast = tokio::time::Instant::now() + Duration::from_millis(180);
+                grace_deadline = Some(grace_deadline.map_or(fast, |cur| cur.min(fast)));
+            }
+        }
+        if let Some(ref wanted_pks) = opts.expected_authors_kind0 {
+            if !wanted_pks.is_empty() && wanted_pks.is_subset(&found_authors0) {
+                let fast = tokio::time::Instant::now() + Duration::from_millis(150);
+                grace_deadline = Some(grace_deadline.map_or(fast, |cur| cur.min(fast)));
+            }
+        }
+        if primary_done && ok_count >= target_quorum && grace_deadline.is_none() {
+            grace_deadline = Some(tokio::time::Instant::now() + opts.quorum_grace);
+        }
+    }
+
+    out
+}
+
+/// Reads the persisted last-full-catalog-sync timestamp (`<data_dir>/nostr-sync-state.json`).
+pub(crate) fn read_catalog_sync_watermark(data_dir: &Path) -> Option<u64> {
+    let raw = std::fs::read_to_string(data_dir.join(SYNC_WATERMARK_FILE)).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    val.get("catalog_synced_at")
+        .and_then(|v| v.as_u64())
+        .filter(|ts| *ts > 0)
+}
+
+/// Persists the latest catalog sync timestamp (`<data_dir>/nostr-sync-state.json`).
+pub(crate) fn write_catalog_sync_watermark(data_dir: &Path, synced_at_secs: u64) {
+    let payload = serde_json::json!({
+        "catalog_synced_at": synced_at_secs,
+    });
+    if let Ok(text) = serde_json::to_string(&payload) {
+        let _ = std::fs::write(data_dir.join(SYNC_WATERMARK_FILE), text.as_bytes());
+    }
+}
+
 /// Initializes the process-wide persistent Nostr relay pool backed by
 /// `NostrLMDB` at `<data_dir>/nostr-cache.lmdb` and configures the disk-backed
 /// Blossom cache at `<data_dir>/blossom_cache/`.
@@ -680,10 +1204,32 @@ pub async fn init_relay_pool(data_dir: String, relay_urls: Vec<String>) -> Resul
     ensure_relays_connected(&client, &effective_urls).await
 }
 
+/// Returns the process-wide shared `nostr_sdk::Client` and optional `data_dir`
+/// for instant local `NostrLMDB` queries without dialing any relays.
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) async fn shared_client_db_only() -> (Client, Option<PathBuf>) {
+    let read_guard = relay_pool_lock().read().await;
+    if let Some(pool) = &*read_guard {
+        return (pool.client.clone(), pool.data_dir.clone());
+    }
+    drop(read_guard);
+    let mut write_guard = relay_pool_lock().write().await;
+    if let Some(pool) = &*write_guard {
+        return (pool.client.clone(), pool.data_dir.clone());
+    }
+    let fallback = build_memory_client();
+    *write_guard = Some(SharedRelayPool {
+        client: fallback.clone(),
+        data_dir: None,
+    });
+    (fallback, None)
+}
+
 /// Returns the process-wide shared `nostr_sdk::Client`, falling back to an
 /// in-memory shared client if `init_relay_pool` has not been called yet, and
 /// ensures all requested `relay_urls` are added and connected without tearing
 /// down the pool between operations.
+#[flutter_rust_bridge::frb(ignore)]
 pub(crate) async fn shared_client(relay_urls: &[String]) -> Result<Client, String> {
     let client = {
         let read_guard = relay_pool_lock().read().await;
@@ -1148,5 +1694,82 @@ mod tests {
         if let Ok(mut guard) = relay_manager_lock().write() {
             *guard = prev;
         }
+    }
+
+    #[test]
+    fn relay_manager_quarantines_dead_relays_ranks_by_rtt_and_scales_with_discovered_pool() {
+        let prev = snapshot_relay_manager_state();
+        set_relay_manager_public_enabled(true);
+        set_relay_manager_pool_preferences(true, 16);
+        sync_configured_relays(&[
+            PRIMARY_EARTHLY_RELAY.to_owned(),
+            "wss://relay.damus.io".to_owned(),
+            "wss://relay.primal.net".to_owned(),
+            "wss://nos.lol".to_owned(),
+        ]);
+        merge_discovered_global_relays(&[
+            "wss://fast-global-1.example".to_owned(),
+            "wss://fast-global-2.example".to_owned(),
+        ]);
+
+        // Record fast RTT on fast-global-1 & primal, slower on nos.lol, and 2 failures on damus.io.
+        record_relay_query_ok("wss://fast-global-1.example", 45);
+        record_relay_query_ok("wss://relay.primal.net", 65);
+        record_relay_query_ok("wss://nos.lol", 340);
+        record_relay_query_failure("wss://relay.damus.io");
+        record_relay_query_failure("wss://relay.damus.io");
+        // Even if primary Earthly relay fails transiently, it must NEVER be quarantined or demoted from slot 0.
+        record_relay_query_failure(PRIMARY_EARTHLY_RELAY);
+        record_relay_query_failure(PRIMARY_EARTHLY_RELAY);
+
+        let seed = vec![PRIMARY_EARTHLY_RELAY.to_owned()];
+        let reads = resolve_read_relays(&seed);
+        assert_eq!(reads.first().map(String::as_str), Some(PRIMARY_EARTHLY_RELAY));
+        assert!(reads.contains(&"wss://fast-global-1.example".to_owned()));
+        assert!(reads.contains(&"wss://fast-global-2.example".to_owned()));
+        assert!(reads.len() <= 16);
+
+        let pos_fast = reads
+            .iter()
+            .position(|u| u == "wss://fast-global-1.example")
+            .unwrap();
+        let pos_primal = reads
+            .iter()
+            .position(|u| u == "wss://relay.primal.net")
+            .unwrap();
+        let pos_nos = reads.iter().position(|u| u == "wss://nos.lol").unwrap();
+        let pos_damus = reads
+            .iter()
+            .position(|u| u == "wss://relay.damus.io")
+            .unwrap();
+        assert!(
+            pos_fast < pos_nos && pos_primal < pos_nos,
+            "lower-RTT healthy relays must rank ahead of slower relays: {reads:?}"
+        );
+        assert!(
+            pos_nos < pos_damus,
+            "quarantined dead relay must sort behind all healthy relays: {reads:?}"
+        );
+
+        // Disabling auto_discover_global_relays stops including NIP-66 discovered pool relays.
+        set_relay_manager_pool_preferences(false, 12);
+        let reads_no_auto = resolve_read_relays(&seed);
+        assert!(!reads_no_auto.contains(&"wss://fast-global-1.example".to_owned()));
+        assert!(reads_no_auto.len() <= 12);
+
+        if let Ok(mut guard) = relay_manager_lock().write() {
+            *guard = prev;
+        }
+    }
+
+    #[test]
+    fn catalog_sync_watermark_persists_and_reads_cleanly() {
+        let dir = TempDir::new().unwrap();
+        assert_eq!(read_catalog_sync_watermark(dir.path()), None);
+        write_catalog_sync_watermark(dir.path(), 1_798_500_123);
+        assert_eq!(
+            read_catalog_sync_watermark(dir.path()),
+            Some(1_798_500_123)
+        );
     }
 }

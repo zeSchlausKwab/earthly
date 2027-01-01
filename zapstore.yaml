@@ -42,5 +42,6 @@ supported_nips:
   - "55"
   - "57"
   - "65"
+  - "66"
   - "77"
 min_allowed_version_code: 1001
