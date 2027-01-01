@@ -744,12 +744,20 @@ async fn probe_single_relay_quality(
     };
 
     // Run WebSocket OPEN + EOSE READ check on a single socket (Amethyst `RelayChecker`
-    // pattern) concurrently with NIP-11 HTTP fetch so auth-gated reads are detected
-    // without double-counting connection latency.
+    // pattern) concurrently with NIP-11 HTTP fetch, inspecting `RelayNotification`
+    // frames so `AUTH` / `CLOSED: auth-required` relays are accurately detected.
     let ws_fut = async {
         let client = Client::default();
         if let Err(err) = client.add_relay(&url).await {
-            return (false, 0u32, Some(err.to_string()));
+            return (false, 0u32, Some(err.to_string()), false, false);
+        }
+        let mut rx: Option<
+            tokio::sync::broadcast::Receiver<nostr_sdk::prelude::RelayNotification>,
+        > = None;
+        if let Ok(parsed) = RelayUrl::parse(&url) {
+            if let Ok(relay) = client.relay(&parsed).await {
+                rx = Some(relay.notifications());
+            }
         }
         let started = std::time::Instant::now();
         let outcome = match client.try_connect_relay(&url, Duration::from_secs(4)).await {
@@ -757,31 +765,69 @@ async fn probe_single_relay_quality(
                 let open_elapsed =
                     started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
                 let mut read_err: Option<String> = None;
+                let mut saw_auth_challenge = false;
+                let mut read_returned_event = false;
                 if let Ok(parsed) = RelayUrl::parse(&url) {
                     if let Ok(relay) = client.relay(&parsed).await {
                         let read_probe = Filter::new().kind(Kind::TextNote).limit(1);
-                        if let Err(err) = relay
+                        match relay
                             .fetch_events(
                                 read_probe,
-                                Duration::from_millis(1_800),
+                                Duration::from_millis(2_000),
                                 ReqExitPolicy::ExitOnEOSE,
                             )
                             .await
                         {
-                            read_err = Some(err.to_string());
+                            Ok(events) => {
+                                read_returned_event = !events.is_empty();
+                            }
+                            Err(err) => {
+                                read_err = Some(err.to_string());
+                            }
                         }
                     }
                 }
-                (true, open_elapsed, read_err)
+                if let Some(ref mut notif_rx) = rx {
+                    while let Ok(notif) = notif_rx.try_recv() {
+                        if let nostr_sdk::prelude::RelayNotification::Message { message } = notif {
+                            match message {
+                                nostr::RelayMessage::Auth { .. } => {
+                                    saw_auth_challenge = true;
+                                }
+                                nostr::RelayMessage::Closed { message: reason, .. } => {
+                                    let lower = reason.to_ascii_lowercase();
+                                    if lower.contains("auth-required")
+                                        || lower.contains("auth required")
+                                        || lower.contains("restricted")
+                                    {
+                                        saw_auth_challenge = true;
+                                        if read_err.is_none() {
+                                            read_err = Some(reason.into_owned());
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                (
+                    true,
+                    open_elapsed,
+                    read_err,
+                    saw_auth_challenge,
+                    read_returned_event,
+                )
             }
-            Err(err) => (false, 0u32, Some(err.to_string())),
+            Err(err) => (false, 0u32, Some(err.to_string()), false, false),
         };
         client.disconnect().await;
         outcome
     };
 
     let nip11_fut = fetch_nip11_info(http, &url);
-    let ((reachable, rtt_ms, error), nip11) = tokio::join!(ws_fut, nip11_fut);
+    let ((reachable, rtt_ms, mut error, saw_auth_challenge, read_returned_event), nip11) =
+        tokio::join!(ws_fut, nip11_fut);
 
     let err_suggests_auth = error.as_deref().is_some_and(|e| {
         let lower = e.to_ascii_lowercase();
@@ -789,15 +835,26 @@ async fn probe_single_relay_quality(
             || lower.contains("auth required")
             || lower.contains("authentication required")
     });
-    let auth_required = nip11.as_ref().is_some_and(|n| n.auth_required) || err_suggests_auth;
+    let auth_required = nip11.as_ref().is_some_and(|n| n.auth_required)
+        || err_suggests_auth
+        || (saw_auth_challenge && !read_returned_event);
+    if auth_required && error.is_none() {
+        error = Some("auth-required: relay requires NIP-42 authentication".to_owned());
+    }
     let payment_required = nip11.as_ref().is_some_and(|n| n.payment_required);
-    let (status, quality_score) = compute_relay_quality(
+    let (mut status, mut quality_score) = compute_relay_quality(
         reachable,
         rtt_ms,
         auth_required,
         payment_required,
         nip11.as_ref(),
     );
+    if reachable && !auth_required && !read_returned_event && status == "healthy" {
+        // Relay opened cleanly but returned 0 public kind-1 notes (likely empty
+        // or silently auth-gated): keep reachable, demote score below open relays.
+        quality_score = quality_score.min(58);
+        status = "slow".to_owned();
+    }
 
     RelayQualityReportDto {
         url,

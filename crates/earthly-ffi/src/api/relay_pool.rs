@@ -12,9 +12,13 @@ use earthly_storage::settings::{
     MAX_MAX_RELAY_CONNECTIONS, MIN_MAX_RELAY_CONNECTIONS, PRIMARY_EARTHLY_RELAY,
     PROFILE_DISCOVERY_RELAY, default_production_relay_urls, normalize_relay_url,
 };
-use nostr::{Event, Filter, RelayUrl};
+use nostr::util::BoxedFuture;
+use nostr::{Event, Filter, RelayUrl, SubscriptionId};
 use nostr_lmdb::NostrLMDB;
-use nostr_sdk::prelude::{MemoryDatabase, MemoryDatabaseOptions, RelayStatus, ReqExitPolicy};
+use nostr_sdk::prelude::{
+    AdmitPolicy, AdmitStatus, MemoryDatabase, MemoryDatabaseOptions, PolicyError, RelayStatus,
+    ReqExitPolicy,
+};
 use nostr_sdk::{Client, Relay};
 use sha2::{Digest, Sha256};
 use tokio::sync::RwLock as AsyncRwLock;
@@ -832,12 +836,49 @@ fn blossom_cache_lock() -> &'static Mutex<BlossomBlobCache> {
     })
 }
 
+/// Rejects third-party non-GeoJSON `kind 37515` events (e.g. `treasures`
+/// geocaching notes on public relays) before they ever enter `NostrLMDB`,
+/// preventing non-Earthly events from crowding out cached maps on restart.
+#[flutter_rust_bridge::frb(ignore)]
+#[derive(Debug)]
+struct EarthlyAdmitPolicy {}
+
+#[flutter_rust_bridge::frb(ignore)]
+impl AdmitPolicy for EarthlyAdmitPolicy {
+    fn admit_event<'a>(
+        &'a self,
+        _relay_url: &'a RelayUrl,
+        _subscription_id: &'a SubscriptionId,
+        event: &'a Event,
+    ) -> BoxedFuture<'a, Result<AdmitStatus, PolicyError>> {
+        let reject = event.kind.as_u16() == 37_515 && !event.content.trim_start().starts_with('{');
+        Box::pin(async move {
+            if reject {
+                Ok(AdmitStatus::rejected(
+                    "non-GeoJSON kind 37515 event ignored by Earthly",
+                ))
+            } else {
+                Ok(AdmitStatus::Success)
+            }
+        })
+    }
+}
+
+/// Primary + large-event authoritative Earthly mirrors (`>64 KB` GeoJSON maps).
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) fn is_authoritative_earthly_relay(url: &str) -> bool {
+    matches!(url, PRIMARY_EARTHLY_RELAY | "wss://relay.primal.net")
+}
+
 fn build_memory_client() -> Client {
     let db = MemoryDatabase::with_opts(MemoryDatabaseOptions {
         events: true,
         max_events: Some(35_000),
     });
-    Client::builder().database(db).build()
+    Client::builder()
+        .database(db)
+        .admit_policy(EarthlyAdmitPolicy {})
+        .build()
 }
 
 fn build_lmdb_client(data_dir: &Path) -> Result<Client, String> {
@@ -849,7 +890,10 @@ fn build_lmdb_client(data_dir: &Path) -> Result<Client, String> {
         .max_readers(64)
         .build()
         .map_err(|err| format!("failed to open nostr-cache.lmdb: {err}"))?;
-    Ok(Client::builder().database(db).build())
+    Ok(Client::builder()
+        .database(db)
+        .admit_policy(EarthlyAdmitPolicy {})
+        .build())
 }
 
 fn update_blossom_cache_dir(data_dir: Option<&Path>) {
@@ -914,18 +958,55 @@ async fn ensure_relays_connected(client: &Client, relay_urls: &[String]) -> Resu
 /// for the full timeout while `Disconnected` in auto-reconnect backoff).
 #[flutter_rust_bridge::frb(ignore)]
 pub(crate) async fn wait_until_connected_or_failed(relay: &Relay, timeout: Duration) -> bool {
+    ensure_relay_connected_for_query(relay, timeout, false).await
+}
+
+/// Ensures `relay` is connected for a query; when `force_wake` is true and the
+/// relay is sleeping inside `nostr-sdk`'s 10–60s `Disconnected` backoff loop
+/// (common after mobile VPN toggles or Android background resume), terminates
+/// the sleeping backoff task and immediately performs `try_connect(timeout)`.
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) async fn ensure_relay_connected_for_query(
+    relay: &Relay,
+    timeout: Duration,
+    force_wake: bool,
+) -> bool {
     if relay.is_connected() {
         return true;
     }
+    let initial = relay.status();
+    if matches!(initial, RelayStatus::Banned) {
+        return false;
+    }
+    if matches!(
+        initial,
+        RelayStatus::Disconnected | RelayStatus::Terminated | RelayStatus::Sleeping
+    ) {
+        if !force_wake {
+            return false;
+        }
+        relay.disconnect();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        return relay.try_connect(timeout).await.is_ok() || relay.is_connected();
+    }
+
     let deadline = Instant::now() + timeout;
     loop {
         let status = relay.status();
         match status {
             RelayStatus::Connected => return true,
-            RelayStatus::Disconnected
-            | RelayStatus::Terminated
-            | RelayStatus::Banned
-            | RelayStatus::Sleeping => return false,
+            RelayStatus::Banned => return false,
+            RelayStatus::Disconnected | RelayStatus::Terminated | RelayStatus::Sleeping => {
+                if force_wake {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining >= Duration::from_millis(600) {
+                        relay.disconnect();
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        return relay.try_connect(remaining).await.is_ok() || relay.is_connected();
+                    }
+                }
+                return false;
+            }
             RelayStatus::Initialized | RelayStatus::Pending | RelayStatus::Connecting => {
                 if Instant::now() >= deadline {
                     return relay.is_connected();
@@ -951,9 +1032,9 @@ pub(crate) struct QuorumFetchOpts {
 impl Default for QuorumFetchOpts {
     fn default() -> Self {
         Self {
-            connect_timeout: Duration::from_millis(2_400),
-            per_relay_timeout: Duration::from_secs(10),
-            quorum_grace: Duration::from_millis(1_100),
+            connect_timeout: Duration::from_millis(4_500),
+            per_relay_timeout: Duration::from_secs(12),
+            quorum_grace: Duration::from_millis(1_400),
             min_quorum_relays: 2,
             expected_coordinates: None,
             expected_authors_kind0: None,
@@ -961,18 +1042,25 @@ impl Default for QuorumFetchOpts {
     }
 }
 
-/// Non-blocking multi-relay event fetcher that waits per-relay for active TLS
-/// handshakes, skips quarantined dead relays, returns within ~180 ms as soon as
-/// specific requested coordinates/profiles are satisfied, and bounds tail latency
-/// once a healthy relay quorum (including `relay.earthly.city` when targeted) has
-/// finished `EOSE` — eliminating 12–18s stalls caused by dead relays in `join_all`.
 #[flutter_rust_bridge::frb(ignore)]
-pub(crate) async fn fetch_events_quorum(
+#[derive(Clone, Debug)]
+pub(crate) struct QuorumFetchResult {
+    pub events: Vec<Event>,
+    pub primary_succeeded: bool,
+}
+
+/// Non-blocking multi-relay event fetcher that wakes sleeping priority relays,
+/// skips quarantined dead relays, returns within ~150 ms as soon as requested
+/// coordinates/profiles are all found, and NEVER prematurely aborts
+/// authoritative relays (`relay.earthly.city`, `relay.primal.net`) while
+/// requested coordinates are still missing.
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) async fn fetch_events_quorum_detailed(
     client: &Client,
     urls: &[String],
     filter: Filter,
     opts: QuorumFetchOpts,
-) -> Vec<Event> {
+) -> QuorumFetchResult {
     let mut deduped = Vec::new();
     for raw in urls {
         if let Some(norm) = normalize_relay_url(raw) {
@@ -982,7 +1070,10 @@ pub(crate) async fn fetch_events_quorum(
         }
     }
     if deduped.is_empty() {
-        return Vec::new();
+        return QuorumFetchResult {
+            events: Vec::new(),
+            primary_succeeded: false,
+        };
     }
 
     let now = unix_now_secs();
@@ -1014,13 +1105,30 @@ pub(crate) async fn fetch_events_quorum(
     };
 
     let has_primary = active_urls.iter().any(|u| u == PRIMARY_EARTHLY_RELAY);
+    let authoritative_total = active_urls
+        .iter()
+        .filter(|u| is_authoritative_earthly_relay(u))
+        .count();
+    let has_expected_coords = opts
+        .expected_coordinates
+        .as_ref()
+        .is_some_and(|s| !s.is_empty());
     let active_len = active_urls.len();
     let mut join_set = JoinSet::new();
 
     for url in active_urls {
         let client_c = client.clone();
         let filter_c = filter.clone();
-        let connect_to = opts.connect_timeout;
+        let is_primary = url == PRIMARY_EARTHLY_RELAY;
+        let is_auth = is_authoritative_earthly_relay(&url);
+        let connect_to = if is_primary {
+            opts.connect_timeout.max(Duration::from_millis(6_000))
+        } else if is_auth {
+            opts.connect_timeout.max(Duration::from_millis(4_500))
+        } else {
+            opts.connect_timeout
+        };
+        let force_wake = is_primary || is_auth || has_expected_coords;
         let req_to = opts.per_relay_timeout;
         join_set.spawn(async move {
             let t0 = Instant::now();
@@ -1030,7 +1138,7 @@ pub(crate) async fn fetch_events_quorum(
             let Ok(relay) = client_c.relay(&parsed).await else {
                 return (url, Err("relay not registered".to_owned()), 0u32);
             };
-            if !wait_until_connected_or_failed(&relay, connect_to).await {
+            if !ensure_relay_connected_for_query(&relay, connect_to, force_wake).await {
                 return (
                     url,
                     Err("relay not connected".to_owned()),
@@ -1055,7 +1163,9 @@ pub(crate) async fn fetch_events_quorum(
     let mut found_coords = HashSet::new();
     let mut found_authors0 = HashSet::new();
     let mut ok_count = 0usize;
-    let mut primary_done = !has_primary;
+    let mut primary_finished = !has_primary;
+    let mut primary_succeeded = !has_primary;
+    let mut authoritative_finished = 0usize;
     let mut grace_deadline: Option<tokio::time::Instant> = None;
     let target_quorum = opts.min_quorum_relays.min(active_len).max(1);
 
@@ -1080,7 +1190,13 @@ pub(crate) async fn fetch_events_quorum(
         };
 
         if url == PRIMARY_EARTHLY_RELAY {
-            primary_done = true;
+            primary_finished = true;
+            if res.is_ok() {
+                primary_succeeded = true;
+            }
+        }
+        if is_authoritative_earthly_relay(&url) {
+            authoritative_finished = authoritative_finished.saturating_add(1);
         }
 
         match res {
@@ -1110,7 +1226,7 @@ pub(crate) async fn fetch_events_quorum(
 
         if let Some(ref wanted) = opts.expected_coordinates {
             if !wanted.is_empty() && wanted.is_subset(&found_coords) {
-                let fast = tokio::time::Instant::now() + Duration::from_millis(180);
+                let fast = tokio::time::Instant::now() + Duration::from_millis(150);
                 grace_deadline = Some(grace_deadline.map_or(fast, |cur| cur.min(fast)));
             }
         }
@@ -1120,12 +1236,170 @@ pub(crate) async fn fetch_events_quorum(
                 grace_deadline = Some(grace_deadline.map_or(fast, |cur| cur.min(fast)));
             }
         }
-        if primary_done && ok_count >= target_quorum && grace_deadline.is_none() {
-            grace_deadline = Some(tokio::time::Instant::now() + opts.quorum_grace);
+
+        if grace_deadline.is_none() && ok_count >= target_quorum {
+            if has_expected_coords {
+                // While requested coordinates are STILL missing, never let fast
+                // empty relays abort `relay.earthly.city` or `relay.primal.net`!
+                if primary_finished && authoritative_finished >= authoritative_total {
+                    let grace = opts.quorum_grace.max(Duration::from_millis(2_200));
+                    grace_deadline = Some(tokio::time::Instant::now() + grace);
+                }
+            } else if primary_succeeded {
+                grace_deadline = Some(tokio::time::Instant::now() + opts.quorum_grace);
+            } else if primary_finished && authoritative_finished >= authoritative_total {
+                // Primary failed/timed out, but wait for authoritative mirror (Primal)
+                // plus a generous grace window before winding down.
+                let grace = opts.quorum_grace.max(Duration::from_secs(3));
+                grace_deadline = Some(tokio::time::Instant::now() + grace);
+            }
         }
     }
 
+    QuorumFetchResult {
+        events: out,
+        primary_succeeded,
+    }
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) async fn fetch_events_quorum(
+    client: &Client,
+    urls: &[String],
+    filter: Filter,
+    opts: QuorumFetchOpts,
+) -> Vec<Event> {
+    fetch_events_quorum_detailed(client, urls, filter, opts)
+        .await
+        .events
+}
+
+/// Dedicated fresh-socket fallback for targeted coordinates (`fetch_maps_by_addresses`,
+/// `fetch_entity_by_address`): bypasses any VPN-wedged/half-open pooled sockets by
+/// opening a clean ephemeral connection directly to authoritative relays and
+/// persisting every recovered event into `pool_client`'s `NostrLMDB` cache.
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) async fn direct_fresh_fetch_and_cache(
+    pool_client: &Client,
+    urls: &[String],
+    filter: Filter,
+    expected_coords: &HashSet<String>,
+) -> Vec<Event> {
+    let mut targets = Vec::new();
+    for raw in urls {
+        if let Some(norm) = normalize_relay_url(raw) {
+            if !targets.contains(&norm) {
+                targets.push(norm);
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Vec::new();
+    }
+
+    let ephemeral = Client::builder()
+        .admit_policy(EarthlyAdmitPolicy {})
+        .build();
+    for url in &targets {
+        let _ = ephemeral.add_relay(url).await;
+    }
+
+    let mut join_set = JoinSet::new();
+    for url in targets {
+        let client_c = ephemeral.clone();
+        let filter_c = filter.clone();
+        join_set.spawn(async move {
+            let Ok(parsed) = RelayUrl::parse(&url) else {
+                return Vec::new();
+            };
+            let Ok(relay) = client_c.relay(&parsed).await else {
+                return Vec::new();
+            };
+            if relay.try_connect(Duration::from_secs(6)).await.is_err() {
+                return Vec::new();
+            }
+            match relay
+                .fetch_events(filter_c, Duration::from_secs(12), ReqExitPolicy::ExitOnEOSE)
+                .await
+            {
+                Ok(events) => events.into_iter().collect::<Vec<Event>>(),
+                Err(_) => Vec::new(),
+            }
+        });
+    }
+
+    let mut seen_ids = HashSet::new();
+    let mut found_coords = HashSet::new();
+    let mut out = Vec::new();
+    let mut fast_deadline: Option<tokio::time::Instant> = None;
+
+    loop {
+        let next = if let Some(dl) = fast_deadline {
+            match tokio::time::timeout_at(dl, join_set.join_next()).await {
+                Ok(v) => v,
+                Err(_) => {
+                    join_set.abort_all();
+                    break;
+                }
+            }
+        } else {
+            join_set.join_next().await
+        };
+        let Some(joined) = next else {
+            break;
+        };
+        let Ok(events) = joined else {
+            continue;
+        };
+        for ev in events {
+            if let Some(d) = ev.tags.identifier() {
+                found_coords.insert(format!("{}:{}:{d}", ev.kind.as_u16(), ev.pubkey.to_hex()));
+            }
+            if seen_ids.insert(ev.id) {
+                let _ = pool_client.database().save_event(&ev).await;
+                out.push(ev);
+            }
+        }
+        if !expected_coords.is_empty() && expected_coords.is_subset(&found_coords) {
+            let fast = tokio::time::Instant::now() + Duration::from_millis(150);
+            fast_deadline = Some(fast_deadline.map_or(fast, |cur| cur.min(fast)));
+        }
+    }
+
+    ephemeral.disconnect().await;
     out
+}
+
+/// Wakes any sleeping/disconnected relays in the shared pool and clears stale
+/// failure quarantines — called on mobile foreground resume (e.g. after VPN
+/// toggle or Android Doze) and manual Story/catalog Retry actions.
+pub async fn reconnect_relay_pool() -> Result<u32, String> {
+    if let Ok(mut guard) = relay_manager_lock().write() {
+        for telemetry in guard.telemetry.values_mut() {
+            telemetry.consecutive_failures = 0;
+            telemetry.quarantined_until_secs = 0;
+        }
+    }
+    let client = {
+        let guard = relay_pool_lock().read().await;
+        guard.as_ref().map(|p| p.client.clone())
+    };
+    let Some(client) = client else {
+        return Ok(0);
+    };
+    let relays = client.relays().await;
+    let mut woken = 0u32;
+    for (_, relay) in relays {
+        if !relay.is_connected() {
+            relay.disconnect();
+            woken = woken.saturating_add(1);
+        }
+    }
+    if woken > 0 {
+        tokio::time::sleep(Duration::from_millis(35)).await;
+        client.connect().await;
+    }
+    Ok(woken)
 }
 
 /// Reads the persisted last-full-catalog-sync timestamp (`<data_dir>/nostr-sync-state.json`).
@@ -1771,5 +2045,41 @@ mod tests {
             read_catalog_sync_watermark(dir.path()),
             Some(1_798_500_123)
         );
+    }
+
+    #[tokio::test]
+    async fn earthly_admit_policy_rejects_non_geojson_kind_37515_treasures_events() {
+        let policy = EarthlyAdmitPolicy {};
+        let relay = RelayUrl::parse("wss://relay.ditto.pub").unwrap();
+        let sub_id = SubscriptionId::new("sub-1");
+        let keys = Keys::generate();
+
+        let treasures_ev = EventBuilder::new(Kind::Custom(37_515), "There is a unique little bush.")
+            .tag(nostr::Tag::identifier("cache-1749541279384-r7x2rs"))
+            .sign_with_keys(&keys)
+            .unwrap();
+        let geo_ev = EventBuilder::new(
+            Kind::Custom(37_515),
+            r#"{"type":"FeatureCollection","features":[]}"#,
+        )
+        .tag(nostr::Tag::identifier("cuba-map"))
+        .sign_with_keys(&keys)
+        .unwrap();
+        let profile_ev = EventBuilder::new(Kind::Metadata, r#"{"name":"earthly"}"#)
+            .sign_with_keys(&keys)
+            .unwrap();
+
+        assert!(matches!(
+            policy.admit_event(&relay, &sub_id, &treasures_ev).await.unwrap(),
+            AdmitStatus::Rejected { .. }
+        ));
+        assert!(matches!(
+            policy.admit_event(&relay, &sub_id, &geo_ev).await.unwrap(),
+            AdmitStatus::Success
+        ));
+        assert!(matches!(
+            policy.admit_event(&relay, &sub_id, &profile_ev).await.unwrap(),
+            AdmitStatus::Success
+        ));
     }
 }

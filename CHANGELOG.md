@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.7] - 2027-01-01
+
+- Fixed missing large (`>64 KB`) Story maps (such as Cuba, Falklands, and Mali)
+  on mobile/VPN connections by preventing fast empty public/NIP-66 relays from
+  prematurely aborting `wss://relay.earthly.city` and `wss://relay.primal.net`
+  while requested map coordinates are still incomplete, waking sleeping
+  `Disconnected` relays out of `nostr-sdk` backoff, and adding a direct
+  fresh-socket fallback that caches recovered maps straight into `NostrLMDB`.
+- Added `EarthlyAdmitPolicy` to reject non-GeoJSON third-party `kind 37515`
+  events before they pollute `NostrLMDB`, increased local LMDB catalog scans so
+  legacy non-GeoJSON events on disk never crowd out Earthly maps across warm
+  restarts, and gated the 24h `catalog_synced_at` watermark on a verified
+  primary relay `EOSE`.
+- Hardened NIP-66 relay probing to inspect `AUTH` / `CLOSED: auth-required`
+  frames and require non-empty public reads before admitting relays to the
+  auto-expanded pool, capped Story social-count fanout to 8 relays, and wired
+  `reconnectRelayPool()` on Android foreground resume and Story `Retry`.
+
 ## [0.2.6] - 2027-01-01
 
 - Added instant `NostrLMDB` cache-first startup hydration (`stale-while-revalidate`)

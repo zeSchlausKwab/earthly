@@ -69,6 +69,7 @@ import 'src/rust/api/mcp_bridge.dart';
 import 'src/rust/api/nostr_client.dart';
 import 'src/rust/api/private_groups.dart';
 import 'src/rust/api/publish.dart';
+import 'src/rust/api/relay_pool.dart';
 import 'src/rust/api/settings.dart';
 import 'src/rust/api/spike.dart';
 import 'src/rust/api/wallet.dart';
@@ -255,6 +256,17 @@ class _EarthlySpikeHomeState extends State<EarthlySpikeHome>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !_isHeadlessTest) {
+      unawaited(
+        () async {
+          try {
+            await RustBridge.ensureInitialized();
+            await reconnectRelayPool();
+          } catch (_) {}
+          if (mounted) {
+            unawaited(_startLiveRelayStream());
+          }
+        }(),
+      );
       unawaited(_spaces.flushAndRefreshOutbox(isHeadlessTest: _isHeadlessTest));
     }
   }

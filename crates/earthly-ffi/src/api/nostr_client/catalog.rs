@@ -16,8 +16,8 @@ use nostr::{Event, Filter, Kind, Timestamp};
 use nostr_sdk::RelayPoolNotification;
 
 use crate::api::relay_pool::{
-    QuorumFetchOpts, fetch_events_quorum, is_all_local_relays, read_catalog_sync_watermark,
-    shared_client_db_only, write_catalog_sync_watermark,
+    QuorumFetchOpts, fetch_events_quorum, fetch_events_quorum_detailed, is_all_local_relays,
+    read_catalog_sync_watermark, shared_client_db_only, write_catalog_sync_watermark,
 };
 
 use super::entities::{
@@ -177,11 +177,19 @@ pub async fn load_cached_earthly_catalog(
     limit_per_kind: u32,
 ) -> Result<EarthlyCatalogSnapshot, String> {
     let limit = (limit_per_kind as usize).clamp(1, 350);
+    // Read generously from local NostrLMDB (~5-10 ms) so any legacy non-GeoJSON
+    // kind-37515 events (e.g. `treasures` geocaches from public relays) already
+    // on disk can never crowd out real Earthly maps under the per-kind limit.
+    let db_maps_limit = (limit * 8).max(2_000);
     let (client, _) = shared_client_db_only().await;
     let db = client.database();
 
     let (c_maps, c_atlases, c_stories, c_time_maps, c_beacons, c_sightings) = tokio::join!(
-        db.query(Filter::new().kind(Kind::Custom(GEO_EVENT_KIND)).limit(limit)),
+        db.query(
+            Filter::new()
+                .kind(Kind::Custom(GEO_EVENT_KIND))
+                .limit(db_maps_limit)
+        ),
         db.query(
             Filter::new()
                 .kind(Kind::Custom(MAP_CONTEXT_KIND))
@@ -223,7 +231,9 @@ pub async fn load_cached_earthly_catalog(
         }
     }
 
-    Ok(assemble_catalog_snapshot(vec!["cache://lmdb".to_owned()], cached_events).await)
+    let mut snap = assemble_catalog_snapshot(vec!["cache://lmdb".to_owned()], cached_events).await;
+    snap.maps.truncate(limit);
+    Ok(snap)
 }
 
 /// Fetches the latest Earthly Maps, Stories, Time Maps, Atlases, Beacons, and
@@ -238,6 +248,7 @@ pub async fn fetch_earthly_catalog(
 ) -> Result<EarthlyCatalogSnapshot, String> {
     let urls = crate::api::relay_pool::resolve_read_relays(&relay_urls);
     let limit = (limit_per_kind as usize).clamp(1, 300);
+    let db_maps_limit = (limit * 8).max(2_000);
 
     let (_, pool_data_dir) = shared_client_db_only().await;
     let client = crate::api::relay_pool::shared_client(&urls).await?;
@@ -246,6 +257,9 @@ pub async fn fetch_earthly_catalog(
     // Load everything currently in NostrLMDB first so cached entities are ALWAYS
     // preserved even during delta syncs or partial relay timeouts!
     let full_maps = Filter::new().kind(Kind::Custom(GEO_EVENT_KIND)).limit(limit);
+    let db_full_maps = Filter::new()
+        .kind(Kind::Custom(GEO_EVENT_KIND))
+        .limit(db_maps_limit);
     let full_atlases = Filter::new()
         .kind(Kind::Custom(MAP_CONTEXT_KIND))
         .limit(limit.min(150));
@@ -263,7 +277,7 @@ pub async fn fetch_earthly_catalog(
         .limit(limit.min(150));
 
     let (c_maps, c_atlases, c_stories, c_time_maps, c_beacons, c_sightings) = tokio::join!(
-        db.query(full_maps.clone()),
+        db.query(db_full_maps),
         db.query(full_atlases.clone()),
         db.query(full_stories.clone()),
         db.query(full_time_maps.clone()),
@@ -271,7 +285,16 @@ pub async fn fetch_earthly_catalog(
         db.query(full_sightings.clone()),
     );
 
-    let cached_map_count = c_maps.as_ref().map(|s| s.len()).unwrap_or(0);
+    // Count only genuine GeoJSON Earthly maps in LMDB when checking warm-cache
+    // eligibility (never counting non-GeoJSON `treasures` kind-37515 events).
+    let cached_valid_map_count = c_maps
+        .as_ref()
+        .map(|set| {
+            set.iter()
+                .filter(|ev| ev.content.trim_start().starts_with('{'))
+                .count()
+        })
+        .unwrap_or(0);
     let cached_story_count = c_stories.as_ref().map(|s| s.len()).unwrap_or(0);
 
     let mut all_events = Vec::new();
@@ -293,11 +316,12 @@ pub async fn fetch_earthly_catalog(
         .unwrap_or_default()
         .as_secs();
 
-    // Use incremental `since` delta query when disk-backed NostrLMDB already holds
-    // a warm catalog from a recent full sync (within 24h, with 5-min clock-skew overlap).
+    // Use incremental `since` delta query ONLY when disk-backed NostrLMDB
+    // already holds a genuine warm catalog from a completed primary sync
+    // (within 24h, with 5-min clock-skew overlap).
     let delta_since: Option<Timestamp> = if !is_all_local_relays(&urls)
-        && cached_map_count >= 10
-        && cached_story_count >= 3
+        && cached_valid_map_count >= 50
+        && cached_story_count >= 5
     {
         pool_data_dir
             .as_deref()
@@ -314,24 +338,24 @@ pub async fn fetch_earthly_catalog(
     };
 
     let maps_opts = QuorumFetchOpts {
-        connect_timeout: Duration::from_millis(2_500),
-        per_relay_timeout: Duration::from_secs(if delta_since.is_some() { 7 } else { 15 }),
-        quorum_grace: Duration::from_millis(if delta_since.is_some() { 800 } else { 1_400 }),
+        connect_timeout: Duration::from_millis(5_000),
+        per_relay_timeout: Duration::from_secs(if delta_since.is_some() { 9 } else { 22 }),
+        quorum_grace: Duration::from_millis(if delta_since.is_some() { 1_100 } else { 2_200 }),
         min_quorum_relays: 2,
         expected_coordinates: None,
         expected_authors_kind0: None,
     };
     let fast_opts = QuorumFetchOpts {
-        connect_timeout: Duration::from_millis(2_400),
-        per_relay_timeout: Duration::from_secs(if delta_since.is_some() { 6 } else { 9 }),
-        quorum_grace: Duration::from_millis(if delta_since.is_some() { 700 } else { 1_100 }),
+        connect_timeout: Duration::from_millis(4_000),
+        per_relay_timeout: Duration::from_secs(if delta_since.is_some() { 7 } else { 12 }),
+        quorum_grace: Duration::from_millis(if delta_since.is_some() { 900 } else { 1_400 }),
         min_quorum_relays: 2,
         expected_coordinates: None,
         expected_authors_kind0: None,
     };
 
-    let (n_maps, n_atlases, n_stories, n_time_maps, n_beacons, n_sightings) = tokio::join!(
-        fetch_events_quorum(&client, &urls, apply_since(full_maps), maps_opts),
+    let (maps_res, n_atlases, n_stories, n_time_maps, n_beacons, n_sightings) = tokio::join!(
+        fetch_events_quorum_detailed(&client, &urls, apply_since(full_maps), maps_opts),
         fetch_events_quorum(&client, &urls, apply_since(full_atlases), fast_opts.clone()),
         fetch_events_quorum(&client, &urls, apply_since(full_stories), fast_opts.clone()),
         fetch_events_quorum(
@@ -344,32 +368,35 @@ pub async fn fetch_earthly_catalog(
         fetch_events_quorum(&client, &urls, apply_since(full_sightings), fast_opts),
     );
 
-    let net_maps_got = n_maps.len();
-    let net_total_got = n_maps.len()
-        + n_atlases.len()
-        + n_stories.len()
-        + n_time_maps.len()
-        + n_beacons.len()
-        + n_sightings.len();
+    let net_valid_maps_got = maps_res
+        .events
+        .iter()
+        .filter(|ev| ev.content.trim_start().starts_with('{'))
+        .count();
 
-    all_events.extend(n_maps);
+    all_events.extend(maps_res.events);
     all_events.extend(n_atlases);
     all_events.extend(n_stories);
     all_events.extend(n_time_maps);
     all_events.extend(n_beacons);
     all_events.extend(n_sightings);
 
-    // Advance sync watermark once we either completed a delta check on a warm cache
-    // or completed a successful initial full map+story sync.
+    // Advance sync watermark ONLY when `wss://relay.earthly.city` actually
+    // completed `EOSE` (or a rich mirror sync delivered >= 80 valid maps), so a
+    // failed/partial first boot never locks the app into delta-only mode!
     if let Some(ref dir) = pool_data_dir {
         if !is_all_local_relays(&urls)
-            && (delta_since.is_some() || (net_maps_got > 0 && net_total_got >= 5))
+            && ((delta_since.is_some() && maps_res.primary_succeeded)
+                || (maps_res.primary_succeeded && net_valid_maps_got >= 10)
+                || net_valid_maps_got >= 80)
         {
             write_catalog_sync_watermark(dir, now);
         }
     }
 
-    Ok(assemble_catalog_snapshot(urls, all_events).await)
+    let mut snap = assemble_catalog_snapshot(urls, all_events).await;
+    snap.maps.truncate(limit);
+    Ok(snap)
 }
 
 /// Fast (~1 ms) local-only catalog read from the running embedded `LocalNode`
@@ -746,6 +773,47 @@ mod tests {
         assert_eq!(
             entity_tm.time_map.expect("time_map hit").address,
             tm_addr
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_non_geojson_kind_37515_events_in_lmdb_never_crowd_out_earthly_maps() {
+        let unreachable = vec!["ws://127.0.0.1:9".to_owned()];
+        let client = crate::api::relay_pool::shared_client(&unreachable)
+            .await
+            .unwrap();
+        let keys = Keys::generate();
+        let pk_hex = keys.public_key().to_hex();
+        let older_geo_addr = format!("37515:{pk_hex}:older-falklands-atlas");
+
+        let older_geo = nostr::EventBuilder::new(
+            Kind::Custom(GEO_EVENT_KIND),
+            r#"{"type":"FeatureCollection","name":"Falklands Atlas","features":[{"type":"Feature","id":"p1","geometry":{"type":"Point","coordinates":[-59.5,-51.7]},"properties":{}}]}"#,
+        )
+        .tag(nostr::Tag::identifier("older-falklands-atlas"))
+        .custom_created_at(Timestamp::from(1_700_000_000))
+        .sign_with_keys(&keys)
+        .unwrap();
+        client.database().save_event(&older_geo).await.unwrap();
+
+        // Inject 35 newer non-GeoJSON kind-37515 events directly into LMDB (simulating legacy pre-0.2.7 DB).
+        for idx in 0..35u64 {
+            let noise = nostr::EventBuilder::new(
+                Kind::Custom(GEO_EVENT_KIND),
+                format!("There is a unique little bush #{idx}"),
+            )
+            .tag(nostr::Tag::identifier(format!("cache-noise-{idx}")))
+            .custom_created_at(Timestamp::from(1_799_000_000 + idx))
+            .sign_with_keys(&keys)
+            .unwrap();
+            client.database().save_event(&noise).await.unwrap();
+        }
+
+        // Even with limit_per_kind = 10, the 35 newer non-GeoJSON events must NOT crowd out `older-falklands-atlas`!
+        let cached = load_cached_earthly_catalog(10).await.unwrap();
+        assert!(
+            cached.maps.iter().any(|m| m.address == older_geo_addr),
+            "older Earthly GeoJSON map must survive non-GeoJSON kind-37515 noise in LMDB"
         );
     }
 }

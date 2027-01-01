@@ -21,6 +21,7 @@ import '../src/rust/api/blossom.dart';
 import '../src/rust/api/nostr_client.dart';
 import '../src/rust/api/private_groups.dart';
 import '../src/rust/api/publish.dart';
+import '../src/rust/api/relay_pool.dart';
 import '../src/rust/api/spike.dart';
 
 /// Manages the Explore catalog, Shelf mounted maps, Desk stories & atlases,
@@ -1213,6 +1214,9 @@ class CatalogShelfController extends ChangeNotifier {
           );
         } else {
           await RustBridge.ensureInitialized();
+          try {
+            await reconnectRelayPool();
+          } catch (_) {}
           fetched = await fetchMapsByAddresses(
             relayUrls: hintedRelays,
             addresses: stillMissing,

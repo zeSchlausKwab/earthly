@@ -398,16 +398,35 @@ pub async fn fetch_entity_by_address(
         &urls,
         filter.clone(),
         QuorumFetchOpts {
-            connect_timeout: Duration::from_millis(2_400),
-            per_relay_timeout: Duration::from_secs(10),
-            quorum_grace: Duration::from_millis(800),
+            connect_timeout: Duration::from_millis(4_500),
+            per_relay_timeout: Duration::from_secs(12),
+            quorum_grace: Duration::from_millis(2_200),
             min_quorum_relays: 2,
-            expected_coordinates: Some(wanted),
+            expected_coordinates: Some(wanted.clone()),
             expected_authors_kind0: None,
         },
     )
     .await;
     events.extend(fetched);
+    if pick_newest(&events).is_none() && !crate::api::relay_pool::is_all_local_relays(&urls) {
+        let mut fallback_urls = vec![
+            earthly_storage::settings::PRIMARY_EARTHLY_RELAY.to_owned(),
+            "wss://relay.primal.net".to_owned(),
+        ];
+        for u in &urls {
+            if !fallback_urls.contains(u) && fallback_urls.len() < 5 {
+                fallback_urls.push(u.clone());
+            }
+        }
+        let recovered = crate::api::relay_pool::direct_fresh_fetch_and_cache(
+            &client,
+            &fallback_urls,
+            filter.clone(),
+            &wanted,
+        )
+        .await;
+        events.extend(recovered);
+    }
     if events.is_empty() {
         if let Ok(cached) = client.database().query(filter).await {
             events.extend(cached.into_iter());
@@ -539,18 +558,63 @@ pub async fn fetch_maps_by_addresses(
             let fetched = fetch_events_quorum(
                 &client,
                 &urls,
-                missing_filter,
+                missing_filter.clone(),
                 QuorumFetchOpts {
-                    connect_timeout: Duration::from_millis(2_400),
-                    per_relay_timeout: Duration::from_secs(12),
-                    quorum_grace: Duration::from_millis(900),
+                    connect_timeout: Duration::from_millis(4_500),
+                    per_relay_timeout: Duration::from_secs(14),
+                    quorum_grace: Duration::from_millis(2_200),
                     min_quorum_relays: 2,
-                    expected_coordinates: Some(missing_coords),
+                    expected_coordinates: Some(missing_coords.clone()),
                     expected_authors_kind0: None,
                 },
             )
             .await;
             merge_events(&mut latest_by_addr, &wanted_set, fetched);
+
+            // Direct fresh-socket fallback if ANY requested map is still missing
+            // (recovers from half-open VPN sockets or temporary pool hiccups and
+            // persists every recovered map directly into NostrLMDB).
+            if latest_by_addr.len() < parsed_targets.len()
+                && !crate::api::relay_pool::is_all_local_relays(&urls)
+            {
+                let still_missing: Vec<&(PublicKey, String, String)> = parsed_targets
+                    .iter()
+                    .filter(|(_, _, coord)| !latest_by_addr.contains_key(coord))
+                    .collect();
+                let mut sm_authors = Vec::new();
+                let mut sm_idents = Vec::new();
+                let mut sm_coords = HashSet::new();
+                for (pk, d, coord) in &still_missing {
+                    if !sm_authors.contains(pk) {
+                        sm_authors.push(*pk);
+                    }
+                    sm_idents.push(d.clone());
+                    sm_coords.insert(coord.clone());
+                }
+                let sm_filter = Filter::new()
+                    .kind(Kind::Custom(GEO_EVENT_KIND))
+                    .authors(sm_authors)
+                    .identifiers(sm_idents)
+                    .limit(still_missing.len().max(1) * 3);
+                let mut fallback_urls = vec![
+                    earthly_storage::settings::PRIMARY_EARTHLY_RELAY.to_owned(),
+                    "wss://relay.primal.net".to_owned(),
+                ];
+                for u in &urls {
+                    if !fallback_urls.contains(u) && fallback_urls.len() < 5 {
+                        fallback_urls.push(u.clone());
+                    }
+                }
+                let recovered = crate::api::relay_pool::direct_fresh_fetch_and_cache(
+                    &client,
+                    &fallback_urls,
+                    sm_filter,
+                    &sm_coords,
+                )
+                .await;
+                merge_events(&mut latest_by_addr, &wanted_set, recovered);
+            }
+
             if latest_by_addr.len() < parsed_targets.len() {
                 if let Ok(cached_after) = client.database().query(full_filter).await {
                     merge_events(
@@ -809,7 +873,10 @@ pub async fn fetch_entity_social_counts(
     target_event_id: Option<String>,
     current_user_pubkey: Option<String>,
 ) -> Result<EntitySocialCountsDto, String> {
-    let urls = crate::api::relay_pool::resolve_zap_read_relays(&relay_urls);
+    // Cap reaction/zap count fanout to the top 8 healthiest relays so opening a
+    // Story never floods 24 relays with 96 simultaneous REQs while maps load.
+    let mut urls = crate::api::relay_pool::resolve_zap_read_relays(&relay_urls);
+    urls.truncate(8);
     let client = crate::api::relay_pool::shared_client(&urls).await?;
 
     let reactions_filter = Filter::new()
